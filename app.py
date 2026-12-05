@@ -3,9 +3,12 @@ import os
 import time
 import jwt
 import datetime
+import decimal
+import uuid
 from functools import wraps
-from flask import Flask, request, jsonify, g
+from flask import Flask, request, jsonify, g, send_from_directory
 from flask_cors import CORS
+from flask.json.provider import DefaultJSONProvider
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # ============================================================
@@ -14,18 +17,41 @@ from werkzeug.security import generate_password_hash, check_password_hash
 app = Flask(__name__)
 CORS(app, supports_credentials=True)
 
+# PostgreSQL returns Decimal/datetime objects that Flask's default JSON
+# encoder cannot serialize (this caused HTTP 500 on Render). Teach it how.
+class AppJSONProvider(DefaultJSONProvider):
+    def default(self, obj):
+        if isinstance(obj, decimal.Decimal):
+            return float(obj)
+        if isinstance(obj, (datetime.datetime, datetime.date, datetime.time)):
+            return obj.isoformat()
+        if isinstance(obj, uuid.UUID):
+            return str(obj)
+        return super().default(obj)
+
+app.json = AppJSONProvider(app)
+
+@app.errorhandler(500)
+def handle_500(error):
+    import traceback
+    traceback.print_exc()
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'message': 'Internal server error', 'error': str(error)}), 500
+    return jsonify({'success': False, 'message': 'Internal server error', 'error': str(error)}), 500
+
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'z-cust-man-secret-key-2026-ERP')
 app.config['JWT_EXPIRATION_HOURS'] = 24
 
-# Database configuration: PostgreSQL or SQLite fallback
-USE_POSTGRESQL = os.environ.get('USE_POSTGRESQL', 'false').lower() == 'true'
+# Database configuration: PostgreSQL (via DATABASE_URL or PG_* vars) or SQLite fallback
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip() or None
+USE_POSTGRESQL = bool(DATABASE_URL) or os.environ.get('USE_POSTGRESQL', 'false').lower() == 'true'
 PG_HOST = os.environ.get('PG_HOST', 'localhost')
 PG_PORT = os.environ.get('PG_PORT', '5432')
 PG_DB = os.environ.get('PG_DB', 'erp_taklif')
 PG_USER = os.environ.get('PG_USER', 'postgres')
 PG_PASSWORD = os.environ.get('PG_PASSWORD', 'postgres')
 
-SQLITE_PATH = r'C:\Users\abo zain\OneDrive\Desktop\erp_taklif.db'
+SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'erp_taklif.db')
 
 # ============================================================
 # DATABASE CONNECTION HELPERS
@@ -36,13 +62,20 @@ def get_db():
         if USE_POSTGRESQL:
             import psycopg2
             import psycopg2.extras
-            g.db = psycopg2.connect(
-                host=PG_HOST,
-                port=PG_PORT,
-                dbname=PG_DB,
-                user=PG_USER,
-                password=PG_PASSWORD
-            )
+            if DATABASE_URL:
+                # Supabase / external PostgreSQL: requires SSL
+                try:
+                    g.db = psycopg2.connect(DATABASE_URL, sslmode='require')
+                except Exception:
+                    g.db = psycopg2.connect(DATABASE_URL)
+            else:
+                g.db = psycopg2.connect(
+                    host=PG_HOST,
+                    port=PG_PORT,
+                    dbname=PG_DB,
+                    user=PG_USER,
+                    password=PG_PASSWORD
+                )
             g.db.cursor_factory = psycopg2.extras.RealDictCursor
             g.db_type = 'postgres'
         else:
@@ -1385,24 +1418,64 @@ def inventory_value_report(current_user):
 # ============================================================
 @app.route('/api/health', methods=['GET'])
 def health():
+    db_status = 'not-checked'
+    db_error = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1")
+        cursor.fetchall()
+        cursor.close()
+        db_status = 'connected'
+    except Exception as e:
+        db_status = 'failed'
+        db_error = str(e)
     return jsonify({
         'status': 'ok',
         'message': 'Z Cust Man ERP System is running',
         'database': 'PostgreSQL' if USE_POSTGRESQL else 'SQLite',
-        'version': '2.0.0'
+        'db_status': db_status,
+        'db_error': db_error,
+        'version': '2.1.0'
     })
+
+# ============================================================
+# FRONTEND (served at / and /frontend/...)
+# ============================================================
+def _frontend_dir():
+    candidates = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frontend'),
+        os.path.join(os.getcwd(), 'frontend'),
+        '/opt/render/project/src/frontend',
+    ]
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, 'index.html')):
+            return candidate
+    return candidates[0]
+
+@app.route('/')
+def serve_index():
+    try:
+        return send_from_directory(_frontend_dir(), 'index.html')
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({
+            'success': False,
+            'message': 'Frontend file not found on server',
+            'error': str(e),
+            'frontend_dir': _frontend_dir(),
+            'cwd': os.getcwd(),
+        }), 500
+
+@app.route('/frontend/<path:filename>')
+def serve_frontend(filename):
+    return send_from_directory(_frontend_dir(), filename)
 
 # ============================================================
 # RUN APP
 # ============================================================
-if __name__ == '__main__':from flask import send_from_directory
-import os
-
-@app.route('/')
-def serve_index():
-    return send_from_directory(os.path.join(os.path.dirname(__file__), 'frontend'), 'index.html')
-
-@app.route('/frontend/<path:filename>')
-def serve_frontend(filename):
-    return send_from_directory(os.path.join(os.path.dirname(__file__), 'frontend'), filename)
-    
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    debug = os.environ.get('FLASK_DEBUG', 'true').lower() == 'true'
+    app.run(host="0.0.0.0", port=port, debug=debug)
