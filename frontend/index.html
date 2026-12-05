@@ -202,6 +202,7 @@
                             <button onclick="showSection('costs')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-money-bill-wave mr-1"></i> التكاليف</button>
                             <button onclick="showSection('controls')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-shield-halved mr-1"></i> الرقابة والهالك</button>
                             <button onclick="showSection('production')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cube mr-1"></i> الإنتاج</button>
+                            <button onclick="showSection('accounting')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-book mr-1"></i> المحاسبة والضريبة</button>
                             <button onclick="showSection('settings')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-globe mr-1"></i> الدولة والعملة</button>
                             <button onclick="showSection('reports')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-chart-bar mr-1"></i> التقارير</button>
                         </div>
@@ -250,6 +251,7 @@
                 <button onclick="showSection('kitchen'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-utensils"></i> المطبخ والوصفات F&B</button>
                 <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
                 <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
+                <button onclick="showSection('accounting'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-book"></i> المحاسبة والقيود والضريبة</button>
                 <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والضريبة</button>
                 <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3">
                     <i class="fa-solid fa-chart-bar"></i> التقارير
@@ -838,6 +840,87 @@
                 </div>
             </section>
 
+            <!-- === ACCOUNTING: GL / STATEMENTS / VAT / DEPRECIATION === -->
+            <section id="accounting" class="hidden space-y-6">
+                <h2 class="text-2xl font-bold text-gray-900">المحاسبة العامة — الدفتر والقيود والقوائم المالية والضريبة</h2>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">قيد يومية يدوي (متوازن: مدين = دائن)</h3>
+                        <input type="date" id="je-date" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-2">
+                        <input id="je-desc" placeholder="وصف القيد" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-2">
+                        <div class="grid grid-cols-4 gap-2">
+                            <select id="je-account" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2"></select>
+                            <input id="je-debit" type="number" step="0.01" placeholder="مدين" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="je-credit" type="number" step="0.01" placeholder="دائن" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        </div>
+                        <button type="button" onclick="jeAddLine()" class="mt-2 bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium">+ إضافة سطر</button>
+                        <div id="je-lines" class="mt-3 text-sm text-gray-700 space-y-1"></div>
+                        <div id="je-totals" class="text-sm font-medium text-gray-700 mt-2"></div>
+                        <button onclick="jeSubmit()" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium mt-3">ترحيل القيد</button>
+                        <p class="text-xs text-gray-500 mt-2">قيود المشتريات (GRN) والمبيعات (POS) والإهلاك بتترحّل تلقائياً — ده للدفتر اليدوي وأرصدة الافتتاح.</p>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">شجرة الحسابات وأرصدتها</h3>
+                        <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">ضريبة القيمة المضافة (VAT)</h3>
+                        <div class="flex gap-2 mb-3">
+                            <input id="vat-period" placeholder="الفترة YYYY-MM" class="flex-1 p-2 border border-gray-300 rounded-lg bg-white">
+                            <button onclick="loadVAT()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض التقرير</button>
+                            <button onclick="downloadExport('vat')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm">Excel</button>
+                        </div>
+                        <div id="vat-summary" class="text-sm text-gray-700 leading-7"></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">ميزان المراجعة</h3>
+                        <div class="flex flex-wrap gap-2 mb-3">
+                            <input type="date" id="tb-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" id="tb-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button onclick="loadTrialBalance()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                            <span id="tb-totals" class="text-sm font-medium text-gray-700 self-center"></span>
+                        </div>
+                        <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th></tr></thead><tbody id="tb-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">الميزانية العمومية</h3>
+                        <div class="flex gap-2 mb-3">
+                            <input type="date" id="bs-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button onclick="loadBalanceSheet()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض الميزانية</button>
+                        </div>
+                        <div id="bs-summary" class="text-sm text-gray-700 leading-8"></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">قائمة التدفقات النقدية</h3>
+                        <div class="flex flex-wrap gap-2 mb-3">
+                            <input type="date" id="cf-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" id="cf-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button onclick="loadCashFlow()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض التدفقات</button>
+                        </div>
+                        <div id="cf-summary" class="text-sm text-gray-700 leading-8"></div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap gap-3 items-end mb-3">
+                        <h3 class="font-bold text-gray-900">إهلاك الأصول (قسط ثابت)</h3>
+                        <input type="date" id="depr-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <button onclick="loadDepreciationReport()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض تقرير الإهلاك</button>
+                    </div>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الأصل</th><th class="px-3 py-2 text-xs">التكلفة</th><th class="px-3 py-2 text-xs">القسط الشهري</th><th class="px-3 py-2 text-xs">المُرحّل</th><th class="px-3 py-2 text-xs">المتبقي ترحيله</th><th class="px-3 py-2 text-xs">القيمة الدفترية</th><th class="px-3 py-2 text-xs">ترحيل حتى التاريخ</th></tr></thead><tbody id="depr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
+            </section>
+
             <!-- === SETTINGS: COUNTRY / CURRENCY / VAT === -->
             <section id="settings" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-900">إعدادات الدولة والعملة والضريبة</h2>
@@ -1356,6 +1439,7 @@
             if (id === 'housing') loadHousing();
             if (id === 'controls') loadControls();
             if (id === 'settings') loadSettings();
+            if (id === 'accounting') loadAccounting();
         }
 
         function mobileMenuToggle() {
@@ -2580,6 +2664,169 @@
             showToast(res.success ? 'تم حفظ إعدادات الدولة والعملة' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
             if (res.success) { loadSettings(); loadDashboard(); }
         });
+
+        // ---- Accounting: GL, statements, VAT, depreciation ----
+        window._jeLines = [];
+        window._accounts = [];
+
+        async function loadAccounting() {
+            try {
+                const data = await fetchAPI('/accounts');
+                window._accounts = data.accounts || [];
+                setOptions('je-account', window._accounts, a => `${a.code} - ${a.name_ar}`, 'اختر الحساب');
+                const tb = document.getElementById('accounts-table-body');
+                tb.innerHTML = '';
+                window._accounts.forEach(a => {
+                    const bal = parseFloat(a.balance || 0);
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2">${a.account_type}</td><td class="px-3 py-2">${bal.toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+            loadTrialBalance(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
+        }
+
+        function jeAddLine() {
+            const accId = document.getElementById('je-account').value;
+            const debit = parseFloat(document.getElementById('je-debit').value || 0);
+            const credit = parseFloat(document.getElementById('je-credit').value || 0);
+            if (!accId || (!debit && !credit)) { showToast('اختر الحساب واكتب مبلغ مدين أو دائن', 'danger'); return; }
+            window._jeLines.push({ account_id: parseInt(accId), debit, credit, description: '' });
+            jeRenderLines();
+            document.getElementById('je-debit').value = '';
+            document.getElementById('je-credit').value = '';
+        }
+
+        function jeRenderLines() {
+            const box = document.getElementById('je-lines');
+            box.innerHTML = window._jeLines.map((l, i) => {
+                const acc = window._accounts.find(a => a.id === l.account_id);
+                return `<div>${i + 1}. ${acc ? acc.code + ' - ' + acc.name_ar : l.account_id} — مدين: ${l.debit.toFixed(2)} × دائن: ${l.credit.toFixed(2)}</div>`;
+            }).join('');
+            const td = window._jeLines.reduce((s, l) => s + l.debit, 0);
+            const tc = window._jeLines.reduce((s, l) => s + l.credit, 0);
+            document.getElementById('je-totals').innerHTML =
+                `إجمالي مدين: ${td.toFixed(2)} | دائن: ${tc.toFixed(2)} | الفرق: ${(td - tc).toFixed(2)}` +
+                (Math.abs(td - tc) > 0.01 ? ' <span class="text-red-600 font-bold">(غير متوازن)</span>' : ' <span class="text-green-600 font-bold">(متوازن ✓)</span>');
+        }
+
+        async function jeSubmit() {
+            if (window._jeLines.length < 2) { showToast('أضف سطرين على الأقل', 'danger'); return; }
+            const res = await fetchAPI('/journal-entries', { method: 'POST', body: JSON.stringify({
+                entry_date: document.getElementById('je-date').value || undefined,
+                description: document.getElementById('je-desc').value,
+                lines: window._jeLines }) });
+            showToast(res.success ? 'تم ترحيل القيد بنجاح' : (res.message || 'فشل الترحيل'), res.success ? 'success' : 'danger');
+            if (res.success) {
+                window._jeLines = [];
+                jeRenderLines();
+                document.getElementById('je-desc').value = '';
+                loadAccounting();
+            }
+        }
+
+        async function loadTrialBalance() {
+            try {
+                const from = document.getElementById('tb-from')?.value || '';
+                const to = document.getElementById('tb-to')?.value || '';
+                const data = await fetchAPI(`/reports/trial-balance?from=${from}&to=${to}`);
+                document.getElementById('tb-totals').textContent =
+                    `مدين: ${(data.total_debit || 0).toFixed(2)} | دائن: ${(data.total_credit || 0).toFixed(2)}` + (data.balanced ? ' ✓ متوازن' : ' ✗ غير متوازن');
+                const tb = document.getElementById('tb-table-body');
+                tb.innerHTML = '';
+                (data.trial_balance || []).filter(r => parseFloat(r.total_debit || 0) || parseFloat(r.total_credit || 0)).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${r.code}</td><td class="px-3 py-2">${r.name_ar}</td><td class="px-3 py-2">${(r.balance_debit || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.balance_credit || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadBalanceSheet() {
+            try {
+                const asof = document.getElementById('bs-asof')?.value || '';
+                const data = await fetchAPI(`/reports/balance-sheet?as_of=${asof}`);
+                const t = data.totals || {};
+                const secs = data.sections || {};
+                const list = (arr) => (arr || []).map(a => `<div class="flex justify-between"><span>${a.code} — ${a.name_ar}</span><b>${Number(a.balance).toFixed(2)}</b></div>`).join('');
+                document.getElementById('bs-summary').innerHTML =
+                    `<div class="font-bold mt-1">الأصول</div>${list(secs.asset)}` +
+                    `<div class="font-bold mt-2">الالتزامات وحقوق الملكية</div>${list(secs.liability)}${list(secs.equity)}` +
+                    `<div class="mt-3 border-t pt-2">إجمالي الأصول: <b>${(data.assets_total || 0).toFixed(2)}</b></div>` +
+                    `<div>التزامات + حقوق ملكية + أرباح الفترة: <b>${(data.liabilities_equity_profit_total || 0).toFixed(2)}</b></div>` +
+                    `<div>صافي ربح الفترة: <b>${(data.current_profit || 0).toFixed(2)}</b></div>` +
+                    `<div class="${data.balanced ? 'text-green-600 font-bold' : 'text-red-600 font-bold'}">${data.balanced ? 'الميزانية متوازنة ✓' : 'فرق: ' + (data.difference || 0).toFixed(2)}</div>`;
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadCashFlow() {
+            try {
+                const from = document.getElementById('cf-from')?.value || '';
+                const to = document.getElementById('cf-to')?.value || '';
+                const data = await fetchAPI(`/reports/cash-flow?from=${from}&to=${to}`);
+                document.getElementById('cf-summary').innerHTML =
+                    `<div>تشغيل: <b>${(data.operating || 0).toFixed(2)}</b></div>` +
+                    `<div>استثمار: <b>${(data.investing || 0).toFixed(2)}</b></div>` +
+                    `<div>تمويل: <b>${(data.financing || 0).toFixed(2)}</b></div>` +
+                    `<div class="border-t mt-2 pt-2">صافي التغير: <b>${(data.net_change || 0).toFixed(2)}</b></div>` +
+                    `<div>رصيد افتتاحي: ${(data.opening_cash || 0).toFixed(2)} ← ختامي: <b>${(data.closing_cash || 0).toFixed(2)}</b></div>`;
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadVAT() {
+            try {
+                const period = document.getElementById('vat-period')?.value.trim() || new Date().toISOString().slice(0, 7);
+                const vp = document.getElementById('vat-period');
+                if (vp && !vp.value) vp.value = period;
+                const data = await fetchAPI(`/reports/vat?period=${period}`);
+                const out = data.output || {}, inp = data.input || {};
+                document.getElementById('vat-summary').innerHTML =
+                    `<div>فترة التقرير: <b>${period}</b> — العملة: <b>${data.currency || ''}</b></div>` +
+                    `<div class="mt-2">ضريبة المخرجات (مبيعات): إيجار صافي ${(out.net || 0).toFixed(2)} — ضرائب <b>${(out.vat || 0).toFixed(2)}</b> — إجمالي ${(out.gross || 0).toFixed(2)}</div>` +
+                    `<div>ضريبة المدخلات (مشتريات): صافي ${(inp.net || 0).toFixed(2)} — ضرائب <b>${(inp.vat || 0).toFixed(2)}</b> — إجمالي ${(inp.gross || 0).toFixed(2)}</div>` +
+                    `<div class="border-t mt-2 pt-2 text-base">صافي الضريبة ${parseFloat(data.net_vat_payable || 0) >= 0 ? 'المستحقة للدفع' : 'رصيد دائن (قابل للترحيل)'}: <b>${(data.net_vat_payable || 0).toFixed(2)}</b></div>` +
+                    `<button onclick="downloadVATExcel()" class="mt-3 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium">تنزيل تقرير الضريبة Excel</button>`;
+            } catch (e) { console.error(e); }
+        }
+
+        async function downloadVATExcel() {
+            const period = document.getElementById('vat-period')?.value.trim() || new Date().toISOString().slice(0, 7);
+            try {
+                const resp = await fetch(`${API}/export/vat.xlsx?period=${period}`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
+                if (!resp.ok) throw new Error('export failed');
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = `vat-${period}.xlsx`; a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 2000);
+                showToast('تم تنزيل تقرير الضريبة');
+            } catch (e) { showToast('فشل تصدير تقرير الضريبة', 'danger'); }
+        }
+
+        async function loadDepreciationReport() {
+            try {
+                const asof = document.getElementById('depr-asof')?.value || new Date().toISOString().slice(0, 10);
+                const data = await fetchAPI(`/reports/depreciation?as_of=${asof}`);
+                const tb = document.getElementById('depr-table-body');
+                tb.innerHTML = '';
+                (data.depreciation || []).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${r.asset_code} — ${r.name_ar}</td><td class="px-3 py-2">${(r.purchase_cost || 0).toFixed(2)}</td>
+                        <td class="px-3 py-2">${(r.monthly || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.posted || 0).toFixed(2)}</td>
+                        <td class="px-3 py-2">${(r.pending || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.book_value || 0).toFixed(2)}</td>
+                        <td class="px-3 py-2"><button onclick="depreciateAsset(${r.asset_id})" class="bg-brand-600 text-white px-3 py-1 rounded-lg text-xs">ترحيل الإهلاك</button></td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        async function depreciateAsset(id) {
+            const asof = document.getElementById('depr-asof')?.value || new Date().toISOString().slice(0, 10);
+            const res = await fetchAPI(`/assets/${id}/depreciate`, { method: 'POST', body: JSON.stringify({ as_of: asof }) });
+            showToast(res.success ? (res.already_posted ? 'الإهلاك حتى التاريخ مرحّل بالفعل' : `تم ترحيل إهلاك ${(res.posted_delta || 0).toFixed(2)}`) : (res.message || 'فشل الترحيل'), res.success ? 'success' : 'danger');
+            loadDepreciationReport();
+            loadTrialBalance();
+        }
 
         // ============================================
         // INITIALIZATION

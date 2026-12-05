@@ -676,6 +676,57 @@ def ensure_db_init():
 # ============================================================
 # TOURISM ERP EXTENSION (v3) - Cost/Profit Centers, F&B, Diving, Housing
 # ============================================================
+def get_account_id(cursor, db_type, code, company_id):
+    p = _ph(db_type)
+    cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, company_id))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    return row['id'] if isinstance(row, dict) else row[0]
+
+def post_journal(cursor, db_type, company_id, created_by, entry_date, description, reference_type, reference_id, lines):
+    """Post a balanced double-entry journal. lines: [{account_code|account_id, debit, credit, cost_center_id, description}]"""
+    total_debit = round(sum(float(l.get('debit', 0) or 0) for l in lines), 2)
+    total_credit = round(sum(float(l.get('credit', 0) or 0) for l in lines), 2)
+    if total_debit <= 0 or abs(total_debit - total_credit) > 0.01:
+        raise ValueError(f"Journal not balanced: debits {total_debit} != credits {total_credit}")
+    p = _ph(db_type)
+    entry_number = _unique_number('JE')
+    if db_type == 'postgres':
+        cursor.execute(f"INSERT INTO journal_entries (entry_number,entry_date,description,reference_type,reference_id,status,created_by,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                       (entry_number, entry_date, description, reference_type, reference_id, 'posted', created_by, company_id))
+        journal_id = cursor.fetchone()['id']
+    else:
+        cursor.execute(f"INSERT INTO journal_entries (entry_number,entry_date,description,reference_type,reference_id,status,created_by,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
+                       (entry_number, entry_date, description, reference_type, reference_id, 'posted', created_by, company_id))
+        journal_id = cursor.lastrowid
+    for line in lines:
+        account_id = line.get('account_id')
+        if not account_id and line.get('account_code'):
+            account_id = get_account_id(cursor, db_type, line['account_code'], company_id)
+        if not account_id:
+            raise ValueError(f"Account not found: {line.get('account_code') or account_id}")
+        cursor.execute(f"INSERT INTO journal_lines (journal_id,account_id,debit,credit,cost_center_id,description) VALUES ({p},{p},{p},{p},{p},{p})",
+                       (journal_id, account_id, float(line.get('debit', 0) or 0), float(line.get('credit', 0) or 0), line.get('cost_center_id'), line.get('description', '')))
+    return journal_id
+
+def safe_post_journal(cursor, db_type, company_id, created_by, entry_date, description, reference_type, reference_id, lines):
+    """Auto-posting that never breaks the parent document: rolls back to a savepoint on failure."""
+    try:
+        cursor.execute("SAVEPOINT auto_journal")
+        jid = post_journal(cursor, db_type, company_id, created_by, entry_date, description, reference_type, reference_id, lines)
+        cursor.execute("RELEASE SAVEPOINT auto_journal")
+        return jid
+    except Exception:
+        try:
+            cursor.execute("ROLLBACK TO SAVEPOINT auto_journal")
+            cursor.execute("RELEASE SAVEPOINT auto_journal")
+        except Exception:
+            pass
+        import traceback
+        traceback.print_exc()
+        return None
+
 def _unique_number(prefix):
     return f"{prefix}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6].upper()}"
 
@@ -800,8 +851,14 @@ def init_tourism_db(cursor, db_type, conn):
     # Multi-currency / country settings (created first so settings endpoints always work)
     if db_type == 'postgres':
         cursor.execute("CREATE TABLE IF NOT EXISTS company_settings (company_id INTEGER PRIMARY KEY REFERENCES companies(id), country_code VARCHAR(5) DEFAULT 'SA', country_name_ar VARCHAR(100) DEFAULT 'السعودية', base_currency VARCHAR(10) DEFAULT 'SAR', currency_name_ar VARCHAR(100) DEFAULT 'ريال سعودي', currency_symbol VARCHAR(10) DEFAULT 'ر.س', vat_rate DECIMAL(6,2) DEFAULT 15, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS chart_of_accounts (id SERIAL PRIMARY KEY, code VARCHAR(50) UNIQUE NOT NULL, name_ar VARCHAR(200) NOT NULL, name_en VARCHAR(200), parent_id INTEGER REFERENCES chart_of_accounts(id), account_type VARCHAR(20), is_active BOOLEAN DEFAULT TRUE, company_id INTEGER REFERENCES companies(id))")
+        cursor.execute("CREATE TABLE IF NOT EXISTS journal_entries (id SERIAL PRIMARY KEY, entry_number VARCHAR(100) UNIQUE NOT NULL, entry_date DATE NOT NULL, description TEXT, reference_type VARCHAR(50), reference_id INTEGER, status VARCHAR(20) DEFAULT 'posted', created_by VARCHAR(100), company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS journal_lines (id SERIAL PRIMARY KEY, journal_id INTEGER REFERENCES journal_entries(id), account_id INTEGER REFERENCES chart_of_accounts(id), debit DECIMAL(18,2) DEFAULT 0, credit DECIMAL(18,2) DEFAULT 0, cost_center_id INTEGER, description TEXT)")
     else:
         cursor.execute("CREATE TABLE IF NOT EXISTS company_settings (company_id INTEGER PRIMARY KEY, country_code TEXT DEFAULT 'SA', country_name_ar TEXT DEFAULT 'السعودية', base_currency TEXT DEFAULT 'SAR', currency_name_ar TEXT DEFAULT 'ريال سعودي', currency_symbol TEXT DEFAULT 'ر.س', vat_rate DECIMAL(6,2) DEFAULT 15, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS chart_of_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name_ar TEXT NOT NULL, name_en TEXT, parent_id INTEGER, account_type TEXT, is_active BOOLEAN DEFAULT 1, company_id INTEGER)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS journal_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_number TEXT UNIQUE NOT NULL, entry_date DATE NOT NULL, description TEXT, reference_type TEXT, reference_id INTEGER, status TEXT DEFAULT 'posted', created_by TEXT, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS journal_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, journal_id INTEGER, account_id INTEGER, debit DECIMAL(18,2) DEFAULT 0, credit DECIMAL(18,2) DEFAULT 0, cost_center_id INTEGER, description TEXT)")
     conn.commit()
     if db_type == 'postgres':
         DDL = [
@@ -875,6 +932,9 @@ def init_tourism_db(cursor, db_type, conn):
         ('inventory_movements', 'cost_center_id', 'INTEGER', 'INTEGER'),
         ('inventory_movements', 'batch_no', 'VARCHAR(100)', 'TEXT'),
         ('inventory_movements', 'expiry_date', 'DATE', 'DATE'),
+        ('pos_sales', 'vat_rate', 'DECIMAL(6,2) DEFAULT 0', 'DECIMAL(6,2) DEFAULT 0'),
+        ('assets', 'depreciation_posted_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
+        ('assets', 'residual_value', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
     ]
     for table, col, pg_type, lite_type in migrations:
         try:
@@ -925,6 +985,37 @@ def init_tourism_db(cursor, db_type, conn):
                 cursor.execute(f"INSERT INTO cost_centers (code, name_ar, name_en, center_type, headcount, allocation_basis, company_id) VALUES ({p},{p},{p},{p},{p},{p},{p})",
                                (code, ar, en, ctype, hc, 'headcount', company_id))
                 center_ids[code] = cursor.lastrowid
+    conn.commit()
+
+    # Seed chart of accounts (for GL / journals / financial statements)
+    chart_accounts = [
+        ('1110', 'النقدية بالخزينة', 'Cash on Hand', 'asset'),
+        ('1120', 'البنك', 'Bank', 'asset'),
+        ('1130', 'ضريبة قيمة مضافة مدخلات', 'Input VAT', 'asset'),
+        ('1210', 'العملاء', 'Receivables', 'asset'),
+        ('1310', 'المخزون', 'Inventory', 'asset'),
+        ('1320', 'مصروفات مدفوعة مقدماً', 'Prepaid Expenses', 'asset'),
+        ('1410', 'الأصول الثابتة', 'Fixed Assets', 'asset'),
+        ('1420', 'مجمع الإهلاك', 'Accumulated Depreciation', 'asset'),
+        ('2110', 'الموردون', 'Suppliers', 'liability'),
+        ('2120', 'مصروفات مستحقة', 'Accrued Expenses', 'liability'),
+        ('2130', 'ضريبة قيمة مضافة مخرجات', 'Output VAT', 'liability'),
+        ('2210', 'قروض', 'Loans', 'liability'),
+        ('3110', 'رأس المال', 'Capital', 'equity'),
+        ('3120', 'الأرباح المحتجزة', 'Retained Earnings', 'equity'),
+        ('4110', 'إيرادات المبيعات', 'Sales Revenue', 'income'),
+        ('4120', 'إيرادات أخرى', 'Other Income', 'income'),
+        ('5110', 'تكلفة البضاعة المباعة', 'COGS', 'expense'),
+        ('5120', 'مصروفات الإهلاك', 'Depreciation Expense', 'expense'),
+        ('5130', 'مصروفات تشغيلية', 'Operating Expenses', 'expense'),
+        ('5210', 'رواتب وأجور', 'Salaries & Wages', 'expense'),
+        ('5310', 'عمولات ومصروفات بيعية', 'Selling Expenses', 'expense'),
+    ]
+    for code, ar, en, atype in chart_accounts:
+        cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, company_id))
+        if not cursor.fetchone():
+            cursor.execute(f"INSERT INTO chart_of_accounts (code, name_ar, name_en, account_type, company_id) VALUES ({p},{p},{p},{p},{p})",
+                           (code, ar, en, atype, company_id))
     conn.commit()
 
     stores = [
@@ -1812,7 +1903,7 @@ def health():
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.1.0'
+        'version': '3.2.0'
     })
 
 # ============================================================
@@ -2446,6 +2537,16 @@ def add_goods_receipt(current_user):
         for w in warnings:
             tourism_alert(cursor, db_type, current_user['company_id'], 'vendor_price_variance',
                           'Vendor price variance alert', str(w), 'goods_receipt', grn_id)
+        _grn_net = round(sum(pl['qty_issue'] * pl['unit_issue'] for pl in plans), 2)
+        _grn_gross = round(sum(pl['qty_purchase'] * pl['gross_unit'] for pl in plans), 2)
+        _grn_vat = round(_grn_gross - _grn_net, 2)
+        if _grn_gross > 0:
+            _lines = [{'account_code': '1310', 'debit': _grn_net, 'credit': 0}]
+            if _grn_vat > 0.005:
+                _lines.append({'account_code': '1130', 'debit': _grn_vat, 'credit': 0})
+            _lines.append({'account_code': '2110', 'debit': 0, 'credit': _grn_gross})
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), receipt_date,
+                              f"GRN {grn_number} - {data.get('supplier_name','')}", 'goods_receipt', grn_id, _lines)
         audit_insert(cursor, db_type, current_user, 'create', 'goods_receipt', grn_id, None, {'grn_number': grn_number, 'warnings': warnings})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': grn_id, 'grn_number': grn_number, 'price_variance_warnings': warnings})
@@ -2514,12 +2615,12 @@ def add_pos_sale(current_user):
     sale_number = data.get('sale_number') or (_unique_number('POS'))
     try:
         if db_type == 'postgres':
-            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.fetchone()['id']
         else:
-            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.lastrowid
         for pl in plans:
             cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
@@ -2537,6 +2638,21 @@ def add_pos_sale(current_user):
         for a in allocations:
             cursor.execute(f"INSERT INTO package_allocations (sale_id,cost_center_id,percent) VALUES ({p},{p},{p})",
                            (sale_id, a.get('cost_center_id'), float(a.get('percent', 0) or 0)))
+        if total_amount > 0:
+            _cash_code = '1120' if data.get('payment_method') == 'bank' else '1110'
+            _net_rev = round(total_amount - vat_amount, 2)
+            _slines = [{'account_code': _cash_code, 'debit': round(total_amount, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')}]
+            if _net_rev > 0:
+                _slines.append({'account_code': '4110', 'debit': 0, 'credit': _net_rev, 'cost_center_id': data.get('cost_center_id')})
+            if vat_amount > 0.005:
+                _slines.append({'account_code': '2130', 'debit': 0, 'credit': round(vat_amount, 2), 'cost_center_id': data.get('cost_center_id')})
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
+                              f"POS sale {sale_number}", 'pos_sale', sale_id, _slines)
+        if total_cost > 0:
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
+                              f"COGS {sale_number}", 'pos_cogs', sale_id,
+                              [{'account_code': '5110', 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                               {'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': data.get('cost_center_id')}])
         audit_insert(cursor, db_type, current_user, 'create', 'pos_sale', sale_id, None, {'sale_number': sale_number, 'total': total_amount, 'cost': total_cost})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': sale_id, 'sale_number': sale_number, 'total_amount': round(total_amount, 2),
@@ -3253,6 +3369,391 @@ def update_settings(current_user):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
+
+# ============================================================
+# ACCOUNTING: CHART / JOURNALS / STATEMENTS / VAT / DEPRECIATION
+# ============================================================
+@app.route('/api/accounts', methods=['GET'])
+@token_required
+def get_accounts(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"""SELECT a.*, COALESCE(SUM(jl.debit),0) AS total_debit, COALESCE(SUM(jl.credit),0) AS total_credit,
+        COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0) AS balance
+        FROM chart_of_accounts a
+        LEFT JOIN journal_lines jl ON jl.account_id = a.id
+        LEFT JOIN journal_entries je ON je.id = jl.journal_id AND je.company_id = {p}
+        WHERE a.company_id = {p}
+        GROUP BY a.id ORDER BY a.code""", (current_user['company_id'], current_user['company_id']))
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    return jsonify({'accounts': rows})
+
+@app.route('/api/accounts', methods=['POST'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def add_account(current_user):
+    data = request.json or {}
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,parent_id,company_id) VALUES ({p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (data.get('code'), data.get('name_ar'), data.get('name_en',''), data.get('account_type','expense'), data.get('parent_id'), current_user['company_id']))
+            new_id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,parent_id,company_id) VALUES ({p},{p},{p},{p},{p},{p})",
+                           (data.get('code'), data.get('name_ar'), data.get('name_en',''), data.get('account_type','expense'), data.get('parent_id'), current_user['company_id']))
+            new_id = cursor.lastrowid
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': new_id})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/journal-entries', methods=['GET'])
+@token_required
+def get_journal_entries(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    from_date = request.args.get('from') or ''
+    to_date = request.args.get('to') or ''
+    date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    q = f"SELECT je.* FROM journal_entries je WHERE je.company_id = {p}"
+    params = [current_user['company_id']]
+    if from_date:
+        q += f" AND {date_expr} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {date_expr} <= {p}"; params.append(to_date)
+    q += " ORDER BY je.id DESC LIMIT 200"
+    cursor.execute(q, tuple(params))
+    rows = dict_fetchall(cursor, db_type)
+    for je in rows:
+        cursor.execute(f"""SELECT jl.*, a.code AS account_code, a.name_ar AS account_name FROM journal_lines jl
+            LEFT JOIN chart_of_accounts a ON jl.account_id = a.id WHERE jl.journal_id = {p}""", (je['id'],))
+        je['lines'] = dict_fetchall(cursor, db_type)
+    cursor.close()
+    return jsonify({'journal_entries': rows})
+
+@app.route('/api/journal-entries', methods=['POST'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def add_journal_entry(current_user):
+    data = request.json or {}
+    entry_date = data.get('entry_date') or datetime.date.today().isoformat()
+    lines = data.get('lines', []) or []
+    if len(lines) < 2:
+        return jsonify({'success': False, 'message': 'At least two journal lines are required'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if is_period_closed(cursor, db_type, entry_date):
+        cursor.close()
+        return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
+    try:
+        journal_id = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
+                                  entry_date, data.get('description', ''), data.get('reference_type', 'manual'),
+                                  data.get('reference_id'), lines)
+        audit_insert(cursor, db_type, current_user, 'create', 'journal_entry', journal_id, None, data)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': journal_id})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+def _account_balances(cursor, db_type, company_id, from_date='', to_date=''):
+    p = _ph(db_type)
+    date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    q = f"""SELECT a.id AS account_id, a.code, a.name_ar, a.account_type,
+        COALESCE(SUM(jl.debit),0) AS total_debit, COALESCE(SUM(jl.credit),0) AS total_credit
+        FROM chart_of_accounts a
+        LEFT JOIN journal_lines jl ON jl.account_id = a.id
+        LEFT JOIN journal_entries je ON je.id = jl.journal_id AND je.company_id = {p}
+        WHERE a.company_id = {p}"""
+    params = [company_id, company_id]
+    if from_date:
+        q += f" AND {date_expr} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {date_expr} <= {p}"; params.append(to_date)
+    q += " GROUP BY a.id, a.code, a.name_ar, a.account_type ORDER BY a.code"
+    cursor.execute(q, tuple(params))
+    return dict_fetchall(cursor, db_type)
+
+@app.route('/api/reports/trial-balance', methods=['GET'])
+@token_required
+def trial_balance(current_user):
+    from_date = request.args.get('from') or ''
+    to_date = request.args.get('to') or ''
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+    rows = _account_balances(cursor, db_type, current_user['company_id'], from_date, to_date)
+    cursor.close()
+    total_debit = sum(float(r['total_debit'] or 0) for r in rows)
+    total_credit = sum(float(r['total_credit'] or 0) for r in rows)
+    out = []
+    for r in rows:
+        bal_dr = float(r['total_debit'] or 0) - float(r['total_credit'] or 0)
+        out.append({**r, 'balance_debit': round(bal_dr, 2) if bal_dr > 0 else 0,
+                    'balance_credit': round(-bal_dr, 2) if bal_dr < 0 else 0})
+    return jsonify({'from': from_date, 'to': to_date, 'trial_balance': out,
+                    'total_debit': round(total_debit, 2), 'total_credit': round(total_credit, 2),
+                    'balanced': abs(total_debit - total_credit) <= 0.01})
+
+@app.route('/api/reports/balance-sheet', methods=['GET'])
+@token_required
+def balance_sheet(current_user):
+    as_of = request.args.get('as_of') or datetime.date.today().isoformat()
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+    rows = _account_balances(cursor, db_type, current_user['company_id'], '', as_of)
+    cursor.close()
+    sections = {'asset': [], 'liability': [], 'equity': [], 'income': [], 'expense': []}
+    totals = {'asset': 0.0, 'liability': 0.0, 'equity': 0.0, 'income': 0.0, 'expense': 0.0}
+    for r in rows:
+        net_dr = float(r['total_debit'] or 0) - float(r['total_credit'] or 0)
+        atype = r.get('account_type') or 'expense'
+        presented = net_dr if atype in ('asset', 'expense') else -net_dr
+        sections.setdefault(atype, []).append({'code': r['code'], 'name_ar': r['name_ar'], 'balance': round(presented, 2)})
+        totals[atype] = totals.get(atype, 0) + presented
+    profit = totals['income'] - totals['expense']
+    assets_total = totals['asset']
+    liab_eq_total = totals['liability'] + totals['equity'] + profit
+    return jsonify({'as_of': as_of, 'sections': sections,
+                    'totals': {k: round(v, 2) for k, v in totals.items()},
+                    'current_profit': round(profit, 2), 'assets_total': round(assets_total, 2),
+                    'liabilities_equity_profit_total': round(liab_eq_total, 2),
+                    'balanced': abs(assets_total - liab_eq_total) <= 0.01,
+                    'difference': round(assets_total - liab_eq_total, 2)})
+
+@app.route('/api/reports/cash-flow', methods=['GET'])
+@token_required
+def cash_flow(current_user):
+    from_date = request.args.get('from') or ''
+    to_date = request.args.get('to') or ''
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    # Opening cash (before from_date)
+    opening = 0.0
+    if from_date:
+        cursor.execute(f"""SELECT COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0) AS bal
+            FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
+            JOIN chart_of_accounts a ON a.id = jl.account_id
+            WHERE je.company_id = {p} AND a.code IN ('1110','1120') AND {date_expr} < {p}""", (current_user['company_id'], from_date))
+        orow = dict_fetchone(cursor, db_type)
+        opening = float((orow or {}).get('bal') or 0)
+    q = f"""SELECT je.id AS journal_id FROM journal_entries je WHERE je.company_id = {p}"""
+    params = [current_user['company_id']]
+    if from_date:
+        q += f" AND {date_expr} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {date_expr} <= {p}"; params.append(to_date)
+    cursor.execute(q, tuple(params))
+    entry_ids = [r['journal_id'] for r in dict_fetchall(cursor, db_type)]
+    flows = {'operating': 0.0, 'investing': 0.0, 'financing': 0.0}
+    for jid in entry_ids:
+        cursor.execute(f"""SELECT jl.*, a.code AS account_code, a.account_type FROM journal_lines jl
+            LEFT JOIN chart_of_accounts a ON jl.account_id = a.id WHERE jl.journal_id = {p}""", (jid,))
+        lines = dict_fetchall(cursor, db_type)
+        cash_net = sum(float(l['debit'] or 0) - float(l['credit'] or 0) for l in lines if l.get('account_code') in ('1110', '1120'))
+        if abs(cash_net) < 0.005:
+            continue
+        others = [l for l in lines if l.get('account_code') not in ('1110', '1120')]
+        codes = {l.get('account_code') for l in others}
+        if codes & {'1210', '2110', '2120'}:
+            flows['operating'] += cash_net
+        elif any(l.get('account_type') in ('income', 'expense') for l in others):
+            flows['operating'] += cash_net
+        elif any(l.get('account_type') in ('liability', 'equity') for l in others):
+            flows['financing'] += cash_net
+        elif any(l.get('account_type') == 'asset' for l in others):
+            flows['investing'] += cash_net
+        else:
+            flows['operating'] += cash_net
+    cursor.close()
+    net_change = sum(flows.values())
+    return jsonify({'from': from_date, 'to': to_date,
+                    'operating': round(flows['operating'], 2), 'investing': round(flows['investing'], 2),
+                    'financing': round(flows['financing'], 2), 'net_change': round(net_change, 2),
+                    'opening_cash': round(opening, 2), 'closing_cash': round(opening + net_change, 2)})
+
+@app.route('/api/reports/vat', methods=['GET'])
+@token_required
+def vat_report(current_user):
+    period = request.args.get('period') or ''
+    from_date = request.args.get('from') or (f"{period}-01" if period else '')
+    to_date = request.args.get('to') or (f"{period}-31" if period else '')
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    settings = get_company_settings(cursor, db_type, current_user['company_id'])
+    sdate = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
+    q = f"SELECT COALESCE(ps.vat_rate,0) AS rate, COALESCE(SUM(ps.total_amount),0) AS gross, COALESCE(SUM(ps.vat_amount),0) AS vat FROM pos_sales ps WHERE ps.company_id = {p}"
+    params = [current_user['company_id']]
+    if from_date:
+        q += f" AND {sdate} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {sdate} <= {p}"; params.append(to_date)
+    q += " GROUP BY COALESCE(ps.vat_rate,0)"
+    cursor.execute(q, tuple(params))
+    output_by_rate = dict_fetchall(cursor, db_type)
+    gdate = "to_char(gr.receipt_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(gr.receipt_date AS TEXT),1,10)"
+    q2 = f"""SELECT gr.vat_rate AS rate, gr.supplier_name,
+        COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS gross
+        FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
+        WHERE gr.company_id = {p}"""
+    params2 = [current_user['company_id']]
+    if from_date:
+        q2 += f" AND {gdate} >= {p}"; params2.append(from_date)
+    if to_date:
+        q2 += f" AND {gdate} <= {p}"; params2.append(to_date)
+    q2 += " GROUP BY gr.vat_rate, gr.supplier_name"
+    cursor.execute(q2, tuple(params2))
+    input_rows = dict_fetchall(cursor, db_type)
+    cursor.close()
+    output_vat = sum(float(r['vat'] or 0) for r in output_by_rate)
+    output_gross = sum(float(r['gross'] or 0) for r in output_by_rate)
+    input_details = []
+    input_vat = 0.0; input_gross = 0.0
+    for r in input_rows:
+        rate = float(r.get('rate') or 0)
+        gross = float(r['gross'] or 0)
+        net = gross / (1 + rate / 100.0) if rate > 0 else gross
+        vat = gross - net
+        input_details.append({'supplier': r.get('supplier_name'), 'vat_rate': rate, 'gross': round(gross, 2), 'net': round(net, 2), 'vat': round(vat, 2)})
+        input_vat += vat; input_gross += gross
+    return jsonify({'from': from_date, 'to': to_date, 'period': period,
+                    'currency': settings.get('base_currency'), 'default_vat_rate': settings.get('vat_rate'),
+                    'output': {'gross': round(output_gross, 2), 'vat': round(output_vat, 2),
+                               'net': round(output_gross - output_vat, 2),
+                               'by_rate': [{'vat_rate': float(r.get('rate') or 0), 'gross': round(float(r['gross'] or 0), 2), 'vat': round(float(r['vat'] or 0), 2)} for r in output_by_rate]},
+                    'input': {'gross': round(input_gross, 2), 'vat': round(input_vat, 2),
+                              'net': round(input_gross - input_vat, 2), 'details': input_details},
+                    'net_vat_payable': round(output_vat - input_vat, 2)})
+
+@app.route('/api/export/vat.xlsx', methods=['GET'])
+@token_required
+def export_vat_xlsx(current_user):
+    period = request.args.get('period') or datetime.date.today().strftime('%Y-%m')
+    # Compute directly (same aggregation as vat_report)
+    from_date = f"{period}-01"; to_date = f"{period}-31"
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    gdate = "to_char(gr.receipt_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(gr.receipt_date AS TEXT),1,10)"
+    sdate = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
+    cursor.execute(f"SELECT COALESCE(SUM(vat_amount),0) AS vat, COALESCE(SUM(total_amount),0) AS gross FROM pos_sales ps WHERE ps.company_id = {p} AND {sdate} >= {p} AND {sdate} <= {p}",
+                   (current_user['company_id'], from_date, to_date))
+    out = dict_fetchone(cursor, db_type) or {}
+    cursor.execute(f"""SELECT gr.supplier_name, gr.vat_rate, COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS gross
+        FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
+        WHERE gr.company_id = {p} AND {gdate} >= {p} AND {gdate} <= {p} GROUP BY gr.supplier_name, gr.vat_rate""",
+        (current_user['company_id'], from_date, to_date))
+    ins = dict_fetchall(cursor, db_type)
+    cursor.close()
+    rows = [{'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': round(float(out.get('gross') or 0), 2), 'vat': round(float(out.get('vat') or 0), 2)}]
+    for r in ins:
+        gross = float(r['gross'] or 0); rate = float(r.get('vat_rate') or 0)
+        rows.append({'type': 'input_vat', 'description': r.get('supplier_name') or '', 'gross': round(gross, 2), 'vat': round(gross - gross / (1 + rate / 100.0) if rate > 0 else 0, 2)})
+    return _xlsx_response(rows, f'vat-{period}.xlsx')
+
+def _add_months(d, months):
+    month = d.month - 1 + months
+    year = d.year + month // 12
+    month = month % 12 + 1
+    day = min(d.day, 28)
+    return datetime.date(year, month, day)
+
+def _months_elapsed(start, as_of):
+    if as_of < start:
+        return 0
+    months = (as_of.year - start.year) * 12 + (as_of.month - start.month)
+    if as_of.day >= start.day:
+        months += 1
+    return months
+
+def _depreciation_target(asset, as_of):
+    life = int(asset.get('useful_life_months') or 60) or 60
+    cost = float(asset.get('purchase_cost') or 0)
+    residual = float(asset.get('residual_value') or 0)
+    depreciable = max(cost - residual, 0)
+    monthly = depreciable / life if life else 0
+    purchase = None
+    if asset.get('purchase_date'):
+        try:
+            purchase = datetime.date.fromisoformat(str(asset['purchase_date'])[:10])
+        except Exception:
+            purchase = None
+    elapsed = _months_elapsed(purchase, as_of) if purchase else 0
+    elapsed = min(elapsed, life)
+    return round(monthly * elapsed, 2), round(monthly, 2), elapsed
+
+@app.route('/api/assets/<int:asset_id>/depreciation-schedule', methods=['GET'])
+@token_required
+def depreciation_schedule(current_user, asset_id):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"SELECT * FROM assets WHERE id = {p} AND company_id = {p} LIMIT 1", (asset_id, current_user['company_id']))
+    asset = dict_fetchone(cursor, db_type)
+    cursor.close()
+    if not asset:
+        return jsonify({'success': False, 'message': 'Asset not found'}), 404
+    life = int(asset.get('useful_life_months') or 60)
+    try:
+        purchase = datetime.date.fromisoformat(str(asset['purchase_date'])[:10])
+    except Exception:
+        purchase = None
+    _, monthly, _ = _depreciation_target(asset, purchase or datetime.date.today())
+    rows = []
+    if purchase:
+        for i in range(1, life + 1):
+            accum = round(monthly * i, 2)
+            rows.append({'month': i, 'date': _add_months(purchase, i - 1).isoformat(),
+                         'monthly': round(monthly, 2), 'accumulated': accum,
+                         'book_value': round(float(asset.get('purchase_cost') or 0) - accum, 2)})
+    return jsonify({'asset': asset, 'monthly_depreciation': round(monthly, 2), 'schedule': rows})
+
+@app.route('/api/assets/<int:asset_id>/depreciate', methods=['POST'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def post_depreciation(current_user, asset_id):
+    data = request.json or {}
+    as_of_raw = data.get('as_of') or datetime.date.today().isoformat()
+    try:
+        as_of = datetime.date.fromisoformat(str(as_of_raw)[:10])
+    except Exception:
+        return jsonify({'success': False, 'message': 'Invalid as_of date'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if is_period_closed(cursor, db_type, as_of.isoformat()):
+        cursor.close()
+        return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
+    try:
+        cursor.execute(f"SELECT * FROM assets WHERE id = {p} AND company_id = {p} LIMIT 1", (asset_id, current_user['company_id']))
+        asset = dict_fetchone(cursor, db_type)
+        if not asset:
+            return jsonify({'success': False, 'message': 'Asset not found'}), 404
+        target, monthly, elapsed = _depreciation_target(asset, as_of)
+        posted = float(asset.get('depreciation_posted_amount') or 0)
+        delta = round(target - posted, 2)
+        if delta <= 0.005:
+            cursor.close()
+            return jsonify({'success': True, 'already_posted': True, 'posted_total': round(posted, 2), 'target': target, 'journal_id': None})
+        journal_id = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
+                                  as_of.isoformat(), f"Depreciation {asset.get('asset_code')} ({elapsed} months)",
+                                  'depreciation', asset_id,
+                                  [{'account_code': '5120', 'debit': delta, 'credit': 0, 'cost_center_id': asset.get('cost_center_id')},
+                                   {'account_code': '1420', 'debit': 0, 'credit': delta}])
+        cursor.execute(f"UPDATE assets SET depreciation_posted_amount = {p} WHERE id = {p}", (round(posted + delta, 2), asset_id))
+        audit_insert(cursor, db_type, current_user, 'depreciation', 'asset', asset_id, {'posted': posted}, {'delta': delta, 'journal_id': journal_id})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'posted_delta': delta, 'posted_total': round(posted + delta, 2), 'journal_id': journal_id, 'monthly': monthly})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/reports/depreciation', methods=['GET'])
+@token_required
+def depreciation_report(current_user):
+    as_of_raw = request.args.get('as_of') or datetime.date.today().isoformat()
+    try:
+        as_of = datetime.date.fromisoformat(str(as_of_raw)[:10])
+    except Exception:
+        as_of = datetime.date.today()
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"SELECT * FROM assets WHERE company_id = {p} ORDER BY id", (current_user['company_id'],))
+    assets = dict_fetchall(cursor, db_type); cursor.close()
+    rows = []
+    for a in assets:
+        target, monthly, elapsed = _depreciation_target(a, as_of)
+        posted = float(a.get('depreciation_posted_amount') or 0)
+        rows.append({'asset_id': a['id'], 'asset_code': a.get('asset_code'), 'name_ar': a.get('name_ar'),
+                     'purchase_cost': float(a.get('purchase_cost') or 0), 'monthly': monthly, 'elapsed_months': elapsed,
+                     'accumulated_target': target, 'posted': round(posted, 2), 'pending': round(target - posted, 2),
+                     'book_value': round(float(a.get('purchase_cost') or 0) - target, 2)})
+    return jsonify({'as_of': as_of.isoformat(), 'depreciation': rows})
 
 # ============================================================
 # FRONTEND (served at / and /frontend/...)
