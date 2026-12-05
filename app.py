@@ -1,4 +1,4 @@
-﻿import sqlite3
+import sqlite3
 import os
 import time
 import jwt
@@ -662,7 +662,11 @@ def ensure_db_init():
         try:
             init_db()
             app._db_initialized = True
+            app.config['LAST_INIT_ERROR'] = None
         except Exception as e:
+            import traceback
+            traceback.print_exc()
+            app.config['LAST_INIT_ERROR'] = str(e)
             print(f"DB Init warning: {e}")
 
 # ============================================================
@@ -676,21 +680,47 @@ def login():
     
     if not username or not password:
         return jsonify({'success': False, 'message': 'username and password required'}), 400
-    
-    conn = get_db()
-    db_type = get_db_type()
-    cursor = conn.cursor()
-    
-    if db_type == 'postgres':
-        cursor.execute("SELECT * FROM users WHERE username = %s AND is_active = TRUE", (username,))
-    else:
-        cursor.execute("SELECT * FROM users WHERE username = ? AND is_active = 1", (username,))
-    
-    user = dict_fetchone(cursor, db_type)
-    cursor.close()
-    
+
+    def fetch_user():
+        conn = get_db()
+        db_type = get_db_type()
+        cursor = conn.cursor()
+        if db_type == 'postgres':
+            cursor.execute("SELECT * FROM users WHERE username = %s AND is_active = TRUE", (username,))
+        else:
+            cursor.execute("SELECT * FROM users WHERE username = ? AND is_active = 1", (username,))
+        result = dict_fetchone(cursor, db_type)
+        cursor.close()
+        return result
+
+    try:
+        user = fetch_user()
+        if user is None:
+            # Tables may exist but the seed admin may be missing (partial
+            # first-run init) - re-run init once and look again.
+            try:
+                init_db()
+                app._db_initialized = True
+                user = fetch_user()
+            except Exception:
+                pass
+    except Exception as e:
+        # One retry: (re)create tables + admin user, then try again
+        try:
+            if hasattr(app, '_db_initialized'):
+                del app._db_initialized
+            g.pop('db', None)
+            g.pop('db_type', None)
+            init_db()
+            app._db_initialized = True
+            user = fetch_user()
+        except Exception as e2:
+            import traceback
+            traceback.print_exc()
+            return jsonify({'success': False, 'message': 'Database connection failed', 'error': str(e2)}), 503
+
     if not user or not check_password_hash(user['password_hash'], password):
-        return jsonify({'success': False, 'message': 'Invalid credentials'}), 401
+        return jsonify({'success': False, 'message': 'Invalid username or password'}), 401
     
     token = jwt.encode({
         'user_id': user['id'],
@@ -1420,13 +1450,24 @@ def inventory_value_report(current_user):
 def health():
     db_status = 'not-checked'
     db_error = None
+    admin_exists = None
     try:
         conn = get_db()
         cursor = conn.cursor()
         cursor.execute("SELECT 1")
         cursor.fetchall()
-        cursor.close()
         db_status = 'connected'
+        try:
+            cursor.execute("SELECT COUNT(*) AS c FROM users WHERE username = 'admin'")
+            row = dict_fetchone(cursor, get_db_type())
+            admin_exists = bool(row and row.get('c'))
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            admin_exists = False
+        cursor.close()
     except Exception as e:
         db_status = 'failed'
         db_error = str(e)
@@ -1436,7 +1477,10 @@ def health():
         'database': 'PostgreSQL' if USE_POSTGRESQL else 'SQLite',
         'db_status': db_status,
         'db_error': db_error,
-        'version': '2.1.0'
+        'admin_exists': admin_exists,
+        'db_initialized': bool(getattr(app, '_db_initialized', False)),
+        'init_error': app.config.get('LAST_INIT_ERROR'),
+        'version': '2.2.0'
     })
 
 # ============================================================
