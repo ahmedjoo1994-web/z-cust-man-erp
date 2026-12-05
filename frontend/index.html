@@ -98,6 +98,45 @@
             border-color: #0284c7;
         }
     </style>
+
+    <style>
+        /* ==== Premium UI polish (v3.3.2) ==== */
+        html { scroll-behavior: smooth; }
+        body { background: #edf2f7; }
+        ::selection { background: #0284c7; color: #fff; }
+        nav { background: rgba(255,255,255,.92) !important; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 4px 24px rgba(2,32,71,.07); }
+        main section:not(.hidden) { animation: pageIn .35s ease both; }
+        @keyframes pageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        main section h2 { position: relative; padding-right: 14px; }
+        main section h2::before { content: ""; position: absolute; right: 0; top: 5px; bottom: 5px; width: 5px; border-radius: 99px; background: linear-gradient(180deg,#0284c7,#8b5cf6); }
+        .bg-white.rounded-xl { box-shadow: 0 1px 3px rgba(15,23,42,.05), 0 12px 32px -14px rgba(15,23,42,.12); }
+        button { transition: transform .15s ease, box-shadow .15s ease, background-color .15s ease; }
+        .bg-brand-600 { box-shadow: 0 6px 16px -6px rgba(2,132,199,.55); }
+        .bg-brand-600:hover { transform: translateY(-1px); }
+        input, select, textarea { transition: border-color .15s ease, box-shadow .15s ease; }
+        input:focus, select:focus, textarea:focus { outline: none; border-color: #0284c7 !important; box-shadow: 0 0 0 3px rgba(2,132,199,.16); }
+        table td { font-variant-numeric: tabular-nums; }
+        tbody tr { transition: background-color .15s ease; }
+        #login-page { background: linear-gradient(135deg,#082f49 0%,#0369a1 45%,#6d28d9 130%); }
+        #login-page .bg-white { border-radius: 24px; box-shadow: 0 30px 60px -15px rgba(0,0,0,.45); }
+        /* Dashboard stat cards */
+        .stat-card { border: none !important; color: #fff; }
+        .stat-card h3, .stat-card p { color: #fff !important; }
+        .stat-blue { background: linear-gradient(135deg,#0ea5e9,#075985) !important; }
+        .stat-green { background: linear-gradient(135deg,#10b981,#065f46) !important; }
+        .stat-purple { background: linear-gradient(135deg,#8b5cf6,#5b21b6) !important; }
+        .stat-orange { background: linear-gradient(135deg,#f59e0b,#b45309) !important; }
+        .stat-card .w-10 { background: rgba(255,255,255,.22) !important; color: #fff !important; }
+        /* Modal entrance */
+        #item-modal .shadow-xl, #cost-modal .shadow-xl, #wo-modal .shadow-xl, #movement-modal .shadow-xl { animation: popIn .25s ease both; }
+        @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+        @media print {
+            nav, footer, #toast, button { display: none !important; }
+            body { background: #fff !important; }
+            .bg-white.rounded-xl { box-shadow: none !important; border: 1px solid #e5e7eb !important; }
+        }
+    </style>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚖️</text></svg>">
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
 
@@ -304,9 +343,23 @@
                     </button>
                 </div>
 
-                <!-- Stats Cards -->
+                <!-- Welcome banner -->
+            <div class="rounded-2xl overflow-hidden shadow-lg" style="background: linear-gradient(120deg,#075985 0%,#0284c7 55%,#7c3aed 130%);">
+                <div class="px-6 py-6 sm:px-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <h3 class="text-white text-xl sm:text-2xl font-bold">مرحباً بك في نظام <span class="curr-company">Z Cust Man ERP</span></h3>
+                        <p class="text-brand-100 text-sm mt-1">منصة التكاليف المتكاملة — مراكز ربحية وتكلفة، مخازن، F&B، غوص، إسكان ومحاسبة عامة</p>
+                    </div>
+                    <div class="text-white/90 text-sm bg-white/10 rounded-xl px-4 py-3 backdrop-blur">
+                        <div id="dash-date" class="font-medium">—</div>
+                        <div class="text-xs opacity-80 mt-1">عملة النظام: <span class="curr-name font-bold">ريال سعودي</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Stats Cards -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover stat-card stat-blue">
                         <div class="flex items-center justify-between">
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">إجمالي الأصناف</p>
@@ -317,7 +370,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover stat-card stat-green">
                         <div class="flex items-center justify-between">
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">إجمالي التكاليف</p>
@@ -329,7 +382,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover stat-card stat-purple">
                         <div class="flex items-center justify-between">
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">قيمة المخزون الحالية</p>
@@ -341,7 +394,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 card-hover stat-card stat-orange">
                         <div class="flex items-center justify-between">
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">أوامر الإنتاج النشطة</p>
@@ -3280,6 +3333,11 @@
         // INITIALIZATION
         // ============================================
         document.addEventListener('DOMContentLoaded', () => {
+            const dd = document.getElementById('dash-date');
+            if (dd) {
+                try { dd.textContent = new Date().toLocaleDateString('ar-SA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }); }
+                catch (e) { dd.textContent = new Date().toLocaleDateString(); }
+            }
             checkAuth();
         });
     </script>
