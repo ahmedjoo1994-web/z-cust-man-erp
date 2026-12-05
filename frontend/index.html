@@ -253,23 +253,47 @@
                     </div>
 
                     <div class="flex items-center gap-4">
-                        <div class="hidden lg:flex flex-wrap items-center justify-center gap-1 text-sm">
-                            <button onclick="showSection('dashboard')" class="nav-link active text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-chart-pie mr-1"></i> الرئيسية</button>
-                            <button onclick="showSection('centers')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-building mr-1"></i> مراكز التكلفة</button>
-                            <button onclick="showSection('items')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-box mr-1"></i> الأصناف</button>
-                            <button onclick="showSection('inventory')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-arrows-left-right mr-1"></i> المخزون</button>
-                            <button onclick="showSection('purchasing')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cart-shopping mr-1"></i> المشتريات</button>
-                            <button onclick="showSection('sales')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cash-register mr-1"></i> المبيعات POS</button>
-                            <button onclick="showSection('diving')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-water mr-1"></i> الغوص والصيانة</button>
-                            <button onclick="showSection('kitchen')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-utensils mr-1"></i> المطبخ F&B</button>
-                            <button onclick="showSection('housing')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-bed mr-1"></i> الإسكان</button>
-                            <button onclick="showSection('costs')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-money-bill-wave mr-1"></i> التكاليف</button>
-                            <button onclick="showSection('controls')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-shield-halved mr-1"></i> الرقابة والهالك</button>
-                            <button onclick="showSection('production')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cube mr-1"></i> الإنتاج</button>
-                            <button onclick="showSection('accounting')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-book mr-1"></i> المحاسبة والضريبة</button>
-                            <button data-admin-only style="display:none" onclick="showSection('users')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-users-gear mr-1"></i> المستخدمون</button>
-                            <button onclick="showSection('settings')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-globe mr-1"></i> الدولة والعملة</button>
-                            <button onclick="showSection('reports')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-chart-bar mr-1"></i> التقارير</button>
+                        <div class="hidden lg:flex items-center justify-center gap-1 text-sm">
+                            <button onclick="showSection('dashboard')" class="nav-link active text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-bold transition px-3 py-2 rounded-xl"><i class="fa-solid fa-chart-pie ml-1"></i> الرئيسية</button>
+
+                            <div class="relative group">
+                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-gears"></i> التشغيل <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                                    <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
+                                        <button onclick="showSection('inventory')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-arrows-left-right text-brand-500"></i> المخزون وكارت الصنف</button>
+                                        <button onclick="showSection('purchasing')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-brand-500"></i> المشتريات والاستلام</button>
+                                        <button onclick="showSection('sales')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cash-register text-brand-500"></i> المبيعات POS</button>
+                                        <button onclick="showSection('diving')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-water text-brand-500"></i> الغوص والصيانة</button>
+                                        <button onclick="showSection('kitchen')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-utensils text-brand-500"></i> المطبخ F&B</button>
+                                        <button onclick="showSection('housing')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-bed text-brand-500"></i> الإسكان وCPOR</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="relative group">
+                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-coins"></i> المالية والتكاليف <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                                    <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
+                                        <button onclick="showSection('centers')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-building text-brand-500"></i> مراكز التكلفة والأرباح</button>
+                                        <button onclick="showSection('costs')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-money-bill-wave text-brand-500"></i> قيود التكاليف</button>
+                                        <button onclick="showSection('accounting')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-book text-brand-500"></i> المحاسبة والضريبة</button>
+                                        <button onclick="showSection('reports')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-chart-bar text-brand-500"></i> التقارير والتحليلات</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="relative group">
+                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-sliders"></i> عام <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                                    <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
+                                        <button onclick="showSection('items')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-box text-brand-500"></i> دليل الأصناف</button>
+                                        <button onclick="showSection('production')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cube text-brand-500"></i> الإنتاج وأوامر العمل</button>
+                                        <button onclick="showSection('controls')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-shield-halved text-brand-500"></i> الرقابة والهالك والعهد</button>
+                                        <button data-admin-only style="display:none" onclick="showSection('users')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-users-gear text-brand-500"></i> المستخدمون (المدير فقط)</button>
+                                        <button onclick="showSection('settings')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-globe text-brand-500"></i> الدولة والعملة والمنشأة</button>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="flex items-center gap-3 ml-4">
@@ -297,31 +321,24 @@
                 <button onclick="showSection('dashboard'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3">
                     <i class="fa-solid fa-chart-pie"></i> الرئيسية
                 </button>
-                <button onclick="showSection('items'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3">
-                    <i class="fa-solid fa-box"></i> الأصناف
-                </button>
-                <button onclick="showSection('inventory'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3">
-                    <i class="fa-solid fa-arrows-left-right"></i> المخزون
-                </button>
-                <button onclick="showSection('costs'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3">
-                    <i class="fa-solid fa-money-bill-wave"></i> التكاليف
-                </button>
-                <button onclick="showSection('production'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3">
-                    <i class="fa-solid fa-cube"></i> الإنتاج
-                </button>
-                <button onclick="showSection('centers'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-building"></i> مراكز التكلفة والأرباح</button>
-                <button onclick="showSection('purchasing'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-cart-shopping"></i> المشتريات والاستلام</button>
-                <button onclick="showSection('sales'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-cash-register"></i> المبيعات POS</button>
-                <button onclick="showSection('diving'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-water"></i> الغوص والصيانة والأصول</button>
-                <button onclick="showSection('kitchen'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-utensils"></i> المطبخ والوصفات F&B</button>
-                <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
-                <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
-                <button onclick="showSection('accounting'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-book"></i> المحاسبة والقيود والضريبة</button>
-                <button data-admin-only style="display:none" onclick="showSection('users'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-users-gear"></i> المستخدمون (المدير فقط)</button>
-                <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والضريبة</button>
-                <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3">
-                    <i class="fa-solid fa-chart-bar"></i> التقارير
-                </button>
+                <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">التشغيل</div>
+                <button onclick="showSection('inventory'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-arrows-left-right"></i> المخزون وكارت الصنف</button>
+                <button onclick="showSection('purchasing'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-cart-shopping"></i> المشتريات والاستلام</button>
+                <button onclick="showSection('sales'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-cash-register"></i> المبيعات POS</button>
+                <button onclick="showSection('diving'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-water"></i> الغوص والصيانة والأصول</button>
+                <button onclick="showSection('kitchen'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-utensils"></i> المطبخ والوصفات F&B</button>
+                <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
+                <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">المالية والتكاليف</div>
+                <button onclick="showSection('centers'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-building"></i> مراكز التكلفة والأرباح</button>
+                <button onclick="showSection('costs'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-money-bill-wave"></i> قيود التكاليف</button>
+                <button onclick="showSection('accounting'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-book"></i> المحاسبة والقيود والضريبة</button>
+                <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-chart-bar"></i> التقارير والتحليلات</button>
+                <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">عام</div>
+                <button onclick="showSection('items'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-box"></i> دليل الأصناف</button>
+                <button onclick="showSection('production'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-cube"></i> الإنتاج وأوامر العمل</button>
+                <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
+                <button data-admin-only style="display:none" onclick="showSection('users'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-users-gear"></i> المستخدمون (المدير فقط)</button>
+                <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والمنشأة</button>
                 <button onclick="logout(); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3 mt-4">
                     <i class="fa-solid fa-sign-out-alt"></i> خروج
                 </button>
@@ -943,6 +960,20 @@
 
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">شجرة الحسابات وأرصدتها</h3>
+                        <form id="acc-form" class="grid grid-cols-2 gap-2 mb-4 pb-4 border-b border-gray-100">
+                            <input id="acc-code" required placeholder="كود الحساب (مثال 5131)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="acc-type" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                <option value="expense">مصروفات</option>
+                                <option value="asset">أصول</option>
+                                <option value="liability">التزامات</option>
+                                <option value="equity">حقوق ملكية</option>
+                                <option value="income">إيرادات</option>
+                            </select>
+                            <input id="acc-name-ar" required placeholder="اسم الحساب بالعربية" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2">
+                            <input id="acc-name-en" placeholder="الاسم بالإنجليزية (اختياري)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="acc-parent" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2"><i class="fa-solid fa-plus mr-1"></i> إضافة حساب إلى الشجرة</button>
+                        </form>
                         <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -2885,18 +2916,35 @@
                 const data = await fetchAPI('/accounts');
                 window._accounts = data.accounts || [];
                 setOptions('je-account', window._accounts, a => `${a.code} - ${a.name_ar}`, 'اختر الحساب');
+                setOptions('acc-parent', window._accounts, a => `${a.code} - ${a.name_ar}`, 'بدون حساب أب');
                 const tb = document.getElementById('accounts-table-body');
                 tb.innerHTML = '';
+                const typeLabels = { asset: ['أصول', 'badge-info'], liability: ['التزامات', 'badge-warning'], equity: ['حقوق ملكية', 'badge-purple'], income: ['إيرادات', 'badge-success'], expense: ['مصروفات', 'badge-danger'] };
                 window._accounts.forEach(a => {
                     const bal = parseFloat(a.balance || 0);
+                    const tl = typeLabels[a.account_type] || [a.account_type, 'badge-info'];
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2">${a.account_type}</td><td class="px-3 py-2">${bal.toFixed(2)}</td>`;
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2"><span class="badge ${tl[1]}">${tl[0]}</span></td><td class="px-3 py-2">${bal.toFixed(2)}</td>`;
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
             loadTrialBalance(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
             loadPayables(); loadDeposits(); loadLabor(); loadBudgets();
         }
+
+        document.getElementById('acc-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const parentVal = document.getElementById('acc-parent').value;
+            const res = await fetchAPI('/accounts', { method: 'POST', body: JSON.stringify({
+                code: document.getElementById('acc-code').value.trim(),
+                name_ar: document.getElementById('acc-name-ar').value.trim(),
+                name_en: document.getElementById('acc-name-en').value.trim(),
+                account_type: document.getElementById('acc-type').value,
+                parent_id: parentVal ? parseInt(parentVal) : null
+            }) });
+            showToast(res.success ? 'تمت إضافة الحساب إلى الشجرة بنجاح' : (res.message || 'فشل إضافة الحساب — تأكد أن الكود غير مكرر'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadAccounting(); }
+        });
 
         function jeAddLine() {
             const accId = document.getElementById('je-account').value;
