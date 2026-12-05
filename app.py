@@ -797,6 +797,12 @@ def record_movement(cursor, db_type, company_id, item_id, movement_type, quantit
 
 def init_tourism_db(cursor, db_type, conn):
     """Tourism tables + column migrations + seed centers/stores/users."""
+    # Multi-currency / country settings (created first so settings endpoints always work)
+    if db_type == 'postgres':
+        cursor.execute("CREATE TABLE IF NOT EXISTS company_settings (company_id INTEGER PRIMARY KEY REFERENCES companies(id), country_code VARCHAR(5) DEFAULT 'SA', country_name_ar VARCHAR(100) DEFAULT 'السعودية', base_currency VARCHAR(10) DEFAULT 'SAR', currency_name_ar VARCHAR(100) DEFAULT 'ريال سعودي', currency_symbol VARCHAR(10) DEFAULT 'ر.س', vat_rate DECIMAL(6,2) DEFAULT 15, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    else:
+        cursor.execute("CREATE TABLE IF NOT EXISTS company_settings (company_id INTEGER PRIMARY KEY, country_code TEXT DEFAULT 'SA', country_name_ar TEXT DEFAULT 'السعودية', base_currency TEXT DEFAULT 'SAR', currency_name_ar TEXT DEFAULT 'ريال سعودي', currency_symbol TEXT DEFAULT 'ر.س', vat_rate DECIMAL(6,2) DEFAULT 15, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    conn.commit()
     if db_type == 'postgres':
         DDL = [
             "CREATE TABLE IF NOT EXISTS cost_centers (id SERIAL PRIMARY KEY, code VARCHAR(50) UNIQUE NOT NULL, name_ar VARCHAR(200) NOT NULL, name_en VARCHAR(200), center_type VARCHAR(20) DEFAULT 'profit', parent_id INTEGER REFERENCES cost_centers(id), headcount INTEGER DEFAULT 0, allocation_basis VARCHAR(100), is_active BOOLEAN DEFAULT TRUE, company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
@@ -1701,11 +1707,14 @@ def cost_summary_report(current_user):
     # Calculate grand total
     grand_total = sum(float(item['total_amount'] or 0) for item in summary)
     
+    _settings = get_company_settings(cursor, db_type, current_user['company_id'])
     cursor.close()
     return jsonify({
         'summary': summary,
         'grand_total': grand_total,
-        'currency': 'SAR'
+        'currency': _settings.get('base_currency', 'SAR'),
+        'currency_symbol': _settings.get('currency_symbol', ''),
+        'vat_rate': _settings.get('vat_rate')
     })
 
 @app.route('/api/reports/monthly-costs', methods=['GET'])
@@ -1803,7 +1812,7 @@ def health():
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.0.0'
+        'version': '3.1.0'
     })
 
 # ============================================================
@@ -2199,11 +2208,11 @@ def add_petty_cash(current_user):
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO petty_cash_expenses (employee_name,description,amount,currency,cost_center_id,expense_date,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), data.get('currency','EGP'), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
+                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO petty_cash_expenses (employee_name,description,amount,currency,cost_center_id,expense_date,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p})",
-                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), data.get('currency','EGP'), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
+                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
             new_id = cursor.lastrowid
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
@@ -2395,7 +2404,7 @@ def add_goods_receipt(current_user):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     grn_number = data.get('grn_number') or (_unique_number('GRN'))
-    vat_rate = float(data.get('vat_rate', 0) or 0)
+    vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
     warnings = []
     try:
         # Pre-validate lines + vendor price variance (before any writes)
@@ -2420,11 +2429,11 @@ def add_goods_receipt(current_user):
             })
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), data.get('currency','EGP'), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
+                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
             grn_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), data.get('currency','EGP'), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
+                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
             grn_id = cursor.lastrowid
         for plan in plans:
             item = plan['item']
@@ -2500,17 +2509,17 @@ def add_pos_sale(current_user):
                           'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item})
     total_amount = sum(pl['qty'] * pl['unit_price'] for pl in plans)
     total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
-    vat_rate = float(data.get('vat_rate', 0) or 0)
+    vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
     vat_amount = total_amount - (total_amount / (1 + vat_rate / 100.0)) if vat_rate > 0 else 0
     sale_number = data.get('sale_number') or (_unique_number('POS'))
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, data.get('currency','EGP'), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, data.get('currency','EGP'), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.lastrowid
         for pl in plans:
             cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
@@ -3153,6 +3162,97 @@ def import_occupancy_confirm(current_user):
             cursor = conn.cursor()
     conn.commit(); cursor.close()
     return jsonify({'success': True, 'inserted': inserted, 'errors': errors})
+
+# ============================================================
+# COUNTRY / CURRENCY / VAT SETTINGS
+# ============================================================
+COUNTRY_PRESETS = [
+    {'country_code': 'EG', 'country_name_ar': 'مصر', 'base_currency': 'EGP', 'currency_name_ar': 'جنيه مصري', 'currency_symbol': 'ج.م', 'vat_rate': 14},
+    {'country_code': 'SA', 'country_name_ar': 'السعودية', 'base_currency': 'SAR', 'currency_name_ar': 'ريال سعودي', 'currency_symbol': 'ر.س', 'vat_rate': 15},
+    {'country_code': 'AE', 'country_name_ar': 'الإمارات', 'base_currency': 'AED', 'currency_name_ar': 'درهم إماراتي', 'currency_symbol': 'د.إ', 'vat_rate': 5},
+    {'country_code': 'QA', 'country_name_ar': 'قطر', 'base_currency': 'QAR', 'currency_name_ar': 'ريال قطري', 'currency_symbol': 'ر.ق', 'vat_rate': 0},
+    {'country_code': 'KW', 'country_name_ar': 'الكويت', 'base_currency': 'KWD', 'currency_name_ar': 'دينار كويتي', 'currency_symbol': 'د.ك', 'vat_rate': 0},
+    {'country_code': 'JO', 'country_name_ar': 'الأردن', 'base_currency': 'JOD', 'currency_name_ar': 'دينار أردني', 'currency_symbol': 'د.أ', 'vat_rate': 16},
+    {'country_code': 'MA', 'country_name_ar': 'المغرب', 'base_currency': 'MAD', 'currency_name_ar': 'درهم مغربي', 'currency_symbol': 'د.م.', 'vat_rate': 20},
+    {'country_code': 'US', 'country_name_ar': 'أمريكا', 'base_currency': 'USD', 'currency_name_ar': 'دولار أمريكي', 'currency_symbol': '$', 'vat_rate': 0},
+    {'country_code': 'DE', 'country_name_ar': 'ألمانيا', 'base_currency': 'EUR', 'currency_name_ar': 'يورو', 'currency_symbol': '€', 'vat_rate': 19},
+    {'country_code': 'FR', 'country_name_ar': 'فرنسا', 'base_currency': 'EUR', 'currency_name_ar': 'يورو', 'currency_symbol': '€', 'vat_rate': 20},
+]
+
+def get_company_settings(cursor, db_type, company_id):
+    p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM company_settings WHERE company_id = {p} LIMIT 1", (company_id,))
+        row = dict_fetchone(cursor, db_type)
+    except Exception:
+        row = None
+    if row:
+        return row
+    # Fall back to the company's currency column / Saudi defaults
+    try:
+        cursor.execute(f"SELECT currency FROM companies WHERE id = {p} LIMIT 1", (company_id,))
+        crow = dict_fetchone(cursor, db_type)
+        cur = (crow or {}).get('currency') or 'SAR'
+    except Exception:
+        cur = 'SAR'
+    for preset in COUNTRY_PRESETS:
+        if preset['base_currency'] == cur:
+            return dict(preset)
+    return {'country_code': 'SA', 'country_name_ar': 'السعودية', 'base_currency': cur, 'currency_name_ar': cur, 'currency_symbol': cur, 'vat_rate': 15}
+
+def get_default_currency(company_id):
+    try:
+        conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+        settings = get_company_settings(cursor, db_type, company_id)
+        cursor.close()
+        return settings.get('base_currency') or 'SAR'
+    except Exception:
+        return 'SAR'
+
+@app.route('/api/settings', methods=['GET'])
+@token_required
+def get_settings(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+    settings = get_company_settings(cursor, db_type, current_user['company_id'])
+    cursor.close()
+    return jsonify({'settings': settings, 'presets': COUNTRY_PRESETS})
+
+@app.route('/api/settings', methods=['PUT'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def update_settings(current_user):
+    data = request.json or {}
+    country_code = (data.get('country_code') or '').upper().strip()
+    preset = next((x for x in COUNTRY_PRESETS if x['country_code'] == country_code), None)
+    base_currency = (data.get('base_currency') or (preset or {}).get('base_currency') or 'SAR').upper()
+    merged = dict(preset or {})
+    merged.update({
+        'country_code': country_code or (preset or {}).get('country_code', 'SA'),
+        'country_name_ar': data.get('country_name_ar') or merged.get('country_name_ar', ''),
+        'base_currency': base_currency,
+        'currency_name_ar': data.get('currency_name_ar') or merged.get('currency_name_ar', base_currency),
+        'currency_symbol': data.get('currency_symbol') or merged.get('currency_symbol', base_currency),
+        'vat_rate': float(data['vat_rate']) if data.get('vat_rate') is not None else float(merged.get('vat_rate', 0) or 0),
+    })
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT company_id FROM company_settings WHERE company_id = {p} LIMIT 1", (current_user['company_id'],))
+        existing = cursor.fetchone()
+        if existing:
+            cursor.execute(f"""UPDATE company_settings SET country_code={p}, country_name_ar={p}, base_currency={p},
+                currency_name_ar={p}, currency_symbol={p}, vat_rate={p} WHERE company_id={p}""",
+                (merged['country_code'], merged['country_name_ar'], merged['base_currency'], merged['currency_name_ar'],
+                 merged['currency_symbol'], merged['vat_rate'], current_user['company_id']))
+        else:
+            cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate) VALUES ({p},{p},{p},{p},{p},{p},{p})",
+                           (current_user['company_id'], merged['country_code'], merged['country_name_ar'], merged['base_currency'],
+                            merged['currency_name_ar'], merged['currency_symbol'], merged['vat_rate']))
+        cursor.execute(f"UPDATE companies SET currency = {p} WHERE id = {p}", (merged['base_currency'], current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'update_settings', 'company_settings', current_user['company_id'], None, merged)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'settings': merged})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
 
 # ============================================================
 # FRONTEND (served at / and /frontend/...)

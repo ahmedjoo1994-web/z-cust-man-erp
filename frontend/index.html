@@ -202,6 +202,7 @@
                             <button onclick="showSection('costs')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-money-bill-wave mr-1"></i> التكاليف</button>
                             <button onclick="showSection('controls')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-shield-halved mr-1"></i> الرقابة والهالك</button>
                             <button onclick="showSection('production')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cube mr-1"></i> الإنتاج</button>
+                            <button onclick="showSection('settings')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-globe mr-1"></i> الدولة والعملة</button>
                             <button onclick="showSection('reports')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-chart-bar mr-1"></i> التقارير</button>
                         </div>
 
@@ -249,6 +250,7 @@
                 <button onclick="showSection('kitchen'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-utensils"></i> المطبخ والوصفات F&B</button>
                 <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
                 <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
+                <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والضريبة</button>
                 <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3">
                     <i class="fa-solid fa-chart-bar"></i> التقارير
                 </button>
@@ -291,7 +293,7 @@
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">إجمالي التكاليف</p>
                                 <h3 class="text-2xl font-bold text-gray-900" id="stat-costs">0.00</h3>
-                                <p class="text-xs text-gray-400 mt-1">ريال سعودي</p>
+                                <p class="text-xs text-gray-400 mt-1"><span class="curr-name">ريال سعودي</span></p>
                             </div>
                             <div class="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center text-green-600">
                                 <i class="fa-solid fa-ribbon"></i>
@@ -303,7 +305,7 @@
                             <div>
                                 <p class="text-sm text-gray-500 font-medium">قيمة المخزون الحالية</p>
                                 <h3 class="text-2xl font-bold text-gray-900" id="stat-inventory">0.00</h3>
-                                <p class="text-xs text-gray-400 mt-1">ريال سعودي</p>
+                                <p class="text-xs text-gray-400 mt-1"><span class="curr-name">ريال سعودي</span></p>
                             </div>
                             <div class="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center text-purple-600">
                                 <i class="fa-solid fa-cubes"></i>
@@ -432,7 +434,7 @@
                                 <input type="number" id="movement-qty" step="0.001" placeholder="0" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة للوحدة (ريال)</label>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة للوحدة (<span class="curr-symbol">ر.س</span>)</label>
                                 <input type="number" id="movement-cost" step="0.01" placeholder="0.00" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
                             </div>
                             <div>
@@ -491,7 +493,7 @@
                                 </select>
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">المبلغ (ريال)</label>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">المبلغ (<span class="curr-symbol">ر.س</span>)</label>
                                 <input type="number" id="ce-amount" step="0.01" placeholder="0.00" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
                             </div>
                             <div>
@@ -836,6 +838,39 @@
                 </div>
             </section>
 
+            <!-- === SETTINGS: COUNTRY / CURRENCY / VAT === -->
+            <section id="settings" class="hidden space-y-6">
+                <h2 class="text-2xl font-bold text-gray-900">إعدادات الدولة والعملة والضريبة</h2>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-4">بيانات المنشأة</h3>
+                        <form id="settings-form" class="space-y-3">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">الدولة</label>
+                                <select id="set-country" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
+                                <p class="text-xs text-gray-500 mt-1">اختيار الدولة يعبّي العملة ونسبة ضريبة القيمة المضافة القياسية تلقائياً — وتقدر تعدّل النسبة يدوياً بعد كده.</p>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">رمز العملة (ISO)</label><input id="set-currency-code" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="EGP"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">رمز العرض</label><input id="set-symbol" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ج.م"></div>
+                            </div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">اسم العملة</label><input id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="جنيه مصري"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">نسبة ضريبة القيمة المضافة %</label><input id="set-vat" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="14"></div>
+                            <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">حفظ الإعدادات</button>
+                        </form>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">الإعداد الحالي المفعّل</h3>
+                        <div id="set-summary" class="text-sm text-gray-700 space-y-2"></div>
+                        <div class="mt-5 text-sm text-gray-500 leading-7">
+                            <p>• العملة المختارة بتظهر في كل الشاشات والتقارير وملفات PDF والرسوم البيانية.</p>
+                            <p>• نسبة الضريبة الافتراضية دي بتُستخدم عند إنشاء فواتير الشراء والبيع الجديدة (GRN / POS) ويمكن تجاوزها لكل مستند على حدة.</p>
+                            <p>• أسعار الصادرات والمبيعات القديمة بتفضل محفوظة بعملتها وسعر صرفها وقت الحركة.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- === REPORTS SECTION === -->
             <section id="reports" class="hidden space-y-6">
                 <div class="flex flex-col md:flex-row justify-between items-end gap-4">
@@ -874,13 +909,13 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-1">
                         <h3 class="text-lg font-bold text-gray-900 mb-4">إجمالي التكاليف</h3>
                         <div class="text-3xl font-bold text-brand-600" id="report-total-cost">0.00</div>
-                        <p class="text-sm text-gray-500 mt-2">ريال سعودي</p>
+                        <p class="text-sm text-gray-500 mt-2"><span class="curr-name">ريال سعودي</span></p>
                     </div>
 
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-1">
                         <h3 class="text-lg font-bold text-gray-900 mb-4">قيمة المخزون</h3>
                         <div class="text-3xl font-bold text-purple-600" id="report-inventory-value">0.00</div>
-                        <p class="text-sm text-gray-500 mt-2">ريال سعودي</p>
+                        <p class="text-sm text-gray-500 mt-2"><span class="curr-name">ريال سعودي</span></p>
                     </div>
 
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-1">
@@ -994,7 +1029,7 @@
                             </div>
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة القياسية (ريال)</label>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة القياسية (<span class="curr-symbol">ر.س</span>)</label>
                                     <input type="number" id="item-standard-cost" step="0.01" placeholder="0.00" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
                                 </div>
                                 <div>
@@ -1059,7 +1094,7 @@
                                 <input type="number" id="modal-movement-qty" step="0.001" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة للوحدة (ريال)</label>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">التكلفة للوحدة (<span class="curr-symbol">ر.س</span>)</label>
                                 <input type="number" id="modal-movement-cost" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
                             </div>
                             <div>
@@ -1103,7 +1138,7 @@
                                 <select id="modal-ce-account" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none"></select>
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">المبلغ (ريال)</label>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">المبلغ (<span class="curr-symbol">ر.س</span>)</label>
                                 <input type="number" id="modal-ce-amount" step="0.01" required class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
                             </div>
                             <div>
@@ -1187,6 +1222,11 @@
         // CONFIGURATION
         // ============================================
         const API = window.location.origin + '/api';
+        let CURR = { symbol: 'ر.س', code: 'SAR', name: 'ريال سعودي' };
+        function applyCurrency() {
+            document.querySelectorAll('.curr-name').forEach(el => el.textContent = CURR.name);
+            document.querySelectorAll('.curr-symbol').forEach(el => el.textContent = CURR.symbol);
+        }
         let charts = {};
         let currentToken = localStorage.getItem('erp_token') || null;
 
@@ -1201,6 +1241,7 @@
                 loginPage.classList.add('hidden');
                 mainApp.classList.remove('hidden');
                 loadUserInfo();
+                loadSettings();
                 showSection('dashboard');
             } else {
                 loginPage.classList.remove('hidden');
@@ -1314,6 +1355,7 @@
             if (id === 'kitchen') loadKitchen();
             if (id === 'housing') loadHousing();
             if (id === 'controls') loadControls();
+            if (id === 'settings') loadSettings();
         }
 
         function mobileMenuToggle() {
@@ -1418,7 +1460,7 @@
                     data: {
                         labels: monthlyData.monthly.map(m => m.month),
                         datasets: [{
-                            label: 'التكاليف الشهرية (ريال)',
+                            label: 'التكاليف الشهرية (' + CURR.symbol + ')',
                             data: monthlyData.monthly.map(m => parseFloat(m.total_amount || 0)),
                             backgroundColor: '#0284c7',
                             borderRadius: 4
@@ -1883,8 +1925,8 @@
                 doc.setFontSize(12);
                 doc.setTextColor(100, 100, 100);
                 doc.text('التاريخ: ' + new Date().toLocaleDateString('ar-SA'), 15, 30);
-                doc.text('إجمالي التكاليف: ' + (costSummary.grand_total || 0).toFixed(2) + ' ريال', 15, 38);
-                doc.text('قيمة المخزون: ' + (inventory.total_value || 0).toFixed(2) + ' ريال', 15, 46);
+                doc.text('إجمالي التكاليف: ' + (costSummary.grand_total || 0).toFixed(2) + ' ' + CURR.symbol, 15, 38);
+                doc.text('قيمة المخزون: ' + (inventory.total_value || 0).toFixed(2) + ' ' + CURR.symbol, 15, 46);
                 doc.text('عدد الأصناف: ' + (items.items?.length || 0), 15, 54);
 
                 // Cost Summary Table
@@ -1894,7 +1936,7 @@
 
                 let y = 80;
                 costSummary.summary.forEach(s => {
-                    doc.text(s.account_name + ': ' + parseFloat(s.total_amount || 0).toFixed(2) + ' ريال', 15, y);
+                    doc.text(s.account_name + ': ' + parseFloat(s.total_amount || 0).toFixed(2) + ' ' + CURR.symbol, 15, y);
                     y += 7;
                 });
 
@@ -1902,7 +1944,7 @@
                 doc.text('قيمة المخزون حسب الصنف:', 15, y);
                 y += 7;
                 inventory.inventory.slice(0, 10).forEach(item => {
-                    doc.text(item.name_ar + ': ' + parseFloat(item.total_value || 0).toFixed(2) + ' ريال', 15, y);
+                    doc.text(item.name_ar + ': ' + parseFloat(item.total_value || 0).toFixed(2) + ' ' + CURR.symbol, 15, y);
                     y += 7;
                 });
 
@@ -2100,9 +2142,9 @@
         }
 
         async function completeMO(id) {
-            const labor = prompt('تكلفة العمالة (ريال)', '0');
+            const labor = prompt('تكلفة العمالة (' + CURR.symbol + ')', '0');
             if (labor === null) return;
-            const parts = prompt('تكلفة قطع الغيار (ريال)', '0');
+            const parts = prompt('تكلفة قطع الغيار (' + CURR.symbol + ')', '0');
             if (parts === null) return;
             const res = await fetchAPI(`/maintenance-orders/${id}/complete`, { method: 'PUT', body: JSON.stringify({ labor_cost: parseFloat(labor || 0), parts_cost: parseFloat(parts || 0) }) });
             showToast(res.success ? 'تم إنهاء أمر الشغل' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
@@ -2476,6 +2518,67 @@
                 cost_center_id: document.getElementById('movement-center').value ? parseInt(document.getElementById('movement-center').value) : null }) });
             showToast(res.success ? 'تم تسجيل الحركة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
             e.target.reset(); loadMovements(); loadDashboard();
+        });
+
+        // ---- Country / Currency / VAT settings ----
+        async function loadSettings() {
+            try {
+                const data = await fetchAPI('/settings');
+                const presets = data.presets || [];
+                window._countryPresets = presets;
+                const sel = document.getElementById('set-country');
+                if (sel) {
+                    sel.innerHTML = '';
+                    presets.forEach(p2 => {
+                        const o = document.createElement('option');
+                        o.value = p2.country_code;
+                        o.textContent = `${p2.country_name_ar} — ${p2.base_currency} (${p2.currency_name_ar})`;
+                        sel.appendChild(o);
+                    });
+                }
+                const st = data.settings || {};
+                CURR = {
+                    code: st.base_currency || 'SAR',
+                    name: st.currency_name_ar || 'ريال سعودي',
+                    symbol: st.currency_symbol || 'ر.س'
+                };
+                applyCurrency();
+                if (sel) sel.value = st.country_code || 'SA';
+                const setv = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+                setv('set-currency-code', CURR.code);
+                setv('set-currency-name', CURR.name);
+                setv('set-symbol', CURR.symbol);
+                setv('set-vat', st.vat_rate ?? '');
+                const sum = document.getElementById('set-summary');
+                if (sum) {
+                    sum.innerHTML =
+                        `<div>الدولة: <b>${st.country_name_ar || '-'}</b></div>` +
+                        `<div>العملة الأساسية: <b>${CURR.code} — ${CURR.name} (${CURR.symbol})</b></div>` +
+                        `<div>ضريبة القيمة المضافة الافتراضية: <b>${st.vat_rate ?? '-'}%</b></div>`;
+                }
+            } catch (e) { console.error('loadSettings', e); }
+        }
+
+        document.getElementById('set-country')?.addEventListener('change', (e) => {
+            const preset = (window._countryPresets || []).find(p2 => p2.country_code === e.target.value);
+            if (!preset) return;
+            document.getElementById('set-currency-code').value = preset.base_currency;
+            document.getElementById('set-currency-name').value = preset.currency_name_ar;
+            document.getElementById('set-symbol').value = preset.currency_symbol;
+            document.getElementById('set-vat').value = preset.vat_rate;
+        });
+
+        document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/settings', { method: 'PUT', body: JSON.stringify({
+                country_code: document.getElementById('set-country').value,
+                base_currency: document.getElementById('set-currency-code').value,
+                currency_name_ar: document.getElementById('set-currency-name').value,
+                currency_symbol: document.getElementById('set-symbol').value,
+                vat_rate: parseFloat(document.getElementById('set-vat').value || 0)
+            }) });
+            showToast(res.success ? 'تم حفظ إعدادات الدولة والعملة' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
+            if (res.success) { loadSettings(); loadDashboard(); }
         });
 
         // ============================================
