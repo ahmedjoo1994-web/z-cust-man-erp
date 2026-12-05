@@ -119,6 +119,10 @@
             </div>
 
             <div class="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
+                <div class="flex gap-2 mb-6">
+                    <button type="button" id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-2 rounded-lg font-medium bg-brand-600 text-white">تسجيل الدخول</button>
+                    <button type="button" id="tab-register" onclick="switchAuthTab('register')" class="flex-1 py-2 rounded-lg font-medium bg-gray-100 text-gray-700">إنشاء حساب جديد</button>
+                </div>
                 <form id="login-form" class="space-y-6">
                     <div>
                         <label for="username" class="block text-sm font-medium text-gray-700">
@@ -165,6 +169,30 @@
                         <p class="text-xs text-brand-600">المستخدم: admin | كلمة المرور: admin123</p>
                     </div>
                 </form>
+                <form id="register-form" class="space-y-4 hidden">
+                    <p class="text-sm text-gray-600">أنشئ حسابك مجاناً وابدأ باستخدام النظام فوراً باسم مصنعك أو شركتك أو مؤسستك.</p>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">اسم المصنع / الشركة / المؤسسة</label>
+                        <input id="reg-company" type="text" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="مثال: مصنع النور للأغذية">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">الاسم بالكامل</label>
+                        <input id="reg-fullname" type="text" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اسمك الكامل">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">اسم المستخدم</label>
+                        <input id="reg-username" type="text" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اختر اسم مستخدم">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور (6 أحرف على الأقل)</label>
+                        <input id="reg-password" type="password" required minlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني (اختياري)</label>
+                        <input id="reg-email" type="email" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="you@example.com">
+                    </div>
+                    <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 sm:text-base transition">إنشاء الحساب والدخول</button>
+                </form>
             </div>
         </div>
     </div>
@@ -183,8 +211,8 @@
                             <i class="fa-solid fa-balance-scale text-white text-xl"></i>
                         </div>
                         <div>
-                            <h1 class="text-lg font-bold text-gray-900 tracking-tight">نظام Z Cust Man ERP</h1>
-                            <p class="text-xs text-gray-500">محاسبة التكاليف والمخزون المتكاملة</p>
+                            <h1 class="text-lg font-bold text-gray-900 tracking-tight">نظام <span class="curr-company">Z Cust Man ERP</span></h1>
+                            <p class="text-xs text-gray-500"><span class="curr-company">Z Cust Man ERP</span> — محاسبة التكاليف والمخزون المتكاملة</p>
                         </div>
                     </div>
 
@@ -832,7 +860,7 @@
                             <button onclick="closePeriodUI()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium">إغلاق الفترة</button>
                         </div>
                         <div id="periods-list" class="text-sm text-gray-700 mt-3 space-y-1"></div>
-                        <h3 class="font-bold text-gray-900 mt-5 mb-2">تنبيهات النظام</h3>
+                        <div class="flex items-center justify-between mt-5 mb-2"><h3 class="font-bold text-gray-900">تنبيهات النظام</h3><button onclick="generateAlertsUI()" class="bg-brand-600 text-white px-3 py-1.5 rounded-lg text-sm font-medium">توليد التنبيهات الآن</button></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">العنوان</th><th class="px-3 py-2 text-xs">الحالة</th></tr></thead><tbody id="alerts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                         <button onclick="loadAudit()" class="mt-4 bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">عرض سجل المراجعة (Audit Log)</button>
                         <div class="table-responsive mt-3 max-h-64 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الإجراء</th><th class="px-3 py-2 text-xs">الكيان</th><th class="px-3 py-2 text-xs">التاريخ</th></tr></thead><tbody id="audit-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -919,11 +947,87 @@
                     </div>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الأصل</th><th class="px-3 py-2 text-xs">التكلفة</th><th class="px-3 py-2 text-xs">القسط الشهري</th><th class="px-3 py-2 text-xs">المُرحّل</th><th class="px-3 py-2 text-xs">المتبقي ترحيله</th><th class="px-3 py-2 text-xs">القيمة الدفترية</th><th class="px-3 py-2 text-xs">ترحيل حتى التاريخ</th></tr></thead><tbody id="depr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">مدفوعات الموردين والمستحقات</h3>
+                        <form id="suppay-form" class="grid grid-cols-2 gap-2 mb-3">
+                            <input id="suppay-supplier" required placeholder="اسم المورد" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="suppay-amount" type="number" step="0.01" required placeholder="المبلغ" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="suppay-method" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="cash">نقدية</option><option value="bank">بنك</option></select>
+                            <input id="suppay-date" type="date" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">تسجيل دفعة مورد</button>
+                        </form>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المورد</th><th class="px-3 py-2 text-xs">مشتريات</th><th class="px-3 py-2 text-xs">مدفوع</th><th class="px-3 py-2 text-xs">المتبقي</th></tr></thead><tbody id="payables-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">عربون عملاء وإيراد مؤجل</h3>
+                        <form id="dep-form" class="grid grid-cols-2 gap-2 mb-3">
+                            <input id="dep-customer" required placeholder="اسم العميل / الوكالة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="dep-amount" type="number" step="0.01" required placeholder="مبلغ العربون" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="dep-center" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <select id="dep-method" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="cash">نقدية</option><option value="bank">بنك</option></select>
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">استلام عربون (إيراد مؤجل)</button>
+                        </form>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">العميل</th><th class="px-3 py-2 text-xs">المبلغ</th><th class="px-3 py-2 text-xs">المحقق</th><th class="px-3 py-2 text-xs">المتبقي</th><th class="px-3 py-2 text-xs">تحقق إيراد</th></tr></thead><tbody id="deposits-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">العمالة المباشرة</h3>
+                        <form id="labor-form" class="grid grid-cols-2 gap-2 mb-3">
+                            <input id="labor-employee" required placeholder="اسم الموظف" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="labor-center" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="labor-date" type="date" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="labor-activity" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="dive">غطسات ورحلات</option><option value="recipe">تحضير أطباق</option><option value="maintenance">صيانة</option><option value="general">عام</option></select>
+                            <input id="labor-hours" type="number" step="0.01" required placeholder="الساعات" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="labor-rate" type="number" step="0.01" required placeholder="أجر الساعة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">تسجيل ساعات عمل</button>
+                        </form>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الموظف</th><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">الساعات</th><th class="px-3 py-2 text-xs">التكلفة</th></tr></thead><tbody id="labor-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">الموازنات التقديرية مقابل الفعلي</h3>
+                        <form id="budget-form" class="grid grid-cols-3 gap-2 mb-3">
+                            <select id="budget-center" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="budget-period" required placeholder="الفترة YYYY-MM" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="budget-amount" type="number" step="0.01" required placeholder="المبلغ المستهدف" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-3">حفظ الموازنة</button>
+                        </form>
+                        <div class="flex gap-2 mb-2">
+                            <input id="bva-period" placeholder="فترة المقارنة YYYY-MM" class="flex-1 p-2 border border-gray-300 rounded-lg bg-white">
+                            <button onclick="loadBudgetVsActual()" class="bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">مقارنة الفعلي</button>
+                        </div>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">الفترة</th><th class="px-3 py-2 text-xs">الموازنة</th><th class="px-3 py-2 text-xs">الفعلي</th><th class="px-3 py-2 text-xs">الانحراف</th></tr></thead><tbody id="budgets-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
             </section>
 
             <!-- === SETTINGS: COUNTRY / CURRENCY / VAT === -->
             <section id="settings" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-900">إعدادات الدولة والعملة والضريبة</h2>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-4">بيانات المصنع / الشركة / المؤسسة</h3>
+                        <form id="company-form" class="space-y-3">
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">اسم المنشأة (بالعربية)</label><input id="company-name-ar" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="مثال: مصنع النور للأغذية"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">الاسم (بالإنجليزية)</label><input id="company-name-en" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="Al Noor Food Factory"></div>
+                            <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">حفظ اسم المنشأة</button>
+                            <p class="text-xs text-gray-500">الاسم بيظهر في ترويسة النظام والتقارير وملفات PDF.</p>
+                        </form>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-4">تغيير كلمة المرور</h3>
+                        <form id="password-form" class="space-y-3">
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الحالية</label><input id="pw-current" type="password" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الجديدة</label><input id="pw-new" type="password" required minlength="6" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">تأكيد كلمة المرور الجديدة</label><input id="pw-confirm" type="password" required minlength="6" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            <button class="w-full bg-gray-700 hover:bg-gray-800 text-white py-2 rounded-lg font-medium">تغيير كلمة المرور</button>
+                        </form>
+                        <button onclick="downloadBackup()" class="w-full mt-3 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium text-sm">تنزيل نسخة احتياطية (JSON)</button>
+                    </div>
+                </div>
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-4">بيانات المنشأة</h3>
@@ -977,6 +1081,8 @@
                         <button onclick="downloadExport('items')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> دليل الأصناف</button>
                         <button onclick="downloadExport('recipes-cost')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> تكاليف الوصفات</button>
                         <button onclick="downloadExport('flash')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> الفلاتش ريبورت</button>
+                        <button onclick="downloadExport('template-items')" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> قالب الأصناف</button>
+                        <button onclick="downloadExport('template-occupancy')" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> قالب الإشغال</button>
                     </div>
                     <div class="flex flex-wrap gap-2 items-center">
                         <input type="file" id="import-file" accept=".csv,.xlsx,.xls" class="p-2 border border-gray-300 rounded-lg bg-white text-sm">
@@ -1054,8 +1160,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 نظام Z Cust Man ERP - محاسبة التكاليف الشامل. جميع الحقوق محفوظة.</p>
-                <p class="mt-1">قاعدة بيانات PostgreSQL | مصادقة JWT | رسوم بيانية | تصدير PDF | إدارة المخزون</p>
+                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة.</p>
             </div>
         </footer>
 
@@ -1309,6 +1414,7 @@
         function applyCurrency() {
             document.querySelectorAll('.curr-name').forEach(el => el.textContent = CURR.name);
             document.querySelectorAll('.curr-symbol').forEach(el => el.textContent = CURR.symbol);
+            if (window._companyName) document.querySelectorAll('.curr-company').forEach(el => el.textContent = window._companyName);
         }
         let charts = {};
         let currentToken = localStorage.getItem('erp_token') || null;
@@ -2079,7 +2185,7 @@
                 const il = r => `${r.sku} - ${r.name_ar}`;
                 const rl = r => `${r.code} - ${r.name_ar}`;
                 const ul = r => `${r.code} - ${r.name_ar}`;
-                ['pr-center','pos-center','asset-center','rec-center','unit-center','sp-center','tr-from-center','tr-to-center','pc-center','ce-center','modal-ce-center','movement-center','modal-movement-center'].forEach(id => setOptions(id, T.centers, cl, 'اختر مركز التكلفة'));
+                ['pr-center','pos-center','asset-center','rec-center','unit-center','sp-center','tr-from-center','tr-to-center','pc-center','ce-center','modal-ce-center','movement-center','modal-movement-center','dep-center','labor-center','budget-center'].forEach(id => setOptions(id, T.centers, cl, 'اختر مركز التكلفة'));
                 ['grn-store','pos-store','sp-store','tr-from-store','tr-to-store','movement-store','modal-movement-store'].forEach(id => setOptions(id, T.stores, sl, 'اختر المخزن'));
                 ['pr-item','grn-item','pos-item','ing-item','sp-item','tr-item'].forEach(id => setOptions(id, T.items, il, 'اختر الصنف'));
                 ['pos-recipe','ing-recipe','ing-sub'].forEach(id => setOptions(id, T.recipes, rl, 'اختر وصفة'));
@@ -2335,6 +2441,7 @@
         }
 
         async function loadControls() {
+            try { await fetchAPI('/alerts/generate', { method: 'POST', body: JSON.stringify({}) }); } catch (e) {}
             await loadMeta();
             try {
                 const [sp, cu, al, pe] = await Promise.all([fetchAPI('/spoilage'), fetchAPI('/custody'), fetchAPI('/alerts'), fetchAPI('/periods')]);
@@ -2435,8 +2542,8 @@
 
         async function importConfirm() {
             if (!window._importRows) { showToast('اعمل معاينة أولاً', 'danger'); return; }
-            const endpoint = window._importKind === 'occupancy' ? '/import/occupancy/confirm' : '/import/items/confirm';
-            if (window._importKind === 'pos') { showToast('استيراد POS للمعاينة فقط حالياً — البيع يتم من شاشة المبيعات', 'danger'); return; }
+            const endpoint = window._importKind === 'occupancy' ? '/import/occupancy/confirm' : (window._importKind === 'pos' ? '/import/pos/confirm' : '/import/items/confirm');
+            if (window._importKind === 'pos') { window._importEndpoint = '/import/pos/confirm'; }
             const res = await fetchAPI(endpoint, { method: 'POST', body: JSON.stringify({ rows: window._importRows }) });
             showToast(res.success ? `تم الحفظ — جديد: ${res.inserted || 0}، محدّث: ${res.updated || 0}` : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
             loadItems(); loadMeta();
@@ -2626,8 +2733,11 @@
                     name: st.currency_name_ar || 'ريال سعودي',
                     symbol: st.currency_symbol || 'ر.س'
                 };
+                if (data.company && data.company.name_ar) window._companyName = data.company.name_ar;
                 applyCurrency();
                 if (sel) sel.value = st.country_code || 'SA';
+                const cnAr = document.getElementById('company-name-ar'); if (cnAr && data.company) cnAr.value = data.company.name_ar || '';
+                const cnEn = document.getElementById('company-name-en'); if (cnEn && data.company) cnEn.value = data.company.name_en || '';
                 const setv = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
                 setv('set-currency-code', CURR.code);
                 setv('set-currency-name', CURR.name);
@@ -2684,6 +2794,7 @@
                 });
             } catch (e) { console.error(e); }
             loadTrialBalance(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
+            loadPayables(); loadDeposits(); loadLabor(); loadBudgets();
         }
 
         function jeAddLine() {
@@ -2827,6 +2938,213 @@
             loadDepreciationReport();
             loadTrialBalance();
         }
+
+        // ---- Auth tabs + public registration + company settings + password + backup ----
+        function switchAuthTab(tab) {
+            const loginForm = document.getElementById('login-form');
+            const regForm = document.getElementById('register-form');
+            const tLogin = document.getElementById('tab-login');
+            const tReg = document.getElementById('tab-register');
+            if (!loginForm || !regForm) return;
+            const isLogin = tab === 'login';
+            loginForm.classList.toggle('hidden', !isLogin);
+            regForm.classList.toggle('hidden', isLogin);
+            if (tLogin) tLogin.className = 'flex-1 py-2 rounded-lg font-medium ' + (isLogin ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
+            if (tReg) tReg.className = 'flex-1 py-2 rounded-lg font-medium ' + (!isLogin ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
+        }
+
+        document.getElementById('register-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetchAPI('/auth/register-public', { method: 'POST', body: JSON.stringify({
+                    company_name: document.getElementById('reg-company').value,
+                    full_name_ar: document.getElementById('reg-fullname').value,
+                    username: document.getElementById('reg-username').value,
+                    password: document.getElementById('reg-password').value,
+                    email: document.getElementById('reg-email').value
+                }) });
+                if (res.success && res.token) {
+                    currentToken = res.token;
+                    localStorage.setItem('erp_token', currentToken);
+                    if (res.company_name) window._companyName = res.company_name;
+                    checkAuth();
+                    showToast('تم إنشاء حسابك بنجاح — أهلاً بك في النظام');
+                } else {
+                    showToast(res.message || 'فشل إنشاء الحساب', 'danger');
+                }
+            } catch (err) {
+                showToast('فشل إنشاء الحساب — تأكد من البيانات وحاول مرة أخرى', 'danger');
+            }
+        });
+
+        document.getElementById('company-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/settings', { method: 'PUT', body: JSON.stringify({
+                company_name_ar: document.getElementById('company-name-ar').value,
+                company_name_en: document.getElementById('company-name-en').value
+            }) });
+            showToast(res.success ? 'تم حفظ اسم المنشأة' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
+            if (res.success) loadSettings();
+        });
+
+        document.getElementById('password-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const nw = document.getElementById('pw-new').value;
+            const cf = document.getElementById('pw-confirm').value;
+            if (nw !== cf) { showToast('كلمتا المرور الجديدتان غير متطابقتين', 'danger'); return; }
+            const res = await fetchAPI('/auth/change-password', { method: 'POST', body: JSON.stringify({
+                current_password: document.getElementById('pw-current').value, new_password: nw }) });
+            showToast(res.success ? 'تم تغيير كلمة المرور بنجاح' : (res.message || 'فشل التغيير'), res.success ? 'success' : 'danger');
+            if (res.success) e.target.reset();
+        });
+
+        async function downloadBackup() {
+            try {
+                const resp = await fetch(`${API}/backup/export`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
+                if (!resp.ok) throw new Error('backup failed');
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = 'zcustman-backup.json'; a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 2000);
+                showToast('تم تنزيل النسخة الاحتياطية');
+            } catch (e) { showToast('فشل تنزيل النسخة الاحتياطية', 'danger'); }
+        }
+
+        async function generateAlertsUI() {
+            const res = await fetchAPI('/alerts/generate', { method: 'POST', body: JSON.stringify({}) });
+            showToast(res.success ? `تم إنشاء ${res.created || 0} تنبيه جديد` : (res.message || 'فشل توليد التنبيهات'), res.success ? 'success' : 'danger');
+            loadControls();
+        }
+
+        async function loadPayables() {
+            try {
+                const data = await fetchAPI('/reports/payables');
+                const tb = document.getElementById('payables-table-body');
+                if (!tb) return;
+                tb.innerHTML = '';
+                (data.payables || []).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${r.supplier || '-'}</td><td class="px-3 py-2">${(r.purchases_gross || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.paid || 0).toFixed(2)}</td><td class="px-3 py-2 font-medium">${(r.outstanding || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadDeposits() {
+            try {
+                const data = await fetchAPI('/customer-deposits');
+                const tb = document.getElementById('deposits-table-body');
+                if (!tb) return;
+                tb.innerHTML = '';
+                (data.deposits || []).forEach(d => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${d.customer_name || '-'}</td><td class="px-3 py-2">${(d.amount || 0).toFixed(2)}</td><td class="px-3 py-2">${(d.recognized_amount || 0).toFixed(2)}</td><td class="px-3 py-2 font-medium">${(d.remaining || 0).toFixed(2)}</td>
+                        <td class="px-3 py-2">${parseFloat(d.remaining || 0) > 0 ? `<button onclick="recognizeDeposit(${d.id})" class="bg-green-600 text-white px-2 py-1 rounded text-xs">تحقق إيراد</button>` : '-'}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        async function recognizeDeposit(id) {
+            const amt = prompt('المبلغ المحقق كإيراد الآن');
+            if (!amt) return;
+            const res = await fetchAPI(`/customer-deposits/${id}/recognize`, { method: 'POST', body: JSON.stringify({ amount: parseFloat(amt) }) });
+            showToast(res.success ? 'تم تحقق الإيراد وتسجيل القيد' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            loadDeposits(); loadTrialBalance();
+        }
+
+        async function loadLabor() {
+            try {
+                const data = await fetchAPI('/labor-timesheets');
+                const tb = document.getElementById('labor-table-body');
+                if (!tb) return;
+                tb.innerHTML = '';
+                (data.timesheets || []).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${r.employee_name || '-'}</td><td class="px-3 py-2">${r.center_name || '-'}</td><td class="px-3 py-2">${r.hours}</td><td class="px-3 py-2">${(r.total_cost || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadBudgets() {
+            try {
+                const data = await fetchAPI('/budgets');
+                const tb = document.getElementById('budgets-table-body');
+                if (tb) {
+                    tb.innerHTML = '';
+                    (data.budgets || []).forEach(b => {
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = `<td class="px-3 py-2">${b.center_name || '-'}</td><td class="px-3 py-2">${b.period}</td><td class="px-3 py-2">${(b.budget_amount || 0).toFixed(2)}</td><td class="px-3 py-2">—</td><td class="px-3 py-2">—</td>`;
+                        tb.appendChild(tr);
+                    });
+                }
+                loadBudgetVsActual();
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadBudgetVsActual() {
+            try {
+                const period = document.getElementById('bva-period')?.value.trim() || new Date().toISOString().slice(0, 7);
+                const data = await fetchAPI(`/reports/budget-vs-actual?period=${period}`);
+                const tb = document.getElementById('budgets-table-body');
+                if (!tb) return;
+                tb.innerHTML = '';
+                (data.budget_vs_actual || []).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${r.center_name || '-'}</td><td class="px-3 py-2">${r.period}</td><td class="px-3 py-2">${(r.budget || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.actual || 0).toFixed(2)}</td><td class="px-3 py-2 font-medium ${(r.variance || 0) < 0 ? 'text-red-600' : 'text-green-600'}">${(r.variance || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        document.getElementById('suppay-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/supplier-payments', { method: 'POST', body: JSON.stringify({
+                supplier_name: document.getElementById('suppay-supplier').value,
+                amount: parseFloat(document.getElementById('suppay-amount').value || 0),
+                payment_method: document.getElementById('suppay-method').value,
+                payment_date: document.getElementById('suppay-date').value || undefined }) });
+            showToast(res.success ? 'تم تسجيل دفعة المورد' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            e.target.reset(); loadPayables(); loadTrialBalance();
+        });
+
+        document.getElementById('dep-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/customer-deposits', { method: 'POST', body: JSON.stringify({
+                customer_name: document.getElementById('dep-customer').value,
+                amount: parseFloat(document.getElementById('dep-amount').value || 0),
+                cost_center_id: document.getElementById('dep-center').value ? parseInt(document.getElementById('dep-center').value) : null,
+                payment_method: document.getElementById('dep-method').value }) });
+            showToast(res.success ? 'تم استلام العربون كإيراد مؤجل' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            e.target.reset(); loadDeposits(); loadTrialBalance();
+        });
+
+        document.getElementById('labor-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/labor-timesheets', { method: 'POST', body: JSON.stringify({
+                employee_name: document.getElementById('labor-employee').value,
+                cost_center_id: document.getElementById('labor-center').value ? parseInt(document.getElementById('labor-center').value) : null,
+                work_date: document.getElementById('labor-date').value || undefined,
+                hours: parseFloat(document.getElementById('labor-hours').value || 0),
+                hour_rate: parseFloat(document.getElementById('labor-rate').value || 0),
+                activity_type: document.getElementById('labor-activity').value }) });
+            showToast(res.success ? `تم تسجيل العمالة: ${(res.total_cost || 0).toFixed(2)}` : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            e.target.reset(); loadLabor(); loadTrialBalance();
+        });
+
+        document.getElementById('budget-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const period = document.getElementById('budget-period').value.trim();
+            const res = await fetchAPI('/budgets', { method: 'POST', body: JSON.stringify({
+                cost_center_id: parseInt(document.getElementById('budget-center').value),
+                period, budget_amount: parseFloat(document.getElementById('budget-amount').value || 0) }) });
+            showToast(res.success ? 'تم حفظ الموازنة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            const bp = document.getElementById('bva-period');
+            if (bp) bp.value = period;
+            loadBudgets();
+        });
 
         // ============================================
         // INITIALIZATION
