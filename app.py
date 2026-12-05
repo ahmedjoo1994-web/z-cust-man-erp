@@ -1176,13 +1176,34 @@ def login():
             'id': user['id'],
             'username': user['username'],
             'full_name_ar': user['full_name_ar'],
-            'role': user['role']
+            'role': user['role'],
+            'must_change_password': bool(user.get('must_change_password'))
         }
     })
 
 @app.route('/api/auth/me', methods=['GET'])
 @token_required
 def get_current_user(current_user):
+    # Enrich token claims with live DB state (role, active, must-change-password, company)
+    try:
+        conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+        cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (current_user['id'],))
+        row = dict_fetchone(cursor, db_type)
+        if row:
+            current_user = {
+                'id': row['id'], 'username': row['username'],
+                'full_name_ar': row.get('full_name_ar'), 'role': row.get('role'),
+                'company_id': row.get('company_id'),
+                'is_active': row.get('is_active'),
+                'must_change_password': bool(row.get('must_change_password')),
+            }
+            cursor.execute(f"SELECT id, name_ar, name_en, currency FROM companies WHERE id = {p} LIMIT 1", (row.get('company_id'),))
+            comp = dict_fetchone(cursor, db_type)
+            if comp:
+                current_user['company'] = comp
+        cursor.close()
+    except Exception:
+        pass
     return jsonify({'success': True, 'user': current_user})
 
 @app.route('/api/auth/register', methods=['POST'])
@@ -1949,7 +1970,7 @@ def health():
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.3.0'
+        'version': '3.3.1'
     })
 
 # ============================================================
@@ -3841,9 +3862,8 @@ def register_public():
             cursor.close()
             return jsonify({'success': False, 'message': 'System not initialized'}), 500
         company_id = comp['id']
-        # First public registrant may name the facility when it still has the default demo name
-        if facility_name and (not comp.get('name_ar') or comp.get('name_ar') == 'الشركة العامرة'):
-            cursor.execute(f"UPDATE companies SET name_ar = {p} WHERE id = {p}", (facility_name, company_id))
+        # NOTE: the facility/company name is controlled by the main admin from Settings only.
+        # Public registration never renames the main account's company.
         password_hash = generate_password_hash(password)
         try:
             if db_type == 'postgres':
@@ -4393,6 +4413,141 @@ def import_pos_confirm(current_user):
         pass
     conn.commit(); cursor.close()
     return jsonify({'success': True, 'created': created, 'errors': errors})
+
+# ============================================================
+# USER MANAGEMENT (link users to the main account/company)
+# ============================================================
+def _public_user_row(row):
+    return {k: v for k, v in dict(row).items() if k != 'password_hash'}
+
+@app.route('/api/users', methods=['GET'])
+@require_roles('admin')
+def list_users(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE company_id = {p} ORDER BY id", (current_user['company_id'],))
+        rows = [_public_user_row(r) for r in dict_fetchall(cursor, db_type)]
+        cursor.execute(f"SELECT id, name_ar, name_en, code FROM companies WHERE id = {p} LIMIT 1", (current_user['company_id'],))
+        company = dict_fetchone(cursor, db_type)
+    finally:
+        cursor.close()
+    return jsonify({'users': rows, 'main_company_id': current_user['company_id'], 'main_company': company})
+
+@app.route('/api/users', methods=['POST'])
+@require_roles('admin')
+def create_user_by_admin(current_user):
+    data = request.json or {}
+    username = (data.get('username') or '').strip()
+    password = data.get('password') or ''
+    role = data.get('role') or 'user'
+    if role == 'admin' and current_user.get('role') != 'admin':
+        return jsonify({'success': False, 'message': 'Only an admin can create admin users'}), 403
+    if not username or len(password) < 6:
+        return jsonify({'success': False, 'message': 'Username is required and password must be at least 6 characters'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT id FROM users WHERE username = {p} LIMIT 1", (username,))
+        if cursor.fetchone():
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Username already exists'}), 409
+        # Always created inside the main (current) account/company
+        password_hash = generate_password_hash(password)
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO users (username,password_hash,full_name_ar,email,role,company_id) VALUES ({p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (username, password_hash, data.get('full_name_ar',''), data.get('email') or None, role, current_user['company_id']))
+            new_id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"INSERT INTO users (username,password_hash,full_name_ar,email,role,company_id) VALUES ({p},{p},{p},{p},{p},{p})",
+                           (username, password_hash, data.get('full_name_ar',''), data.get('email') or None, role, current_user['company_id']))
+            new_id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'create_user', 'user', new_id, None, {'username': username, 'role': role})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': new_id})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/users/<int:user_id>', methods=['PUT'])
+@require_roles('admin')
+def update_user_by_admin(current_user, user_id):
+    data = request.json or {}
+    if user_id == current_user.get('id') and ('is_active' in data and not data.get('is_active')):
+        return jsonify({'success': False, 'message': 'You cannot deactivate your own account'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'User not found'}), 404
+        sets = []
+        params = []
+        if 'role' in data:
+            if data['role'] == 'admin' and current_user.get('role') != 'admin':
+                return jsonify({'success': False, 'message': 'Only an admin can grant admin role'}), 403
+            sets.append(f"role = {p}"); params.append(data['role'])
+        if 'full_name_ar' in data:
+            sets.append(f"full_name_ar = {p}"); params.append(data['full_name_ar'])
+        if 'email' in data:
+            sets.append(f"email = {p}"); params.append(data['email'] or None)
+        if 'is_active' in data:
+            sets.append(f"is_active = {p}"); params.append(data['is_active'])
+        if not sets:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Nothing to update'}), 400
+        params.append(user_id)
+        cursor.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = {p}", tuple(params))
+        audit_insert(cursor, db_type, current_user, 'update_user', 'user', user_id, {'role': target.get('role')}, data)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/users/<int:user_id>/link-main', methods=['POST'])
+@require_roles('admin')
+def link_user_to_main(current_user, user_id):
+    """Attach an existing user account to the main account/company (the admin's company)."""
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'User not found'}), 404
+        cursor.execute(f"UPDATE users SET company_id = {p} WHERE id = {p}", (current_user['company_id'], user_id))
+        audit_insert(cursor, db_type, current_user, 'link_user_to_main', 'user', user_id, {'company_id': target.get('company_id')}, {'company_id': current_user['company_id']})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'user_id': user_id, 'company_id': current_user['company_id']})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/users/<int:user_id>/reset-password', methods=['POST'])
+@require_roles('admin')
+def admin_reset_user_password(current_user, user_id):
+    data = request.json or {}
+    new_password = data.get('new_password') or ''
+    if len(new_password) < 6:
+        return jsonify({'success': False, 'message': 'New password must be at least 6 characters'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT id FROM users WHERE id = {p} LIMIT 1", (user_id,))
+        if not cursor.fetchone():
+            cursor.close()
+            return jsonify({'success': False, 'message': 'User not found'}), 404
+        new_hash = generate_password_hash(new_password)
+        try:
+            cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'TRUE' if db_type=='postgres' else '1'} WHERE id = {p}", (new_hash, user_id))
+        except Exception:
+            conn.rollback()
+            cursor.execute(f"UPDATE users SET password_hash = {p} WHERE id = {p}", (new_hash, user_id))
+        audit_insert(cursor, db_type, current_user, 'reset_password', 'user', user_id, None, None)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'must_change_password': True})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
 
 # ============================================================
 # FRONTEND (served at / and /frontend/...)

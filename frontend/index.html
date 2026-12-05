@@ -228,6 +228,7 @@
                             <button onclick="showSection('controls')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-shield-halved mr-1"></i> الرقابة والهالك</button>
                             <button onclick="showSection('production')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-cube mr-1"></i> الإنتاج</button>
                             <button onclick="showSection('accounting')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-book mr-1"></i> المحاسبة والضريبة</button>
+                            <button data-admin-only style="display:none" onclick="showSection('users')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-users-gear mr-1"></i> المستخدمون</button>
                             <button onclick="showSection('settings')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-globe mr-1"></i> الدولة والعملة</button>
                             <button onclick="showSection('reports')" class="nav-link text-gray-600 hover:text-brand-600 font-medium transition px-2 py-1.5 rounded-lg"><i class="fa-solid fa-chart-bar mr-1"></i> التقارير</button>
                         </div>
@@ -277,6 +278,7 @@
                 <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
                 <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
                 <button onclick="showSection('accounting'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-book"></i> المحاسبة والقيود والضريبة</button>
+                <button data-admin-only style="display:none" onclick="showSection('users'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-users-gear"></i> المستخدمون (المدير فقط)</button>
                 <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition mb-2 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والضريبة</button>
                 <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3">
                     <i class="fa-solid fa-chart-bar"></i> التقارير
@@ -1001,6 +1003,44 @@
                 </div>
             </section>
 
+            <!-- === USERS (MAIN ACCOUNT ADMIN ONLY) === -->
+            <section id="users" class="hidden space-y-6">
+                <div>
+                    <h2 class="text-2xl font-bold text-gray-900">إدارة المستخدمين</h2>
+                    <p class="text-gray-600">هذه الشاشة ظاهرة <strong>لحساب المدير الرئيسي فقط</strong>. أي مستخدم جديد بيتسجل من صفحة الدخول بيتربط تلقائياً بالحساب الرئيسي، وتقدر تربط أي مستخدم موجود من هنا وتبدّل أدواره.</p>
+                </div>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="text-sm text-gray-700">الحساب الرئيسي الحالي: <b id="users-main-info">—</b></div>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">مستخدم جديد في الحساب الرئيسي</h3>
+                        <form id="user-form" class="space-y-3">
+                            <input id="nu-username" required placeholder="اسم المستخدم" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="nu-password" type="password" required minlength="6" placeholder="كلمة المرور" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="nu-fullname" placeholder="الاسم بالكامل" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="nu-email" type="email" placeholder="البريد الإلكتروني (اختياري)" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="nu-role" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                                <option value="user">مستخدم</option>
+                                <option value="store_keeper">أمين مخزن</option>
+                                <option value="executive_chef">شيف تنفيذي</option>
+                                <option value="dive_manager">مدير غوص</option>
+                                <option value="cost_controller">مراقب تكاليف</option>
+                                <option value="purchasing_manager">مدير مشتريات</option>
+                                <option value="general_manager">مدير عام</option>
+                                <option value="admin">مدير نظام (Admin)</option>
+                            </select>
+                            <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">إنشاء المستخدم وربطه بالحساب الرئيسي</button>
+                        </form>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
+                        <h3 class="font-bold text-gray-900 mb-3">مستخدمو الحساب الرئيسي</h3>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الاسم</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">الربط بالرئيسي</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="users-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <p class="text-xs text-gray-500 mt-3">المستخدمون المسجلون من صفحة الدخول بيظهروا هنا تلقائياً لأنهم مربوطون بالحساب الرئيسي. لو مستخدم موجود في النظام من شركة أخرى، زرار «ربط» هينقله لحسابك الرئيسي فوراً.</p>
+                    </div>
+                </div>
+            </section>
+
             <!-- === SETTINGS: COUNTRY / CURRENCY / VAT === -->
             <section id="settings" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-900">إعدادات الدولة والعملة والضريبة</h2>
@@ -1439,10 +1479,20 @@
             try {
                 const res = await fetchAPI('/auth/me');
                 if (res.success) {
+                    window._myRole = res.user.role;
+                    window._myCompanyId = res.user.company_id;
                     document.getElementById('current-user-name').textContent = res.user.full_name_ar || res.user.username;
                     const roleBadge = document.getElementById('user-role-badge');
                     roleBadge.textContent = res.user.role === 'admin' ? 'مدير النظام' : 'مستخدم';
                     roleBadge.className = res.user.role === 'admin' ? 'badge badge-success px-2 py-0.5' : 'badge badge-info px-2 py-0.5';
+                    // Users management is visible to the main (admin) account only
+                    document.querySelectorAll('[data-admin-only]').forEach(el => {
+                        el.style.display = res.user.role === 'admin' ? '' : 'none';
+                    });
+                    if (res.user.must_change_password) {
+                        showToast('تم إعادة تعيين كلمة مرورك من الإدارة — غيّرها الآن من الإعدادات', 'danger');
+                        setTimeout(() => showSection('settings'), 600);
+                    }
                 }
             } catch (e) {
                 console.error(e);
@@ -1543,6 +1593,7 @@
             if (id === 'controls') loadControls();
             if (id === 'settings') loadSettings();
             if (id === 'accounting') loadAccounting();
+            if (id === 'users') loadUsersSection();
         }
 
         function mobileMenuToggle() {
@@ -3141,6 +3192,88 @@
             const bp = document.getElementById('bva-period');
             if (bp) bp.value = period;
             loadBudgets();
+        });
+
+        // ---- Users management (main account admin only) ----
+        const USER_ROLES = [
+            ['admin', 'مدير نظام'], ['general_manager', 'مدير عام'], ['cost_controller', 'مراقب تكاليف'],
+            ['purchasing_manager', 'مدير مشتريات'], ['store_keeper', 'أمين مخزن'], ['executive_chef', 'شيف تنفيذي'],
+            ['dive_manager', 'مدير غوص'], ['user', 'مستخدم']
+        ];
+
+        async function loadUsersSection() {
+            try {
+                const data = await fetchAPI('/users');
+                if (!data.users) {
+                    showToast(data.message || 'هذه الشاشة لحساب المدير الرئيسي فقط', 'danger');
+                    return;
+                }
+                const info = document.getElementById('users-main-info');
+                if (info && data.main_company) {
+                    info.textContent = `${data.main_company.name_ar || ''} (شركة رقم ${data.main_company_id}) — كل المستخدمين دول مربوطين بهذا الحساب الرئيسي`;
+                }
+                const tb = document.getElementById('users-table-body');
+                tb.innerHTML = '';
+                (data.users || []).forEach(u => {
+                    const linked = String(u.company_id) === String(data.main_company_id);
+                    const roleOptions = USER_ROLES.map(([v, l]) =>
+                        `<option value="${v}" ${v === u.role ? 'selected' : ''}>${l}</option>`).join('');
+                    const tr = document.createElement('tr');
+                    tr.className = 'hover:bg-gray-50';
+                    tr.innerHTML =
+                        `<td class="px-3 py-2 font-medium">${u.username}</td>` +
+                        `<td class="px-3 py-2">${u.full_name_ar || '-'}<div class="text-xs text-gray-400">${u.email || ''}</div></td>` +
+                        `<td class="px-3 py-2"><select onchange="updateUserRole(${u.id}, this.value)" class="p-1 border border-gray-300 rounded-lg bg-white text-sm">${roleOptions}</select></td>` +
+                        `<td class="px-3 py-2">${u.is_active === 0 || u.is_active === false ? '<span class="badge badge-danger">موقوف</span>' : '<span class="badge badge-success">نشط</span>'}</td>` +
+                        `<td class="px-3 py-2">${linked ? '<span class="badge badge-success">مربوط ✓</span>' : `<button onclick="linkUserMain(${u.id})" class="bg-brand-600 text-white px-2 py-1 rounded-lg text-xs">ربط بالحساب الرئيسي</button>`}</td>` +
+                        `<td class="px-3 py-2 whitespace-nowrap">
+                            <button onclick="resetUserPassword(${u.id})" class="bg-gray-700 text-white px-2 py-1 rounded-lg text-xs">كلمة مرور جديدة</button>
+                            <button onclick="toggleUserActive(${u.id}, ${u.is_active === 0 || u.is_active === false ? 'false' : 'true'})" class="border border-gray-300 px-2 py-1 rounded-lg text-xs">${u.is_active === 0 || u.is_active === false ? 'تفعيل' : 'إيقاف'}</button>
+                        </td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) {
+                console.error(e);
+                showToast('هذه الشاشة متاحة لحساب المدير الرئيسي فقط', 'danger');
+            }
+        }
+
+        async function updateUserRole(id, role) {
+            const res = await fetchAPI(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ role }) });
+            showToast(res.success ? 'تم تحديث دور المستخدم' : (res.message || 'فشل التحديث'), res.success ? 'success' : 'danger');
+            loadUsersSection();
+        }
+
+        async function toggleUserActive(id, currentlyActive) {
+            const res = await fetchAPI(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ is_active: !currentlyActive }) });
+            showToast(res.success ? 'تم تحديث حالة المستخدم' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            loadUsersSection();
+        }
+
+        async function linkUserMain(id) {
+            const res = await fetchAPI(`/users/${id}/link-main`, { method: 'POST', body: JSON.stringify({}) });
+            showToast(res.success ? 'تم ربط المستخدم بالحساب الرئيسي بنجاح' : (res.message || 'فشل الربط'), res.success ? 'success' : 'danger');
+            loadUsersSection(); loadMeta();
+        }
+
+        async function resetUserPassword(id) {
+            const pw = prompt('كلمة المرور المؤقتة الجديدة للمستخدم (6 أحرف على الأقل)');
+            if (!pw) return;
+            const res = await fetchAPI(`/users/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ new_password: pw }) });
+            showToast(res.success ? 'تم تعيين كلمة المرور — سيُطلب منه تغييرها عند أول دخول' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+        }
+
+        document.getElementById('user-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/users', { method: 'POST', body: JSON.stringify({
+                username: document.getElementById('nu-username').value,
+                password: document.getElementById('nu-password').value,
+                full_name_ar: document.getElementById('nu-fullname').value,
+                email: document.getElementById('nu-email').value,
+                role: document.getElementById('nu-role').value
+            }) });
+            showToast(res.success ? 'تم إنشاء المستخدم وربطه بالحساب الرئيسي' : (res.message || 'فشل الإنشاء'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadUsersSection(); }
         });
 
         // ============================================
