@@ -875,7 +875,7 @@
         // ============================================
         // CONFIGURATION
         // ============================================
-        const API = 'http://127.0.0.1:5000/api';
+        const API = window.location.origin + '/api';
         let charts = {};
         let currentToken = localStorage.getItem('erp_token') || null;
 
@@ -962,12 +962,20 @@
                 ...options
             });
 
-            if (res.status === 401) {
+            const raw = await res.text();
+            let data;
+            try {
+                data = JSON.parse(raw);
+            } catch (e) {
+                return { success: false, message: 'Server error (' + res.status + ')', error: raw.slice(0, 300) };
+            }
+
+            if (res.status === 401 && !endpoint.includes('/auth/login')) {
                 logout();
                 throw new Error('Unauthorized');
             }
 
-            return res.json();
+            return data;
         }
 
         // ============================================
