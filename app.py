@@ -3709,7 +3709,7 @@ def export_purchase_requisition_xlsx(current_user):
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    return send_file(buf, as_attachment=True, download_name=f"PR-{pr.get('pr_number') or pr['id']}.xlsx",
+    return send_file(buf, as_attachment=True, download_name=f"{pr.get('pr_number') or ('PR-' + str(pr['id']))}.xlsx",
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 @app.route('/api/export/purchase-requisitions.xlsx', methods=['GET'])
@@ -3799,7 +3799,7 @@ def export_cost_summary_xlsx(current_user):
     data = _call_view_json(cost_summary_report, current_user)
     rows = [{'الحساب': r.get('account_name'), 'النوع': r.get('account_type'),
              'الإجمالي': float(r.get('total_amount') or 0), 'عدد القيود': r.get('entry_count')} for r in data.get('summary', [])]
-    return _xlsx_response(rows, 'cost-summary.xlsx')
+    return _xlsx_response(rows, 'cost-summary.xlsx', headers=['الحساب', 'النوع', 'الإجمالي', 'عدد القيود'])
 
 @app.route('/api/export/inventory-value.xlsx', methods=['GET'])
 @token_required
@@ -3807,7 +3807,7 @@ def export_inventory_value_xlsx(current_user):
     data = _call_view_json(inventory_value_report, current_user)
     rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('name_ar'), 'الرصيد': float(r.get('current_stock') or 0),
              'التكلفة الحالية': float(r.get('current_cost') or 0), 'القيمة': float(r.get('total_value') or 0)} for r in data.get('inventory', [])]
-    return _xlsx_response(rows, 'inventory-value.xlsx')
+    return _xlsx_response(rows, 'inventory-value.xlsx', headers=['كود الصنف', 'الصنف', 'الرصيد', 'التكلفة الحالية', 'القيمة'])
 
 @app.route('/api/export/depreciation.xlsx', methods=['GET'])
 @token_required
@@ -3824,7 +3824,7 @@ def export_receivables_xlsx(current_user):
     data = _call_view_json(receivables_report, current_user)
     rows = [{'العميل': r.get('customer_name'), 'المُحمّل': r.get('charged'), 'المحصّل': r.get('paid'),
              'المتبقي': r.get('outstanding')} for r in data.get('receivables', [])]
-    return _xlsx_response(rows, 'receivables.xlsx')
+    return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المتبقي'])
 
 @app.route('/api/export/payables.xlsx', methods=['GET'])
 @token_required
@@ -3832,7 +3832,7 @@ def export_payables_xlsx(current_user):
     data = _call_view_json(payables_report, current_user)
     rows = [{'المورد': r.get('supplier'), 'مشتريات': r.get('purchases_gross'), 'مدفوع': r.get('paid'),
              'المتبقي': r.get('outstanding')} for r in data.get('payables', [])]
-    return _xlsx_response(rows, 'payables.xlsx')
+    return _xlsx_response(rows, 'payables.xlsx', headers=['المورد', 'مشتريات', 'مدفوع', 'المتبقي'])
 
 @app.route('/api/export/pos-sales.xlsx', methods=['GET'])
 @token_required
