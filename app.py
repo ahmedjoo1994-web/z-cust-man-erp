@@ -2976,6 +2976,13 @@ def cpor_report(current_user):
     nights_by_center = {r['center_id']: float(r['nights'] or 0) for r in dict_fetchall(cursor, db_type)}
     cursor.execute(f"SELECT id, name_ar FROM cost_centers WHERE company_id = {p}", (current_user['company_id'],))
     centers = dict_fetchall(cursor, db_type)
+    # CPOR is housing-only: restrict to centers that actually have accommodation units
+    # (or recorded occupancy), so operating centers like the bazaar never appear here.
+    cursor.execute(f"SELECT DISTINCT cost_center_id FROM accommodation_units WHERE company_id = {p} AND cost_center_id IS NOT NULL", (current_user['company_id'],))
+    housing_ids = {(r.get('cost_center_id') if isinstance(r, dict) else r[0]) for r in dict_fetchall(cursor, db_type)}
+    allowed_ids = housing_ids | set(nights_by_center.keys())
+    if allowed_ids:
+        centers = [c for c in centers if c['id'] in allowed_ids]
     rows = []
     for c in centers:
         cid = c['id']
