@@ -256,6 +256,28 @@ for _kind, _qs in [
     r = c.get(f"/api/export/{_kind}.xlsx{_qs}", headers=Hadmin)
     check(f"export {_kind} pulls xlsx", r.status_code == 200 and r.data[:2] == b"PK", (r.status_code, r.data[:40]))
 
+# --- v3.4.7 Bulk items import: >1000 rows, Arabic headers, re-import never doubles stock ---
+from openpyxl import Workbook as _WB
+_wb = _WB(); _ws = _wb.active
+_ws.append(["كود الصنف", "اسم الصنف", "الوحدة", "الرصيد الحالي", "التكلفة", "المجموعة"])
+for _i in range(1, 1201):
+    _ws.append([f"BULK-{_i:05d}", f"صنف جملة {_i}", "قطعة", 2 if _i <= 100 else 0, 10, "جملة"])
+_ws.append(["BULK-BAD", None, "قطعة", 0, 5, "جملة"])
+_bbuf = _io.BytesIO(); _wb.save(_bbuf); _payload = _bbuf.getvalue()
+def _up_file():
+    return c.post("/api/import/items/file", data={"file": (_io.BytesIO(_payload), "bulk.xlsx")}, headers=Hadmin, content_type="multipart/form-data")
+_r = c.post("/api/import/preview", data={"file": (_io.BytesIO(_payload), "bulk.xlsx"), "kind": "items"}, headers=Hadmin, content_type="multipart/form-data")
+_pj = _r.get_json()
+check("bulk preview sees all 1201 rows (no 1000 cap)", _pj.get("total") == 1201 and _pj.get("errors_count") == 1, (_pj.get("total"), _pj.get("errors_count")))
+_r = _up_file(); _j = _r.get_json()
+check("bulk file import inserts 1200", _r.status_code == 200 and _j.get("inserted") == 1200 and _j.get("openings") == 100, _j)
+_bulk_items = [i for i in c.get("/api/items", headers=Hadmin).get_json()["items"] if str(i.get("sku", "")).startswith("BULK-")]
+check("bulk items present with opening stock", len(_bulk_items) == 1200 and sum(float(i["current_stock"] or 0) for i in _bulk_items) == 200, len(_bulk_items))
+_r = _up_file(); _j2 = _r.get_json()
+check("bulk re-import updates only (no double stock)", _j2.get("inserted") == 0 and _j2.get("updated") == 1200, _j2)
+_bulk_items = [i for i in c.get("/api/items", headers=Hadmin).get_json()["items"] if str(i.get("sku", "")).startswith("BULK-")]
+check("stock sum unchanged after re-import", sum(float(i["current_stock"] or 0) for i in _bulk_items) == 200, sum(float(i["current_stock"] or 0) for i in _bulk_items))
+
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
              "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})

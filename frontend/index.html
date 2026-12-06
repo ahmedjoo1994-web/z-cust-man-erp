@@ -1340,6 +1340,7 @@
                         <button onclick="importPreview()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium">معاينة الاستيراد</button>
                         <button onclick="importConfirm()" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium">تأكيد الحفظ</button>
                     </div>
+                    <p class="text-xs text-gray-500 mt-2 leading-6">استيراد الأصناف بالجملة: نزّل «قالب الأصناف» واملاه، أو ارفع شيتك زي ما هو — النظام بيفهم أسماء الأعمدة بالعربي (كود الصنف، اسم الصنف، الوحدة، الرصيد الحالي، التكلفة…) وبالإنجليزي. الملفات الكبيرة (آلاف الأصناف) بتترفع دفعة واحدة: اعمل «معاينة» الأول للتأكد، وبعدين «تأكيد الحفظ». الأصناف اللي كودها موجود من قبل بتتحدّث بياناتها من غير مضاعفة الرصيد.</p>
                     <div id="import-preview-summary" class="text-sm text-gray-700 mt-3"></div>
                 </div>
 
@@ -2948,18 +2949,42 @@
                 window._importRows = data.rows;
                 window._importKind = kind;
                 const errs = data.errors || [];
+                const errCount = (data.errors_count != null ? data.errors_count : errs.length);
                 document.getElementById('import-preview-summary').innerHTML =
-                    `تمت قراءة <b>${data.total}</b> صف — أخطاء: <b>${errs.length}</b>` +
+                    `تمت قراءة <b>${data.total}</b> صف — أخطاء: <b>${errCount}</b>` +
                     (errs.length ? '<br>' + errs.slice(0, 8).map(e2 => `سطر ${e2.row}: ${e2.message}`).join('<br>') : '') +
-                    '<br>راجع البيانات ثم اضغط «تأكيد الحفظ».';
+                    '<br>راجع البيانات ثم اضغط «تأكيد الحفظ».' +
+                    (kind === 'items' ? `<br><span class="text-gray-500">للملفات الكبيرة: الحفظ بيتم برفع الملف كله للسيرفر دفعة واحدة — مش بس الصفوف المعروضة في المعاينة.</span>` : '');
                 showToast('المعاينة جاهزة');
             } catch (e) { showToast('فشل استيراد الملف', 'danger'); }
         }
 
         async function importConfirm() {
             if (!window._importRows) { showToast('اعمل معاينة أولاً', 'danger'); return; }
-            const endpoint = window._importKind === 'occupancy' ? '/import/occupancy/confirm' : (window._importKind === 'pos' ? '/import/pos/confirm' : '/import/items/confirm');
-            if (window._importKind === 'pos') { window._importEndpoint = '/import/pos/confirm'; }
+            // Items: upload the original file so ALL rows are imported (the preview
+            // only carries a sample). Occupancy/POS keep the rows-JSON flow.
+            if (window._importKind === 'items') {
+                const fileInput = document.getElementById('import-file');
+                if (!fileInput.files.length) { showToast('اختر الملف مرة أخرى', 'danger'); return; }
+                showToast('جاري استيراد الملف كله… قد يأخذ لحظات للملفات الكبيرة');
+                try {
+                    const fd = new FormData();
+                    fd.append('file', fileInput.files[0]);
+                    const resp = await fetch(`${API}/import/items/file`, { method: 'POST', headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {}, body: fd });
+                    const res = await resp.json().catch(() => ({}));
+                    if (!res.success) { showToast(res.message || 'فشل الحفظ', 'danger'); return; }
+                    const errCount = (res.errors_count != null ? res.errors_count : (res.errors || []).length);
+                    document.getElementById('import-preview-summary').innerHTML =
+                        `تم الحفظ — إجمالي الملف: <b>${res.total}</b> — جديد: <b>${res.inserted || 0}</b> — محدّث (موجود من قبل): <b>${res.updated || 0}</b> — أرصدة افتتاحية: <b>${res.openings || 0}</b>` +
+                        (res.skipped_duplicates_in_file ? `<br>تكرار داخل الملف تم تخطيه: ${res.skipped_duplicates_in_file}` : '') +
+                        (errCount ? `<br>صفوف فيها مشكلة وتم تخطيها: ${errCount}<br>` + (res.errors || []).slice(0, 8).map(e2 => `سطر ${e2.row}: ${e2.message}`).join('<br>') : '') +
+                        '<br>الأصناف الموجودة من قبل اتحدّثت بياناتها بس من غير ما الرصيد يتضاعف.';
+                    showToast(`تم الحفظ — جديد: ${res.inserted || 0}، محدّث: ${res.updated || 0}`);
+                    loadItems(); loadMeta();
+                } catch (e) { console.error(e); showToast('فشل الحفظ — جرّب مرة أخرى', 'danger'); }
+                return;
+            }
+            const endpoint = window._importKind === 'occupancy' ? '/import/occupancy/confirm' : '/import/pos/confirm';
             const res = await fetchAPI(endpoint, { method: 'POST', body: JSON.stringify({ rows: window._importRows }) });
             showToast(res.success ? `تم الحفظ — جديد: ${res.inserted || 0}، محدّث: ${res.updated || 0}` : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
             loadItems(); loadMeta();

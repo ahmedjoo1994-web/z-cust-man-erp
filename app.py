@@ -2310,7 +2310,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.6'
+        'version': '3.4.7'
     })
 
 # ============================================================
@@ -3891,6 +3891,68 @@ def _fval(row, *keys, default=0.0):
                 return default
     return default
 
+# --- Import header aliases (v3.4.7): accept sheets exported from other systems
+# (Arabic or English column titles) without forcing the user to rename columns.
+_IMPORT_CANONICAL = ['sku', 'name_ar', 'name_en', 'category', 'type', 'purchase_uom', 'issue_uom', 'uom',
+                     'conversion_factor', 'yield_percent', 'execution_type', 'reorder_point', 'max_stock',
+                     'current_cost', 'standard_cost', 'current_stock']
+_IMPORT_ALIASES = {
+    'sku': ['itemcode', 'code', 'كود', 'كودالصنف', 'رقم', 'رقمالصنف', 'الكود', 'كودالمخزن'],
+    'name_ar': ['itemname', 'name', 'اسم', 'الصنف', 'اسمصنف', 'اسمالصنف', 'اسمّالصنف', 'بیان', 'بيان', 'البيان', 'وصفالصنف', 'الوصف', 'وصف', 'اسمالمخزون'],
+    'name_en': ['englishname', 'الاسماالاجنبي', 'الاسماالإنجليزي'],
+    'category': ['group', 'المجموعة', 'المجموعه', 'الفئة', 'الفئه', 'التصنيف'],
+    'type': ['النوع', 'نوعالصنف'],
+    'purchase_uom': ['وحدةالشراء', 'وحدهالشراء'],
+    'issue_uom': ['uom', 'الوحدة', 'وحدهالصرف', 'وحدةالصرف', 'وحدةالاستخدام', 'وحدهالاستخدام', 'وحدةالتعامل'],
+    'current_cost': ['cost', 'price', 'التكلفة', 'التكلفه', 'سعرالتكلفة', 'سعرالتكلفه', 'التكلفةالحالية', 'سعرالوحدة', 'تكلفةالوحدة', 'السعر'],
+    'current_stock': ['stock', 'qty', 'quantity', 'الرصيد', 'الرصيدالحالي', 'رصيد', 'المخزون', 'الكمية', 'الكميه'],
+    'conversion_factor': ['معاملالتحويل'],
+    'yield_percent': ['العائد', 'نسبةالعائد', 'نسبهالعائد'],
+    'reorder_point': ['حدإعادةالطلب', 'حداعادةالطلب', 'نقطةإعادةالطلب', 'نقطهاعادهالطلب'],
+    'max_stock': ['الحدالأقصى', 'الحدالاقصى', 'الحدالأعلي'],
+    'execution_type': ['نوعالتنفيذ'],
+}
+
+def _norm_header(h):
+    return ''.join(ch for ch in str(h).strip().lower() if ch not in (' ', '_', '-', '　'))
+
+def _sku_str(v):
+    if v is None:
+        return ''
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else str(v).strip()
+    if isinstance(v, int):
+        return str(v)
+    s = str(v).strip()
+    if s.endswith('.0') and s[:-2].replace('-', '').isdigit():
+        s = s[:-2]
+    return s
+
+def _alias_row(row):
+    """Map a spreadsheet row (any known Arabic/English headers) to canonical item fields."""
+    out = {}
+    for k in _IMPORT_CANONICAL:
+        if k in row and row.get(k) not in (None, ''):
+            out[k] = row.get(k)
+    norm = {}
+    for k, v in (row or {}).items():
+        if k is None:
+            continue
+        nk = _norm_header(k)
+        if nk and nk not in norm:
+            norm[nk] = v
+    for canon, aliases in _IMPORT_ALIASES.items():
+        if canon not in out:
+            for a in aliases:
+                if a in norm and norm[a] not in (None, ''):
+                    out[canon] = norm[a]
+                    break
+    if 'sku' in out:
+        out['sku'] = _sku_str(out['sku'])
+    if 'issue_uom' not in out and out.get('uom'):
+        out['issue_uom'] = out['uom']
+    return out
+
 @app.route('/api/import/preview', methods=['POST'])
 @token_required
 def import_preview(current_user):
@@ -3902,7 +3964,9 @@ def import_preview(current_user):
         columns, rows = _parse_tabular(upload)
     except Exception as e:
         return jsonify({'success': False, 'message': f'Could not parse file: {e}'}), 400
-    rows = rows[:1000]
+    total_rows = len(rows)
+    if kind == 'items':
+        rows = [_alias_row(r) for r in rows]
     errors = []
     numeric_fields = ['conversion_factor', 'yield_percent', 'reorder_point', 'max_stock', 'current_cost', 'standard_cost', 'current_stock', 'quantity', 'occupied_nights', 'unit_price', 'amount']
     for idx, row in enumerate(rows, start=2):
@@ -3924,7 +3988,12 @@ def import_preview(current_user):
                     float(row.get(f))
                 except Exception:
                     errors.append({'row': idx, 'message': f'invalid number in {f}'})
-    return jsonify({'success': True, 'kind': kind, 'columns': columns, 'rows': rows, 'errors': errors, 'total': len(rows)})
+    # Validate EVERY row, but only ship a sample back to the browser (a 4000-row
+    # sheet must not be squeezed through a JSON preview). Items are confirmed
+    # by re-uploading the file to /api/import/items/file (v3.4.7).
+    sample = rows[:100] if kind == 'items' else rows[:1000]
+    return jsonify({'success': True, 'kind': kind, 'columns': columns, 'rows': sample,
+                    'errors': errors[:100], 'errors_count': len(errors), 'total': total_rows})
 
 @app.route('/api/import/items/confirm', methods=['POST'])
 @require_roles('admin', 'store_keeper', 'cost_controller')
@@ -3935,6 +4004,7 @@ def import_items_confirm(current_user):
     inserted = 0; updated = 0; errors = []
     for idx, row in enumerate(rows, start=2):
         try:
+            row = _alias_row(row)
             sku = str(row.get('sku') or row.get('item_code') or row.get('code') or '').strip()
             name_ar = str(row.get('name_ar') or row.get('name') or row.get('item_name') or '').strip()
             if not sku or not name_ar:
@@ -3988,6 +4058,137 @@ def import_items_confirm(current_user):
         pass
     conn.commit(); cursor.close()
     return jsonify({'success': True, 'inserted': inserted, 'updated': updated, 'errors': errors})
+
+@app.route('/api/import/items/file', methods=['POST'])
+@require_roles('admin', 'store_keeper', 'cost_controller')
+def import_items_file(current_user):
+    """Bulk items import straight from the uploaded file (v3.4.7).
+
+    Designed for thousands of rows: server-side parse of the whole sheet,
+    one existing-SKU lookup, batched INSERT/UPDATE, and opening-stock
+    movements/layers written with executemany — all in one transaction.
+    Re-importing the same sheet updates descriptive fields and never
+    double-counts stock (existing SKUs take the update path)."""
+    upload = request.files.get('file')
+    if not upload:
+        return jsonify({'success': False, 'message': 'file is required'}), 400
+    try:
+        _columns, raw_rows = _parse_tabular(upload)
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Could not parse file: {e}'}), 400
+    if len(raw_rows) > 50000:
+        return jsonify({'success': False, 'message': f'File has {len(raw_rows)} rows — maximum 50000 per import'}), 400
+    errors = []
+    by_sku = {}
+    dup_in_file = 0
+    for idx, raw in enumerate(raw_rows, start=2):
+        row = _alias_row(raw)
+        sku = _sku_str(row.get('sku'))
+        name_ar = str(row.get('name_ar') or '').strip()
+        if not sku or not name_ar:
+            errors.append({'row': idx, 'message': 'missing sku/name_ar'})
+            continue
+        if sku in by_sku:
+            dup_in_file += 1
+        by_sku[sku] = (idx, row)
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    company_id = current_user['company_id']
+    try:
+        cursor.execute(f"SELECT sku, id FROM items WHERE company_id = {p}", (company_id,))
+        existing = {r['sku']: r['id'] for r in dict_fetchall(cursor, db_type)}
+        insert_rows = []
+        update_params = []
+        for sku, (_idx, row) in by_sku.items():
+            issue_uom = row.get('issue_uom') or row.get('uom') or 'piece'
+            if sku in existing:
+                update_params.append((str(row.get('name_ar') or '').strip(), row.get('name_en', '') or '',
+                                      row.get('category') or row.get('group'), row.get('purchase_uom') or issue_uom,
+                                      issue_uom, _fval(row, 'conversion_factor', default=1) or 1,
+                                      _fval(row, 'yield_percent', default=100) or 100,
+                                      row.get('execution_type', 'general') or 'general',
+                                      _fval(row, 'reorder_point'), _fval(row, 'max_stock'), existing[sku]))
+            else:
+                insert_rows.append(row)
+        updated = 0
+        if update_params:
+            cursor.executemany(f"""UPDATE items SET name_ar={p}, name_en={p}, category={p}, purchase_uom={p}, issue_uom={p},
+                conversion_factor={p}, yield_percent={p}, execution_type={p}, reorder_point={p}, max_stock={p}
+                WHERE id={p}""", update_params)
+            updated = len(update_params)
+        inserted = 0
+        stock_rows = []
+        if insert_rows:
+            cols = "(sku,name_ar,name_en,type,uom,standard_cost,current_cost,current_stock,category,purchase_uom,issue_uom,conversion_factor,yield_percent,execution_type,reorder_point,max_stock,last_purchase_price,company_id)"
+            chunk = 300
+            for start in range(0, len(insert_rows), chunk):
+                part = insert_rows[start:start + chunk]
+                params = []
+                value_groups = []
+                for row in part:
+                    cur_cost = _fval(row, 'current_cost', 'standard_cost')
+                    stock_in = _fval(row, 'current_stock')
+                    issue_uom = row.get('issue_uom') or row.get('uom') or 'piece'
+                    params.extend((_sku_str(row.get('sku')), str(row.get('name_ar') or '').strip(),
+                                   row.get('name_en', '') or '', row.get('type', 'product') or 'product', issue_uom,
+                                   cur_cost, cur_cost, stock_in, row.get('category') or row.get('group'),
+                                   row.get('purchase_uom') or issue_uom, issue_uom,
+                                   _fval(row, 'conversion_factor', default=1) or 1,
+                                   _fval(row, 'yield_percent', default=100) or 100,
+                                   row.get('execution_type', 'general') or 'general',
+                                   _fval(row, 'reorder_point'), _fval(row, 'max_stock'), cur_cost, company_id))
+                    value_groups.append("(" + ",".join([p] * 18) + ")")
+                    if stock_in > 0:
+                        stock_rows.append((_sku_str(row.get('sku')), stock_in, cur_cost))
+                cursor.execute(f"INSERT INTO items {cols} VALUES " + ",".join(value_groups), tuple(params))
+            inserted = len(insert_rows)
+        # Opening-stock movements + FIFO layers for newly inserted items with stock (batched).
+        # Item rows already carry current_stock/cost; these movements are the auditable
+        # opening trail that the GL backfill uses (reference_type='import_opening').
+        openings = 0
+        if stock_rows:
+            idmap = {}
+            skus = [s for s, _q, _c in stock_rows]
+            for start in range(0, len(skus), 500):
+                part = skus[start:start + 500]
+                marks = ",".join([p] * len(part))
+                cursor.execute(f"SELECT sku, id FROM items WHERE company_id = {p} AND sku IN ({marks})", tuple([company_id] + part))
+                for r in dict_fetchall(cursor, db_type):
+                    idmap[r['sku']] = r['id']
+            mv_params = []
+            layer_params = []
+            for sku, qty, ucost in stock_rows:
+                iid = idmap.get(sku)
+                if iid is None:
+                    continue
+                mv_params.append((iid, 'in', qty, ucost, round(qty * ucost, 2), 'import_opening', None, None, None, None, None, None, company_id))
+                layer_params.append((iid, None, qty, ucost, None, None, 'import_opening', None, company_id))
+            if mv_params:
+                cursor.executemany("""INSERT INTO inventory_movements
+                    (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""" if db_type == 'postgres' else """INSERT INTO inventory_movements
+                    (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", mv_params)
+                openings = len(mv_params)
+            if layer_params:
+                cursor.executemany("""INSERT INTO inventory_layers (item_id,store_id,qty_remaining,unit_cost,batch_no,expiry_date,reference_type,reference_id,company_id)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""" if db_type == 'postgres' else """INSERT INTO inventory_layers (item_id,store_id,qty_remaining,unit_cost,batch_no,expiry_date,reference_type,reference_id,company_id)
+                    VALUES (?,?,?,?,?,?,?,?,?)""", layer_params)
+        try:
+            audit_insert(cursor, db_type, current_user, 'import_items_file', 'items', None, None,
+                         {'inserted': inserted, 'updated': updated, 'openings': openings})
+        except Exception:
+            pass
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'total': len(raw_rows), 'inserted': inserted, 'updated': updated,
+                        'openings': openings, 'skipped_duplicates_in_file': dup_in_file,
+                        'errors_count': len(errors), 'errors': errors[:100]})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
 
 @app.route('/api/import/occupancy/confirm', methods=['POST'])
 @token_required

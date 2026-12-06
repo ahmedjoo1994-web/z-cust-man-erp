@@ -3,7 +3,7 @@ services:
     name: z-cust-man-erp
     env: python
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app
+    startCommand: gunicorn app:app --timeout 180
     envVars:
       - key: SECRET_KEY
         generateValue: true
