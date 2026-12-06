@@ -318,6 +318,7 @@
                                         <button onclick="showSection('production')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cube text-brand-500"></i> الإنتاج وأوامر العمل</button>
                                         <button onclick="showSection('controls')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-shield-halved text-brand-500"></i> الرقابة والهالك والعهد</button>
                                         <button data-admin-only style="display:none" onclick="showSection('users')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-users-gear text-brand-500"></i> المستخدمون (المدير فقط)</button>
+                                        <button data-platform-owner style="display:none" onclick="showSection('platform')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 items-center gap-2"><i class="fa-solid fa-crown text-amber-500"></i> إدارة المنصة (المالك) <span id="platform-badge" class="hidden bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 mr-1">0</span></button>
                                         <button onclick="showSection('settings')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-globe text-brand-500"></i> الدولة والعملة والمنشأة</button>
                                     </div>
                                 </div>
@@ -325,6 +326,10 @@
                         </div>
 
                         <div class="flex items-center gap-3 ml-4">
+                            <button id="platform-bell" data-platform-owner style="display:none" onclick="showSection('platform')" class="relative p-2 text-gray-600 hover:bg-amber-50 rounded-lg transition" title="تنبيهات المنصة — تسجيلات واشتراكات">
+                                <i class="fa-solid fa-bell text-lg text-amber-600"></i>
+                                <span id="platform-bell-badge" class="hidden absolute -top-0.5 -left-0.5 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">0</span>
+                            </button>
                             <div class="hidden sm:block text-sm text-gray-700 font-medium">
                                 <span id="current-user-name" class="text-brand-600 font-bold">المدير</span>
                                 <span class="text-gray-500">|</span>
@@ -366,6 +371,7 @@
                 <button onclick="showSection('production'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-cube"></i> الإنتاج وأوامر العمل</button>
                 <button onclick="showSection('controls'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-shield-halved"></i> الهالك والعهد والرقابة</button>
                 <button data-admin-only style="display:none" onclick="showSection('users'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-users-gear"></i> المستخدمون (المدير فقط)</button>
+                <button data-platform-owner style="display:none" onclick="showSection('platform'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white items-center gap-3"><i class="fa-solid fa-crown text-amber-400"></i> إدارة المنصة (المالك) <span id="platform-badge-m" class="hidden bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 ml-1">0</span></button>
                 <button onclick="showSection('settings'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-globe"></i> الدولة والعملة والمنشأة</button>
                 <button onclick="logout(); mobileMenuToggle()" class="w-full text-left p-4 hover:bg-gray-800 rounded-lg transition text-white flex items-center gap-3 mt-4">
                     <i class="fa-solid fa-sign-out-alt"></i> خروج
@@ -375,6 +381,7 @@
 
         <!-- Main Content -->
         <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 min-h-[calc(100vh-160px)]">
+            <div id="trial-banner" class="hidden mb-5 rounded-xl border px-4 py-3 text-sm font-medium"></div>
 
             <!-- === DASHBOARD === -->
             <section id="dashboard" class="space-y-6">
@@ -1204,6 +1211,39 @@
             </section>
 
             <!-- === USERS (MAIN ACCOUNT ADMIN ONLY) === -->
+            <!-- === PLATFORM OWNER (v3.4.8): registrations, trials, paid plans === -->
+            <section id="platform" class="hidden space-y-6">
+                <div class="flex flex-wrap justify-between items-end gap-3">
+                    <div>
+                        <h2 class="text-2xl font-bold text-gray-900"><i class="fa-solid fa-crown text-amber-500 ml-1"></i> إدارة المنصة (مالك النظام)</h2>
+                        <p class="text-gray-600">كل الشركات المسجلة على نظامك: الفترة التجريبية 45 يوم، وبعدها التفعيل المدفوع من هنا. يصلك تنبيه عند أي تسجيل جديد.</p>
+                    </div>
+                    <button onclick="loadPlatform()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-rotate ml-1"></i> تحديث</button>
+                </div>
+
+                <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تجربة منتهية</div><div class="text-2xl font-bold text-red-600" id="plat-stat-expired">…</div></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">اشتراكات مدفوعة</div><div class="text-2xl font-bold text-green-600" id="plat-stat-paid">…</div></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تسجيلات آخر 7 أيام</div><div class="text-2xl font-bold text-brand-600" id="plat-stat-new">…</div></div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900"><i class="fa-solid fa-bell text-amber-500 ml-1"></i> التنبيهات <span id="plat-unread" class="badge badge-warning px-2 py-0.5">0 غير مقروء</span></h3>
+                        <button onclick="markAllPlatRead()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium">تعليم الكل كمقروء</button>
+                    </div>
+                    <div id="plat-notifications" class="space-y-2 text-sm text-gray-700"><p class="text-gray-400">جارٍ التحميل…</p></div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <h3 class="font-bold text-gray-900 mb-1">الشركات المسجلة</h3>
+                    <p class="text-xs text-gray-500 mb-3">«مدفوع سنة / شهر» يفعّل الاشتراك فورًا، «تجربة 45» يبدأ تجربة جديدة، «+45 يوم» يمدد التجربة الحالية، و«تعليق» يمنع الشركة من تسجيل الدخول.</p>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">المالك</th><th class="px-3 py-2 text-xs">تاريخ التسجيل</th><th class="px-3 py-2 text-xs">الخطة</th><th class="px-3 py-2 text-xs">تنتهي في</th><th class="px-3 py-2 text-xs">متبقي</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-companies-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
+            </section>
+
             <section id="users" class="hidden space-y-6">
                 <div>
                     <h2 class="text-2xl font-bold text-gray-900">إدارة المستخدمين</h2>
@@ -1772,6 +1812,16 @@
                     document.querySelectorAll('[data-admin-only]').forEach(el => {
                         el.style.display = res.user.role === 'admin' ? '' : 'none';
                     });
+                    // Platform owner (v3.4.8): crown section + notification bell + polling
+                    window._isPlatformOwner = !!res.user.is_platform_owner;
+                    document.querySelectorAll('[data-platform-owner]').forEach(el => {
+                        el.style.display = window._isPlatformOwner ? '' : 'none';
+                    });
+                    if (window._isPlatformOwner) {
+                        loadPlatformBadge();
+                        if (!window._platformTimer) window._platformTimer = setInterval(loadPlatformBadge, 60000);
+                    }
+                    renderTrialBanner(res.user.subscription);
                     if (res.user.must_change_password) {
                         showToast('تم إعادة تعيين كلمة مرورك من الإدارة — غيّرها الآن من الإعدادات', 'danger');
                         setTimeout(() => showSection('settings'), 600);
@@ -1877,6 +1927,7 @@
             if (id === 'settings') loadSettings();
             if (id === 'accounting') loadAccounting();
             if (id === 'users') loadUsersSection();
+            if (id === 'platform') loadPlatform();
         }
 
         function mobileMenuToggle() {
@@ -3673,6 +3724,126 @@
             ['purchasing_manager', 'مدير مشتريات'], ['store_keeper', 'أمين مخزن'], ['executive_chef', 'شيف تنفيذي'],
             ['dive_manager', 'مدير غوص'], ['user', 'مستخدم']
         ];
+
+        function renderTrialBanner(sub) {
+            const banner = document.getElementById('trial-banner');
+            if (!banner || !sub) { if (banner) banner.classList.add('hidden'); return; }
+            const fmt = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ar-EG') : '-';
+            if (sub.effective === 'owner') { banner.classList.add('hidden'); return; }
+            let cls = '', text = '';
+            if (sub.effective === 'trial') {
+                cls = 'bg-sky-50 border-sky-200 text-sky-800';
+                text = `أنت في الفترة التجريبية المجانية — متبقي <b>${sub.days_left}</b> يوم (تنتهي في ${fmt(sub.trial_ends_at)}). للاستمرار بعد انتهائها تواصل مع إدارة نظام Z Cust Man ERP لتفعيل الاشتراك المدفوع.`;
+            } else if (sub.effective === 'paid') {
+                cls = 'bg-green-50 border-green-200 text-green-800';
+                text = `اشتراكك المدفوع مفعّل${sub.paid_until ? ' حتى ' + fmt(sub.paid_until) + (sub.days_left != null ? ` (متبقي ${sub.days_left} يوم)` : '') : ''}. شكرًا لثقتك في النظام.`;
+            } else {
+                cls = 'bg-red-50 border-red-200 text-red-800';
+                text = 'اشتراك شركتك غير مفعّل حاليًا. تواصل مع إدارة نظام Z Cust Man ERP للتجديد.';
+            }
+            banner.className = 'mb-5 rounded-xl border px-4 py-3 text-sm font-medium ' + cls;
+            banner.innerHTML = text;
+            banner.classList.remove('hidden');
+        }
+
+        async function loadPlatformBadge() {
+            if (!window._isPlatformOwner) return;
+            try {
+                const data = await fetchAPI('/platform/notifications');
+                const n = data.unread_count || 0;
+                ['platform-badge', 'platform-badge-m', 'platform-bell-badge'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) { el.textContent = n; el.classList.toggle('hidden', !n); }
+                });
+            } catch (e) { /* silent: owner endpoints only */ }
+        }
+
+        function _platPlanBadge(c) {
+            const map = {
+                owner: ['المالك الرئيسي', 'bg-amber-100 text-amber-800'],
+                trial: ['تجربة', 'bg-sky-100 text-sky-800'],
+                trial_expired: ['تجربة منتهية', 'bg-red-100 text-red-800'],
+                paid: ['مدفوع', 'bg-green-100 text-green-800'],
+                paid_expired: ['اشتراك منتهي', 'bg-red-100 text-red-800'],
+                suspended: ['موقوف', 'bg-gray-200 text-gray-700'],
+            };
+            const [t, cls] = map[c.effective] || [c.effective || '-', 'bg-gray-100 text-gray-700'];
+            return `<span class="badge ${cls} px-2 py-0.5">${t}</span>`;
+        }
+
+        async function loadPlatform() {
+            try {
+                const data = await fetchAPI('/platform/companies');
+                const st = data.stats || {};
+                const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                set('plat-stat-total', st.total ?? '-');
+                set('plat-stat-trial', st.trial ?? '-');
+                set('plat-stat-expired', (st.trial_expired || 0) + (st.paid_expired || 0));
+                set('plat-stat-paid', st.paid ?? '-');
+                set('plat-stat-new', st.new_7d ?? '-');
+                const tb = document.getElementById('plat-companies-body');
+                tb.innerHTML = '';
+                (data.companies || []).forEach(c => {
+                    const ends = c.effective === 'trial' || c.effective === 'trial_expired' ? c.trial_ends_at : c.paid_until;
+                    const tr = document.createElement('tr');
+                    tr.className = 'hover:bg-gray-50' + (c.effective === 'trial_expired' || c.effective === 'paid_expired' ? ' bg-red-50/50' : '');
+                    let actions = '-';
+                    if (!c.is_main) {
+                        actions = `<div class="flex flex-wrap gap-1">
+                            <button onclick="platAction(${c.id},'activate_paid',12)" class="bg-green-600 hover:bg-green-700 text-white px-2 py-1 rounded-lg text-xs font-medium">مدفوع سنة</button>
+                            <button onclick="platAction(${c.id},'activate_paid',1)" class="bg-green-100 hover:bg-green-200 text-green-800 px-2 py-1 rounded-lg text-xs font-medium">مدفوع شهر</button>
+                            <button onclick="platAction(${c.id},'start_trial',45)" class="bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-1 rounded-lg text-xs font-medium">تجربة 45 يوم</button>
+                            <button onclick="platAction(${c.id},'extend_trial',45)" class="bg-sky-600 hover:bg-sky-700 text-white px-2 py-1 rounded-lg text-xs font-medium">+45 يوم</button>
+                            ${c.suspended
+                                ? `<button onclick="platAction(${c.id},'unsuspend',0)" class="bg-brand-600 hover:bg-brand-700 text-white px-2 py-1 rounded-lg text-xs font-medium">إلغاء الإيقاف</button>`
+                                : `<button onclick="platAction(${c.id},'suspend',0)" class="bg-red-50 hover:bg-red-100 text-red-700 px-2 py-1 rounded-lg text-xs font-medium">تعليق</button>`}
+                        </div>`;
+                    }
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${c.name_ar || '-'}</td>
+                        <td class="px-3 py-2 text-xs">${c.owner_name || '-'}<br><span class="text-gray-500" dir="ltr">${c.owner_email || c.owner_username || '-'}</span></td>
+                        <td class="px-3 py-2 text-xs">${c.created_at ? new Date(c.created_at).toLocaleDateString('ar-EG') : '-'}</td>
+                        <td class="px-3 py-2">${_platPlanBadge(c)}</td>
+                        <td class="px-3 py-2 text-xs">${ends ? new Date(ends + 'T00:00:00').toLocaleDateString('ar-EG') : '-'}</td>
+                        <td class="px-3 py-2 text-xs font-medium">${c.days_left != null ? c.days_left + ' يوم' : '-'}</td>
+                        <td class="px-3 py-2">${actions}</td>`;
+                    tb.appendChild(tr);
+                });
+                const nData = await fetchAPI('/platform/notifications');
+                const unreadEl = document.getElementById('plat-unread');
+                if (unreadEl) unreadEl.textContent = (nData.unread_count || 0) + ' غير مقروء';
+                const box = document.getElementById('plat-notifications');
+                box.innerHTML = '';
+                const notifs = nData.notifications || [];
+                if (!notifs.length) box.innerHTML = '<p class="text-gray-400">لا توجد تنبيهات بعد — أول تسجيل شركة جديدة على النظام سيظهر هنا فورًا.</p>';
+                notifs.forEach(n => {
+                    const div = document.createElement('div');
+                    div.className = 'flex flex-wrap justify-between gap-2 items-center border rounded-lg px-3 py-2 ' + (n.is_read ? 'bg-white border-gray-100 text-gray-500' : 'bg-amber-50 border-amber-200');
+                    div.innerHTML = `<div><b>${n.title || ''}</b><div class="text-xs">${n.body || ''}</div><div class="text-[11px] text-gray-400">${n.created_at ? new Date(n.created_at).toLocaleString('ar-EG') : ''}</div></div>` +
+                        (n.is_read ? '' : `<button onclick="markPlatNotifRead(${n.id})" class="bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 px-2 py-1 rounded-lg text-xs font-medium">تعليم كمقروء</button>`);
+                    box.appendChild(div);
+                });
+                loadPlatformBadge();
+            } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
+        }
+
+        async function platAction(companyId, action, months) {
+            const names = {activate_paid: `تفعيل اشتراك مدفوع (${months} شهر)`, start_trial: 'بدء تجربة 45 يوم', extend_trial: 'تمديد التجربة 45 يوم', suspend: 'إيقاف الشركة ومنع دخولها', unsuspend: 'إعادة تفعيل الشركة'};
+            if (!confirm((names[action] || action) + ' — متأكد؟')) return;
+            const body = action === 'activate_paid' ? {action, months} : {action, days: months || undefined};
+            const res = await fetchAPI(`/platform/companies/${companyId}/subscription`, {method: 'PUT', body: JSON.stringify(body)});
+            showToast(res.success ? (res.message || 'تم') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) loadPlatform();
+        }
+
+        async function markPlatNotifRead(id) {
+            await fetchAPI(`/platform/notifications/${id}/read`, {method: 'POST', body: '{}'});
+            loadPlatform();
+        }
+
+        async function markAllPlatRead() {
+            await fetchAPI('/platform/notifications/read-all', {method: 'POST', body: '{}'});
+            loadPlatform();
+        }
 
         async function loadUsersSection() {
             try {

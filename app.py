@@ -237,6 +237,10 @@ def init_db():
                     name_en VARCHAR(200),
                     code VARCHAR(50) UNIQUE,
                     currency VARCHAR(10) DEFAULT 'SAR',
+                    plan VARCHAR(10) DEFAULT 'paid',
+                    trial_ends_at VARCHAR(20),
+                    paid_until VARCHAR(20),
+                    suspended BOOLEAN DEFAULT FALSE,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -383,6 +387,10 @@ def init_db():
                     name_en TEXT,
                     code TEXT UNIQUE,
                     currency TEXT DEFAULT 'SAR',
+                    plan TEXT DEFAULT 'paid',
+                    trial_ends_at TEXT,
+                    paid_until TEXT,
+                    suspended INTEGER DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -1225,6 +1233,10 @@ def init_tourism_db(cursor, db_type, conn):
         ('pos_sales', 'customer_id', 'INTEGER', 'INTEGER'),
         ('company_settings', 'allow_registration', 'INTEGER DEFAULT 1', 'INTEGER DEFAULT 1'),
         ('users', 'must_change_password', 'BOOLEAN DEFAULT FALSE', 'BOOLEAN DEFAULT 0'),
+        ('companies', 'plan', "VARCHAR(10) DEFAULT 'paid'", "TEXT DEFAULT 'paid'"),
+        ('companies', 'trial_ends_at', 'VARCHAR(20)', 'TEXT'),
+        ('companies', 'paid_until', 'VARCHAR(20)', 'TEXT'),
+        ('companies', 'suspended', 'BOOLEAN DEFAULT FALSE', 'INTEGER DEFAULT 0'),
     ]
     for table, col, pg_type, lite_type in migrations:
         try:
@@ -1238,6 +1250,32 @@ def init_tourism_db(cursor, db_type, conn):
             except Exception:
                 pass
     conn.commit()
+
+    # v3.4.8: platform-owner company (the first company) is exempt from trial/subscription gates
+    try:
+        cursor.execute("SELECT MIN(id) AS mid FROM companies")
+        _mr = dict_fetchone(cursor, db_type)
+        if _mr and _mr.get('mid'):
+            cursor.execute(f"UPDATE companies SET plan = 'owner' WHERE id = {_ph(db_type)}", (_mr['mid'],))
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+    # v3.4.8: owner notifications (new registrations, subscription changes)
+    try:
+        if db_type == 'postgres':
+            cursor.execute("CREATE TABLE IF NOT EXISTS platform_notifications (id SERIAL PRIMARY KEY, type VARCHAR(50), title VARCHAR(300), body TEXT, ref_company_id INTEGER, is_read BOOLEAN DEFAULT FALSE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        else:
+            cursor.execute("CREATE TABLE IF NOT EXISTS platform_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, title TEXT, body TEXT, ref_company_id INTEGER, is_read INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
     _ensure_per_company_uniques(cursor, db_type, conn)
 
@@ -1408,7 +1446,26 @@ def login():
 
     if not user or not check_password_hash(user['password_hash'], password):
         return jsonify({'success': False, 'message': 'Invalid username or password'}), 401
-    
+
+    # v3.4.8 subscription gate: expired trial/paid or suspended companies cannot log in
+    try:
+        _c2 = get_db(); _dt2 = get_db_type(); _cur2 = _c2.cursor(); _pp = _ph(_dt2)
+        _cur2.execute(f"SELECT plan, trial_ends_at, paid_until, suspended FROM companies WHERE id = {_pp} LIMIT 1", (user['company_id'],))
+        _comp = dict_fetchone(_cur2, _dt2)
+        _cur2.close()
+        if _comp:
+            _info = _subscription_info(_comp)
+            if _info['blocked']:
+                _msgs = {
+                    'trial_expired': 'انتهت الفترة التجريبية (45 يوم) لحساب شركتك. تواصل مع إدارة نظام Z Cust Man ERP لتفعيل الاشتراك المدفوع.',
+                    'paid_expired': 'انتهى اشتراك شركتك المدفوع. تواصل مع إدارة النظام للتجديد.',
+                    'suspended': 'تم إيقاف حساب شركتك من إدارة النظام. تواصل مع الدعم.',
+                }
+                return jsonify({'success': False, 'code': _info['effective'],
+                                'message': _msgs.get(_info['effective'], 'اشتراك شركتك غير مفعّل حاليًا.')}), 403
+    except Exception:
+        pass
+
     token = jwt.encode({
         'user_id': user['id'],
         'username': user['username'],
@@ -1445,10 +1502,12 @@ def get_current_user(current_user):
                 'is_active': row.get('is_active'),
                 'must_change_password': bool(row.get('must_change_password')),
             }
-            cursor.execute(f"SELECT id, name_ar, name_en, currency FROM companies WHERE id = {p} LIMIT 1", (row.get('company_id'),))
+            cursor.execute(f"SELECT * FROM companies WHERE id = {p} LIMIT 1", (row.get('company_id'),))
             comp = dict_fetchone(cursor, db_type)
             if comp:
                 current_user['company'] = comp
+                current_user['subscription'] = _subscription_info(comp)
+                current_user['is_platform_owner'] = _is_platform_owner(cursor, db_type, current_user)
         cursor.close()
     except Exception:
         pass
@@ -2310,7 +2369,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.7'
+        'version': '3.4.8'
     })
 
 # ============================================================
@@ -4754,13 +4813,14 @@ def register_public():
         if not company_code:
             cursor.close()
             return jsonify({'success': False, 'message': 'Could not allocate a company code - try again'}), 500
+        _trial_ends_at = (datetime.date.today() + datetime.timedelta(days=TRIAL_DAYS)).isoformat()
         if db_type == 'postgres':
-            cursor.execute(f"INSERT INTO companies (name_ar, name_en, code, currency) VALUES ({p},{p},{p},{p}) RETURNING id",
-                           (facility_name, data.get('company_name_en', ''), company_code, preset['base_currency']))
+            cursor.execute(f"INSERT INTO companies (name_ar, name_en, code, currency, plan, trial_ends_at) VALUES ({p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (facility_name, data.get('company_name_en', ''), company_code, preset['base_currency'], 'trial', _trial_ends_at))
             company_id = cursor.fetchone()['id']
         else:
-            cursor.execute(f"INSERT INTO companies (name_ar, name_en, code, currency) VALUES ({p},{p},{p},{p})",
-                           (facility_name, data.get('company_name_en', ''), company_code, preset['base_currency']))
+            cursor.execute(f"INSERT INTO companies (name_ar, name_en, code, currency, plan, trial_ends_at) VALUES ({p},{p},{p},{p},{p},{p})",
+                           (facility_name, data.get('company_name_en', ''), company_code, preset['base_currency'], 'trial', _trial_ends_at))
             company_id = cursor.lastrowid
         cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate) VALUES ({p},{p},{p},{p},{p},{p},{p})",
                        (company_id, preset['country_code'], preset['country_name_ar'], preset['base_currency'],
@@ -4787,17 +4847,224 @@ def register_public():
                                (username, password_hash, full_name, email, 'admin', company_id))
                 user_id = cursor.lastrowid
         audit_insert(cursor, db_type, {'id': user_id, 'username': username, 'company_id': company_id}, 'register_new_company', 'company', company_id, None, {'facility': facility_name, 'country': preset['country_code']})
+        # v3.4.8: notify the platform owner about every new company registration
+        _owner_email = None
+        try:
+            cursor.execute(f"INSERT INTO platform_notifications (type,title,body,ref_company_id) VALUES ({p},{p},{p},{p})",
+                           ('new_company', f'تسجيل شركة جديدة: {facility_name}',
+                            f'سجّلت شركة جديدة «{facility_name}» بمالك {full_name} ({email}). الفترة التجريبية تنتهي في {_trial_ends_at} — تابعها من قسم «إدارة المنصة».',
+                            company_id))
+            cursor.execute("SELECT MIN(id) AS mid FROM companies")
+            _mrow = dict_fetchone(cursor, db_type)
+            if _mrow and _mrow.get('mid'):
+                cursor.execute(f"SELECT email FROM users WHERE company_id = {p} AND role = 'admin' AND email IS NOT NULL AND email <> '' ORDER BY id LIMIT 1", (_mrow['mid'],))
+                _orow = dict_fetchone(cursor, db_type)
+                if _orow:
+                    _owner_email = _orow.get('email')
+        except Exception:
+            pass
         conn.commit(); cursor.close()
+        if _owner_email:
+            try:
+                import threading as _threading
+                _threading.Thread(target=_send_simple_email, args=(
+                    _owner_email, f'شركة جديدة سجلت في Z Cust Man ERP: {facility_name}',
+                    f'مرحبًا،\n\nسجّلت شركة جديدة في نظامك:\nالشركة: {facility_name}\nالمالك: {full_name} ({email})\nحساب الدخول: {username}\nالفترة التجريبية (45 يوم) تنتهي في: {_trial_ends_at}\n\nراجعها من حسابك الرئيسي ← «إدارة المنصة (المالك)».\n'), daemon=True).start()
+            except Exception:
+                pass
         token = jwt.encode({
             'user_id': user_id, 'username': username, 'role': 'admin', 'company_id': company_id,
             'exp': datetime.datetime.utcnow() + datetime.timedelta(hours=app.config['JWT_EXPIRATION_HOURS'])
         }, app.config['SECRET_KEY'], algorithm="HS256")
         return jsonify({'success': True, 'token': token,
                         'user': {'id': user_id, 'username': username, 'full_name_ar': full_name, 'role': 'admin', 'email': email},
-                        'company_id': company_id, 'company_name': facility_name})
+                        'company_id': company_id, 'company_name': facility_name,
+                        'plan': 'trial', 'trial_ends_at': _trial_ends_at})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
+
+# ============================================================
+# v3.4.8: PLATFORM OWNER endpoints (main company admin only)
+# ============================================================
+def _platform_guard(current_user):
+    """Return (conn, db_type, cursor, p, main_id) or (..., error_response)."""
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if not _is_platform_owner(cursor, db_type, current_user):
+        cursor.close()
+        return None, jsonify({'success': False, 'message': 'هذه الصلاحية لمالك المنصة (الحساب الرئيسي) فقط'}), 403
+    cursor.execute("SELECT MIN(id) AS mid FROM companies")
+    _mr = dict_fetchone(cursor, db_type)
+    main_id = _mr.get('mid') if _mr else None
+    return (conn, db_type, cursor, p, main_id), None, None
+
+@app.route('/api/platform/companies', methods=['GET'])
+@token_required
+def platform_list_companies(current_user):
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    cursor.execute("SELECT * FROM companies ORDER BY id ASC")
+    companies = dict_fetchall(cursor, db_type)
+    cursor.execute(f"SELECT company_id, COUNT(*) AS c FROM users GROUP BY company_id")
+    counts = {r['company_id']: int(r['c'] or 0) for r in dict_fetchall(cursor, db_type)}
+    cursor.execute(f"SELECT company_id, username, full_name_ar, email FROM users WHERE role = 'admin' ORDER BY id ASC")
+    owners = {}
+    for u in dict_fetchall(cursor, db_type):
+        owners.setdefault(u.get('company_id'), u)
+    cursor.execute(f"SELECT COUNT(*) AS c FROM platform_notifications WHERE is_read = {'FALSE' if db_type == 'postgres' else '0'}")
+    _nr = dict_fetchone(cursor, db_type)
+    unread = int((_nr or {}).get('c') or 0)
+    cursor.close()
+    today = datetime.date.today()
+    out = []
+    stats = {'total': 0, 'trial': 0, 'trial_expired': 0, 'paid': 0, 'paid_expired': 0, 'suspended': 0, 'new_7d': 0}
+    for comp in companies:
+        info = _subscription_info(comp)
+        created = _parse_iso_date(comp.get('created_at'))
+        if created and (today - created).days <= 7:
+            stats['new_7d'] += 1
+        eff = info['effective']
+        stats['total'] += 1
+        if eff == 'trial':
+            stats['trial'] += 1
+        elif eff == 'trial_expired':
+            stats['trial_expired'] += 1
+        elif eff == 'paid':
+            stats['paid'] += 1
+        elif eff == 'paid_expired':
+            stats['paid_expired'] += 1
+        elif eff == 'suspended':
+            stats['suspended'] += 1
+        ow = owners.get(comp['id']) or {}
+        out.append({'id': comp['id'], 'name_ar': comp.get('name_ar'), 'name_en': comp.get('name_en'),
+                    'code': comp.get('code'), 'currency': comp.get('currency'),
+                    'created_at': str(comp.get('created_at') or '')[:19],
+                    'is_main': str(comp['id']) == str(main_id),
+                    'owner_username': ow.get('username'), 'owner_name': ow.get('full_name_ar'),
+                    'owner_email': ow.get('email'), 'users_count': counts.get(comp['id'], 0),
+                    'plan': info['plan'], 'effective': eff, 'days_left': info['days_left'],
+                    'trial_ends_at': info['trial_ends_at'], 'paid_until': info['paid_until'],
+                    'suspended': info['suspended']})
+    return jsonify({'success': True, 'main_company_id': main_id, 'companies': out,
+                    'stats': stats, 'unread_notifications': unread})
+
+@app.route('/api/platform/notifications', methods=['GET'])
+@token_required
+def platform_list_notifications(current_user):
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    cursor.execute("SELECT * FROM platform_notifications ORDER BY id DESC LIMIT 100")
+    rows = dict_fetchall(cursor, db_type)
+    for r in rows:
+        r['is_read'] = bool(r.get('is_read')) if db_type == 'postgres' else bool(r.get('is_read'))
+        r['created_at'] = str(r.get('created_at') or '')[:19]
+    cursor.execute(f"SELECT COUNT(*) AS c FROM platform_notifications WHERE is_read = {'FALSE' if db_type == 'postgres' else '0'}")
+    _nr = dict_fetchone(cursor, db_type)
+    unread = int((_nr or {}).get('c') or 0)
+    cursor.close()
+    return jsonify({'success': True, 'notifications': rows, 'unread_count': unread})
+
+@app.route('/api/platform/notifications/<int:notif_id>/read', methods=['POST'])
+@token_required
+def platform_mark_notification_read(current_user, notif_id):
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    cursor.execute(f"UPDATE platform_notifications SET is_read = {'TRUE' if db_type == 'postgres' else '1'} WHERE id = {p}", (notif_id,))
+    conn.commit(); cursor.close()
+    return jsonify({'success': True})
+
+@app.route('/api/platform/notifications/read-all', methods=['POST'])
+@token_required
+def platform_mark_all_read(current_user):
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    cursor.execute(f"UPDATE platform_notifications SET is_read = {'TRUE' if db_type == 'postgres' else '1'}")
+    conn.commit(); cursor.close()
+    return jsonify({'success': True})
+
+@app.route('/api/platform/companies/<int:company_id>/subscription', methods=['PUT'])
+@token_required
+def platform_set_subscription(current_user, company_id):
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    if str(company_id) == str(main_id):
+        cursor.close()
+        return jsonify({'success': False, 'message': 'الشركة الرئيسية (مالك المنصة) لا تخضع للتجربة أو الاشتراك'}), 400
+    cursor.execute(f"SELECT * FROM companies WHERE id = {p} LIMIT 1", (company_id,))
+    comp = dict_fetchone(cursor, db_type)
+    if not comp:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'الشركة غير موجودة'}), 404
+    data = request.json or {}
+    action = data.get('action', '')
+    today = datetime.date.today()
+    plan = comp.get('plan') or 'paid'
+    sets = []
+    params = []
+    def _set(col, val):
+        sets.append(f"{col} = {p}")
+        params.append(val)
+    note = ''
+    if action == 'activate_paid':
+        try:
+            months = int(data.get('months') or 12)
+        except Exception:
+            months = 12
+        months = max(1, min(months, 36))
+        base = today
+        if plan == 'paid':
+            cur_until = _parse_iso_date(comp.get('paid_until'))
+            if cur_until and cur_until > today:
+                base = cur_until
+        paid_until = (base + datetime.timedelta(days=months * 30)).isoformat()
+        _set('plan', 'paid'); _set('paid_until', paid_until); _set('suspended', False if db_type == 'postgres' else 0)
+        note = f'تم تفعيل اشتراك مدفوع لمدة {months} شهر حتى {paid_until}'
+    elif action == 'start_trial':
+        try:
+            days = int(data.get('days') or TRIAL_DAYS)
+        except Exception:
+            days = TRIAL_DAYS
+        days = max(1, min(days, 365))
+        trial_end = (today + datetime.timedelta(days=days)).isoformat()
+        _set('plan', 'trial'); _set('trial_ends_at', trial_end); _set('paid_until', None); _set('suspended', False if db_type == 'postgres' else 0)
+        note = f'بدأت فترة تجريبية تنتهي في {trial_end}'
+    elif action == 'extend_trial':
+        try:
+            days = int(data.get('days') or TRIAL_DAYS)
+        except Exception:
+            days = TRIAL_DAYS
+        days = max(1, min(days, 365))
+        cur_end = _parse_iso_date(comp.get('trial_ends_at'))
+        base = cur_end if (cur_end and cur_end > today) else today
+        trial_end = (base + datetime.timedelta(days=days)).isoformat()
+        _set('plan', 'trial'); _set('trial_ends_at', trial_end); _set('suspended', False if db_type == 'postgres' else 0)
+        note = f'تم تمديد التجربة حتى {trial_end}'
+    elif action == 'suspend':
+        _set('suspended', True if db_type == 'postgres' else 1)
+        note = 'تم إيقاف حساب الشركة'
+    elif action == 'unsuspend':
+        _set('suspended', False if db_type == 'postgres' else 0)
+        note = 'تمت إعادة تفعيل حساب الشركة'
+    else:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'إجراء غير معروف'}), 400
+    params.append(company_id)
+    cursor.execute(f"UPDATE companies SET {', '.join(sets)} WHERE id = {p}", tuple(params))
+    cursor.execute(f"INSERT INTO platform_notifications (type,title,body,ref_company_id) VALUES ({p},{p},{p},{p})",
+                   ('subscription_changed', f'{comp.get("name_ar")}: {note}', note, company_id))
+    audit_insert(cursor, db_type, current_user, 'platform_subscription', 'company', company_id, None, {'action': action, 'note': note})
+    conn.commit(); cursor.close()
+    return jsonify({'success': True, 'message': note})
 
 @app.route('/api/auth/change-password', methods=['POST'])
 @token_required
@@ -5493,6 +5760,98 @@ def _create_reset_code(cursor, db_type, user_row):
     cursor.execute(f"INSERT INTO password_resets (user_id,code_hash,expires_at,used,company_id) VALUES ({p},{p},{p},{p},{p})",
                    (user_row['id'], generate_password_hash(code), expires.isoformat(), False if db_type=='postgres' else 0, user_row.get('company_id')))
     return code
+
+# ============================================================
+# v3.4.8: PLATFORM OWNER — trial (45 days) / paid subscriptions / notifications
+# ============================================================
+TRIAL_DAYS = 45
+
+def _parse_iso_date(s):
+    if not s:
+        return None
+    try:
+        return datetime.date.fromisoformat(str(s)[:10])
+    except Exception:
+        return None
+
+def _subscription_info(comp):
+    """Effective subscription state for a company row."""
+    comp = comp or {}
+    plan = (comp.get('plan') or 'paid')
+    suspended_raw = comp.get('suspended')
+    suspended = suspended_raw is True or suspended_raw == 1 or str(suspended_raw).lower() in ('1', 'true', 't')
+    trial_ends = _parse_iso_date(comp.get('trial_ends_at'))
+    paid_until = _parse_iso_date(comp.get('paid_until'))
+    today = datetime.date.today()
+    info = {'plan': plan, 'suspended': bool(suspended),
+            'trial_ends_at': trial_ends.isoformat() if trial_ends else None,
+            'paid_until': paid_until.isoformat() if paid_until else None,
+            'effective': plan, 'days_left': None, 'blocked': False}
+    if plan == 'owner':
+        info['effective'] = 'owner'
+        return info
+    if suspended:
+        info['effective'] = 'suspended'
+        info['blocked'] = True
+        return info
+    if plan == 'trial':
+        if trial_ends:
+            left = (trial_ends - today).days
+            info['days_left'] = left
+            if left < 0:
+                info['effective'] = 'trial_expired'
+                info['blocked'] = True
+                return info
+        info['effective'] = 'trial'
+        return info
+    if plan == 'paid':
+        if paid_until:
+            left = (paid_until - today).days
+            info['days_left'] = left
+            if left < 0:
+                info['effective'] = 'paid_expired'
+                info['blocked'] = True
+                return info
+        info['effective'] = 'paid'
+        return info
+    return info
+
+def _is_platform_owner(cursor, db_type, current_user):
+    try:
+        if not current_user or current_user.get('role') != 'admin':
+            return False
+        cursor.execute("SELECT MIN(id) AS mid FROM companies")
+        row = dict_fetchone(cursor, db_type)
+        return bool(row and row.get('mid') is not None and str(row.get('mid')) == str(current_user.get('company_id')))
+    except Exception:
+        return False
+
+def _send_simple_email(to_email, subject, body):
+    """Best-effort plain email via the same SMTP_* env used for password resets."""
+    host = os.environ.get('SMTP_HOST', '').strip()
+    if not host or not to_email:
+        return False
+    try:
+        import smtplib
+        from email.message import EmailMessage
+        port = int(os.environ.get('SMTP_PORT', '587') or 587)
+        user = os.environ.get('SMTP_USER', '')
+        pw = os.environ.get('SMTP_PASS', '')
+        sender = os.environ.get('SMTP_FROM', user or 'no-reply@zcustman.local')
+        msg = EmailMessage()
+        msg['Subject'] = subject
+        msg['From'] = sender
+        msg['To'] = to_email
+        msg.set_content(body)
+        with smtplib.SMTP(host, port, timeout=8) as smtp:
+            if os.environ.get('SMTP_TLS', 'true').lower() != 'false':
+                smtp.starttls()
+            if user:
+                smtp.login(user, pw)
+            smtp.send_message(msg)
+        return True
+    except Exception:
+        return False
 
 def _send_reset_email(email, code, username):
     """Best-effort SMTP delivery when SMTP_* env vars are configured. Returns True if sent."""

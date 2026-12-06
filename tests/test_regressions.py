@@ -278,6 +278,68 @@ check("bulk re-import updates only (no double stock)", _j2.get("inserted") == 0 
 _bulk_items = [i for i in c.get("/api/items", headers=Hadmin).get_json()["items"] if str(i.get("sku", "")).startswith("BULK-")]
 check("stock sum unchanged after re-import", sum(float(i["current_stock"] or 0) for i in _bulk_items) == 200, sum(float(i["current_stock"] or 0) for i in _bulk_items))
 
+# --- v3.4.8 Platform owner: new-company notification, 45-day trial, paid activation, suspension ---
+import sqlite3 as _sq3
+_fe_src = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+check("platform UI present (owner section + banner)", 'id="platform"' in _fe_src and "د" + "ارة المنصة (المالك)" in _fe_src and "renderTrialBanner" in _fe_src)
+_r = c.post("/api/auth/register-public", json={"company_name": "منشأة المنصة اختبار", "full_name_ar": "مالك المنصة التجريبي",
+             "username": "rgplat", "password": "plat1234", "email": "plat@rg.com", "country_code": "EG"})
+_pj = _r.get_json()
+check("new company starts on 45-day trial", _pj.get("success") is True and _pj.get("plan") == "trial" and bool(_pj.get("trial_ends_at")), _pj)
+plat_company_id = _pj.get("company_id")
+ptok = _pj.get("token")
+PH = {"Authorization": "Bearer " + ptok} if ptok else {}
+_r = c.get("/api/auth/me", headers=Hadmin)
+check("main admin is platform owner", _r.get_json().get("user", {}).get("is_platform_owner") is True, _r.get_json().get("user", {}).get("is_platform_owner"))
+_r = c.get("/api/auth/me", headers=PH)
+check("tenant is NOT platform owner + sees trial", _r.get_json().get("user", {}).get("is_platform_owner") is False and (_r.get_json().get("user", {}).get("subscription") or {}).get("effective") == "trial", _r.get_json())
+_r = c.get("/api/platform/companies", headers=Hadmin)
+_pcompanies = _r.get_json().get("companies", []) if _r.status_code == 200 else []
+_prow = next((x for x in _pcompanies if x.get("id") == plat_company_id), {})
+check("owner lists new company with trial info", _r.status_code == 200 and _prow.get("effective") == "trial" and _prow.get("owner_email") == "plat@rg.com" and (_prow.get("days_left") or 0) >= 44, (_r.status_code, _prow))
+check("owner company flagged main/owner", any(x.get("is_main") and x.get("effective") == "owner" for x in _pcompanies), _pcompanies[:1])
+_r = c.get("/api/platform/companies", headers=PH)
+check("tenant admin blocked from platform API", _r.status_code == 403, _r.status_code)
+_r = c.get("/api/platform/companies", headers=H("gm"))
+check("non-owner gm blocked from platform API", _r.status_code == 403, _r.status_code)
+_r = c.get("/api/platform/notifications", headers=Hadmin)
+_nlist = _r.get_json().get("notifications", [])
+check("owner notified of new registration", _r.status_code == 200 and any("منشأة المنصة اختبار" in (n.get("title") or "") for n in _nlist) and (_r.get_json().get("unread_count") or 0) >= 1, _r.get_json().get("unread_count"))
+_unread_id = next((n["id"] for n in _nlist if not n.get("is_read")), None)
+if _unread_id:
+    _before = c.get("/api/platform/notifications", headers=Hadmin).get_json().get("unread_count")
+    c.post(f"/api/platform/notifications/{_unread_id}/read", json={}, headers=Hadmin)
+    _after = c.get("/api/platform/notifications", headers=Hadmin).get_json().get("unread_count")
+    check("mark notification read decrements unread", _after == _before - 1, (_before, _after))
+_r = c.put(f"/api/platform/companies/1/subscription", json={"action": "suspend"}, headers=Hadmin)
+check("owner company cannot be modified (400)", _r.status_code == 400, _r.status_code)
+# Extend trial: +45 days from current trial end
+_end1 = _prow.get("trial_ends_at")
+_r = c.put(f"/api/platform/companies/{plat_company_id}/subscription", json={"action": "extend_trial", "days": 45}, headers=Hadmin)
+check("owner extends trial", _r.get_json().get("success") is True, _r.get_json())
+_row2 = next((x for x in c.get("/api/platform/companies", headers=Hadmin).get_json()["companies"] if x.get("id") == plat_company_id), {})
+import datetime as _dtime
+check("trial end moved +45d", _end1 and _row2.get("trial_ends_at") and (_dtime.date.fromisoformat(_row2["trial_ends_at"]) - _dtime.date.fromisoformat(_end1)).days == 45, (_end1, _row2.get("trial_ends_at")))
+# Force trial expiry in DB -> login must be blocked
+_dbp = str(tmp / "erp_taklif.db")
+_conn = _sq3.connect(_dbp)
+_conn.execute("UPDATE companies SET trial_ends_at = '2020-01-01' WHERE id = ?", (plat_company_id,))
+_conn.commit(); _conn.close()
+_r = c.post("/api/auth/login", json={"username": "rgplat", "password": "plat1234"})
+check("expired trial blocks login (403)", _r.status_code == 403 and (_r.get_json() or {}).get("code") == "trial_expired", (_r.status_code, _r.get_json()))
+# Activate paid (1 month) -> login works again
+_r = c.put(f"/api/platform/companies/{plat_company_id}/subscription", json={"action": "activate_paid", "months": 1}, headers=Hadmin)
+check("owner activates paid month", _r.get_json().get("success") is True, _r.get_json())
+_t2, _r2 = login("rgplat", "plat1234")
+check("paid company can log in", _r2.status_code == 200 and bool(_t2), _r2.status_code)
+# Suspend -> blocked; unsuspend -> works
+c.put(f"/api/platform/companies/{plat_company_id}/subscription", json={"action": "suspend"}, headers=Hadmin)
+_r = c.post("/api/auth/login", json={"username": "rgplat", "password": "plat1234"})
+check("suspended company blocked (403)", _r.status_code == 403 and (_r.get_json() or {}).get("code") == "suspended", (_r.status_code, _r.get_json()))
+c.put(f"/api/platform/companies/{plat_company_id}/subscription", json={"action": "unsuspend"}, headers=Hadmin)
+_t3, _r3 = login("rgplat", "plat1234")
+check("unsuspended company logs in again", _r3.status_code == 200 and bool(_t3), _r3.status_code)
+
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
              "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})
