@@ -127,12 +127,30 @@ def main():
                         ready.append(t)
         copy_order = order + [t for t in tables if t not in order]
 
-    # 3) COPY each table OLD -> NEW.
+    # 3) COPY each table OLD -> NEW, with an explicit shared column list.
+    #    (Column ORDER differs between an old DB upgraded by ALTER TABLE and a
+    #    fresh CREATE TABLE, so a bare COPY would shift values into wrong columns.)
+    def _cols(cur):
+        cur.execute(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema='public' ORDER BY table_name, ordinal_position"
+        )
+        out = {}
+        for t_, c_ in cur.fetchall():
+            out.setdefault(t_, []).append(c_)
+        return out
+    src_cols = _cols(ocur)
+    tgt_cols = _cols(ncur)
     for t in copy_order:
+        cols = [c for c in tgt_cols.get(t, []) if c in set(src_cols.get(t, []))]
+        if not cols:
+            print(f"  SKIP {t} (no shared columns)")
+            continue
+        colsql = ", ".join(f'"{c}"' for c in cols)
         buf = io.StringIO()
-        ocur.copy_expert(f'COPY "{t}" TO STDOUT', buf)
+        ocur.copy_expert(f'COPY "{t}" ({colsql}) TO STDOUT', buf)
         buf.seek(0)
-        ncur.copy_expert(f'COPY "{t}" FROM STDIN', buf)
+        ncur.copy_expert(f'COPY "{t}" ({colsql}) FROM STDIN', buf)
         print(f"  copied {t}")
     new.commit()
     print("Step 4/5: data copied. Resetting sequences...")
