@@ -1450,38 +1450,86 @@ def add_item(current_user):
         return jsonify({'success': False, 'message': str(e)}), 400
 
 @app.route('/api/items/<int:item_id>', methods=['PUT'])
-@token_required
+@require_roles('admin', 'store_keeper', 'cost_controller')
 def update_item(current_user, item_id):
-    data = request.json
+    data = request.json or {}
     conn = get_db()
     db_type = get_db_type()
     cursor = conn.cursor()
-    
+    p = _ph(db_type)
+
     try:
-        if db_type == 'postgres':
-            cursor.execute("""
-                UPDATE items SET name_ar = %s, name_en = %s, type = %s, uom = %s,
-                standard_cost = %s, current_cost = %s, is_active = %s
-                WHERE id = %s AND company_id = %s
-            """, (
-                data.get('name_ar'), data.get('name_en'), data.get('type'),
-                data.get('uom'), data.get('standard_cost'), data.get('current_cost'),
-                data.get('is_active', True), item_id, current_user['company_id']
-            ))
-        else:
-            cursor.execute("""
-                UPDATE items SET name_ar = ?, name_en = ?, type = ?, uom = ?,
-                standard_cost = ?, current_cost = ?, is_active = ?
-                WHERE id = ? AND company_id = ?
-            """, (
-                data.get('name_ar'), data.get('name_en'), data.get('type'),
-                data.get('uom'), data.get('standard_cost'), data.get('current_cost'),
-                data.get('is_active', True), item_id, current_user['company_id']
-            ))
-        
+        cursor.execute(f"SELECT * FROM items WHERE id = {p} AND company_id = {p} LIMIT 1", (item_id, current_user['company_id']))
+        existing = dict_fetchone(cursor, db_type)
+        if not existing:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Item not found'}), 404
+        # SKU is the item identity - allow changing it only to a non-duplicate value
+        if data.get('sku') and data['sku'] != existing.get('sku'):
+            cursor.execute(f"SELECT id FROM items WHERE sku = {p} AND company_id = {p} LIMIT 1", (data['sku'], current_user['company_id']))
+            if cursor.fetchone():
+                cursor.close()
+                return jsonify({'success': False, 'message': 'SKU already exists'}), 400
+        allowed = {
+            'sku': lambda v: str(v).strip(),
+            'name_ar': lambda v: str(v).strip(),
+            'name_en': lambda v: str(v),
+            'type': lambda v: str(v),
+            'uom': lambda v: str(v),
+            'standard_cost': lambda v: float(v or 0),
+            'current_cost': lambda v: float(v or 0),
+            'category': lambda v: v,
+            'purchase_uom': lambda v: v,
+            'issue_uom': lambda v: v,
+            'conversion_factor': lambda v: float(v or 1),
+            'yield_percent': lambda v: float(v if v not in (None, '') else 100),
+            'execution_type': lambda v: str(v),
+            'reorder_point': lambda v: float(v or 0),
+            'max_stock': lambda v: float(v or 0),
+            'last_purchase_price': lambda v: float(v or 0),
+            'is_active': lambda v: bool(v),
+        }
+        sets = []
+        params = []
+        for field, conv in allowed.items():
+            if field in data:
+                sets.append(f"{field} = {p}")
+                params.append(conv(data[field]))
+        if not sets:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Nothing to update'}), 400
+        params.extend([item_id, current_user['company_id']])
+        cursor.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = {p} AND company_id = {p}", tuple(params))
+        audit_insert(cursor, db_type, current_user, 'update_item', 'item', item_id, {'sku': existing.get('sku')}, data)
         conn.commit()
         cursor.close()
         return jsonify({'success': True, 'message': 'Item updated successfully'})
+    except Exception as e:
+        conn.rollback()
+        cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/items/<int:item_id>', methods=['DELETE'])
+@require_roles('admin', 'store_keeper', 'cost_controller')
+def delete_item(current_user, item_id):
+    """Soft-delete: deactivate the item (history/movements/journals stay intact)."""
+    conn = get_db()
+    db_type = get_db_type()
+    cursor = conn.cursor()
+    p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM items WHERE id = {p} AND company_id = {p} LIMIT 1", (item_id, current_user['company_id']))
+        item = dict_fetchone(cursor, db_type)
+        if not item:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Item not found'}), 404
+        active_lit = 'FALSE' if db_type == 'postgres' else '0'
+        cursor.execute(f"UPDATE items SET is_active = {active_lit} WHERE id = {p} AND company_id = {p}", (item_id, current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'delete_item', 'item', item_id, {'sku': item.get('sku'), 'stock': item.get('current_stock')}, None)
+        conn.commit()
+        cursor.close()
+        return jsonify({'success': True, 'message': 'Item deactivated (soft deleted)', 'sku': item.get('sku'),
+                        'current_stock': float(item.get('current_stock') or 0)})
     except Exception as e:
         conn.rollback()
         cursor.close()
@@ -2077,7 +2125,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.0'
+        'version': '3.4.1'
     })
 
 # ============================================================

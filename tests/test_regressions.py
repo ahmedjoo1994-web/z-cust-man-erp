@@ -130,6 +130,18 @@ check("correct code resets", r.get_json().get("success") is True, r.get_json())
 t, r = login("rguser", "second123")
 check("login with reset password", r.status_code == 200 and bool(t), r.status_code)
 
+# Item edit / soft-delete (buttons in UI must keep working)
+r = c.put(f"/api/items/{excl_id}", json={"name_ar": "صنف معدل", "current_cost": 123}, headers=Hadmin)
+check("item edit ok", r.get_json().get("success") is True, r.get_json())
+r = c.put(f"/api/items/{excl_id}", json={"name_ar": "صنف معدل جزئياً"}, headers=H("chef"))
+check("non-privileged role cannot edit items", r.status_code == 403, r.status_code)
+r = c.delete(f"/api/items/{excl_id}", headers=Hadmin)
+check("item soft-delete ok", r.get_json().get("success") is True, r.get_json())
+ids_after = [i["id"] for i in c.get("/api/items", headers=Hadmin).get_json()["items"]]
+check("soft-deleted item leaves list", excl_id not in ids_after)
+card = c.get(f"/api/inventory/stock-card/{excl_id}", headers=Hadmin)
+check("stock-card history survives soft delete", card.status_code == 200 and len(card.get_json().get("stock_card", [])) >= 1, card.status_code)
+
 print()
 if fails:
     print("FAILURES:", fails)

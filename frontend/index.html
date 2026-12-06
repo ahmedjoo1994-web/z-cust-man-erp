@@ -1588,6 +1588,51 @@
         </div>
     </div>
 
+    <!-- Edit Item Modal -->
+    <div id="edit-item-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="closeModal('edit-item-modal')"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+                <div class="relative transform overflow-hidden rounded-2xl bg-white text-left shadow-2xl transition-all sm:my-8 sm:w-full sm:max-w-lg" onclick="event.stopPropagation()">
+                    <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
+                        <h3 class="text-lg font-bold text-gray-900"><i class="fa-solid fa-pen text-brand-600 ml-1"></i> تعديل الصنف</h3>
+                        <p class="text-sm text-gray-500 mt-1">الرصيد بالمخزون: <b id="ei-stock">—</b> (بيتعدل من حركات المخزون فقط)</p>
+                    </div>
+                    <div class="px-6 py-5">
+                        <form id="edit-item-form" class="space-y-3">
+                            <input type="hidden" id="ei-id">
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">كود الصنف SKU</label><input id="ei-sku" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">النوع</label><select id="ei-type" class="w-full p-2 border border-gray-300 rounded-lg bg-white"><option value="product">منتج نهائي</option><option value="material">مادة أولية</option><option value="service">خدمة</option></select></div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">الاسم بالعربية</label><input id="ei-name-ar" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">الاسم بالإنجليزية</label><input id="ei-name-en" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">المجموعة السلعية</label><input id="ei-category" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">نوع التنفيذ</label><select id="ei-execution" class="w-full p-2 border border-gray-300 rounded-lg bg-white"><option value="food">أغذية</option><option value="general">عمومي</option></select></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">وحدة الشراء</label><input id="ei-purchase-uom" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">وحدة الصرف</label><input id="ei-issue-uom" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">معامل التحويل</label><input id="ei-conversion" type="number" step="0.001" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">نسبة الهالك Yield %</label><input id="ei-yield" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">التكلفة القياسية</label><input id="ei-standard-cost" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">التكلفة الحالية</label><input id="ei-current-cost" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">حد إعادة الطلب</label><input id="ei-reorder" type="number" step="0.001" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">الحد الأقصى للرصيد</label><input id="ei-max-stock" type="number" step="0.001" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">وحدة القياس (UOM)</label><input id="ei-uom" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            </div>
+                            <div class="flex justify-end gap-2 pt-3">
+                                <button type="button" onclick="closeModal('edit-item-modal')" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg font-medium">إلغاء</button>
+                                <button type="submit" class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-medium shadow-sm">حفظ التعديلات</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300">
         <div class="bg-gray-900 text-white px-4 py-3 rounded-lg shadow-xl flex items-center gap-3">
@@ -1883,6 +1928,7 @@
         async function loadItems() {
             try {
                 const data = await fetchAPI('/items');
+                window._itemsCache = data.items || [];
                 const tbody = document.getElementById('items-table-body');
                 tbody.innerHTML = '';
                 (data.items || []).forEach(item => {
@@ -1896,8 +1942,8 @@
                         <td class="px-6 py-4 whitespace-nowrap font-medium">${parseFloat(item.current_stock || 0).toFixed(2)}</td>
                         <td class="px-6 py-4 whitespace-nowrap">${parseFloat(item.standard_cost || 0).toFixed(2)}</td>
                         <td class="px-6 py-4 text-center">
-                            <button class="text-brand-600 hover:text-brand-800" title="تعديل"><i class="fa-solid fa-pen"></i></button>
-                            <button class="text-gray-400 hover:text-red-500 ml-2" title="حذف"><i class="fa-solid fa-trash"></i></button>
+                            <button onclick="editItem(${item.id})" class="bg-brand-50 text-brand-700 hover:bg-brand-100 px-2.5 py-1.5 rounded-lg text-xs font-medium" title="تعديل الصنف"><i class="fa-solid fa-pen"></i> تعديل</button>
+                            <button onclick="deleteItem(${item.id}, '${String(item.sku || '').replace(/'/g, '')}', ${parseFloat(item.current_stock || 0)})" class="bg-red-50 text-red-600 hover:bg-red-100 px-2.5 py-1.5 rounded-lg text-xs font-medium ml-1" title="حذف الصنف"><i class="fa-solid fa-trash"></i> حذف</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -3526,6 +3572,72 @@
             } else {
                 showToast(res.message || 'فشل الترحيل الرجعي', 'danger');
             }
+        }
+
+        async function editItem(id) {
+            let item = (window._itemsCache || []).find(i => i.id === id);
+            if (!item) {
+                try {
+                    const d = await fetchAPI('/items');
+                    window._itemsCache = d.items || [];
+                    item = window._itemsCache.find(i => i.id === id);
+                } catch (e) { console.error(e); }
+            }
+            if (!item) { showToast('الصنف غير موجود', 'danger'); return; }
+            const setv = (eid, v) => { const el = document.getElementById(eid); if (el) el.value = v ?? ''; };
+            setv('ei-id', item.id);
+            setv('ei-sku', item.sku);
+            setv('ei-name-ar', item.name_ar);
+            setv('ei-name-en', item.name_en);
+            setv('ei-type', item.type || 'product');
+            setv('ei-uom', item.uom || '');
+            setv('ei-standard-cost', item.standard_cost ?? '');
+            setv('ei-current-cost', item.current_cost ?? '');
+            setv('ei-category', item.category || '');
+            setv('ei-execution', item.execution_type || 'general');
+            setv('ei-purchase-uom', item.purchase_uom || '');
+            setv('ei-issue-uom', item.issue_uom || '');
+            setv('ei-conversion', item.conversion_factor ?? 1);
+            setv('ei-yield', item.yield_percent ?? 100);
+            setv('ei-reorder', item.reorder_point ?? 0);
+            setv('ei-max-stock', item.max_stock ?? 0);
+            document.getElementById('ei-stock').textContent = `${item.current_stock ?? 0} ${item.uom || ''}`;
+            document.getElementById('edit-item-modal').classList.remove('hidden');
+        }
+
+        document.getElementById('edit-item-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const id = parseInt(document.getElementById('ei-id').value);
+            const res = await fetchAPI(`/items/${id}`, { method: 'PUT', body: JSON.stringify({
+                sku: document.getElementById('ei-sku').value.trim(),
+                name_ar: document.getElementById('ei-name-ar').value.trim(),
+                name_en: document.getElementById('ei-name-en').value.trim(),
+                type: document.getElementById('ei-type').value,
+                uom: document.getElementById('ei-uom').value.trim(),
+                standard_cost: parseFloat(document.getElementById('ei-standard-cost').value || 0),
+                current_cost: parseFloat(document.getElementById('ei-current-cost').value || 0),
+                category: document.getElementById('ei-category').value,
+                execution_type: document.getElementById('ei-execution').value,
+                purchase_uom: document.getElementById('ei-purchase-uom').value,
+                issue_uom: document.getElementById('ei-issue-uom').value,
+                conversion_factor: parseFloat(document.getElementById('ei-conversion').value || 1),
+                yield_percent: parseFloat(document.getElementById('ei-yield').value || 100),
+                reorder_point: parseFloat(document.getElementById('ei-reorder').value || 0),
+                max_stock: parseFloat(document.getElementById('ei-max-stock').value || 0)
+            }) });
+            showToast(res.success ? 'تم حفظ تعديلات الصنف' : (res.message || 'فشل التعديل'), res.success ? 'success' : 'danger');
+            if (res.success) {
+                closeModal('edit-item-modal');
+                loadItems(); loadMeta(); loadDashboard();
+            }
+        });
+
+        async function deleteItem(id, sku, stock) {
+            const warn = stock > 0 ? `تنبيه: رصيده الحالي ${stock} — سيتم تعطيله فقط (Soft Delete) وستبقى حركاته وتقاريره التاريخية سليمة.` : 'سيتم تعطيله (Soft Delete) وستبقى حركاته التاريخية سليمة.';
+            if (!confirm(`حذف الصنف ${sku}؟\n${warn}`)) return;
+            const res = await fetchAPI(`/items/${id}`, { method: 'DELETE' });
+            showToast(res.success ? 'تم حذف (تعطيل) الصنف' : (res.message || 'فشل الحذف'), res.success ? 'success' : 'danger');
+            if (res.success) { loadItems(); loadMeta(); loadDashboard(); }
         }
 
         // ============================================
