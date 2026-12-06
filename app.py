@@ -1502,6 +1502,23 @@ def update_item(current_user, item_id):
             return jsonify({'success': False, 'message': 'Nothing to update'}), 400
         params.extend([item_id, current_user['company_id']])
         cursor.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = {p} AND company_id = {p}", tuple(params))
+        # Manually changing current_cost revalues on-hand stock: post the delta to GL
+        # (Dr/Cr Inventory vs retained earnings) so GL inventory keeps tying to stock value.
+        if 'current_cost' in data:
+            try:
+                _old_cost = float(existing.get('current_cost') or 0)
+                _new_cost = float(data.get('current_cost') or 0)
+                _stk = float(existing.get('current_stock') or 0)
+                _delta_amt = round((_new_cost - _old_cost) * _stk, 2)
+                if _stk > 0 and abs(_delta_amt) > 0.005:
+                    if _delta_amt > 0:
+                        _adj_lines = [{'account_code': '1310', 'debit': _delta_amt, 'credit': 0}, {'account_code': '3120', 'debit': 0, 'credit': _delta_amt}]
+                    else:
+                        _adj_lines = [{'account_code': '3120', 'debit': abs(_delta_amt), 'credit': 0}, {'account_code': '1310', 'debit': 0, 'credit': abs(_delta_amt)}]
+                    safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), datetime.date.today().isoformat(),
+                                      f"Item cost revaluation {existing.get('sku','')}", 'item_cost_adjustment', item_id, _adj_lines)
+            except Exception:
+                pass
         audit_insert(cursor, db_type, current_user, 'update_item', 'item', item_id, {'sku': existing.get('sku')}, data)
         conn.commit()
         cursor.close()
@@ -1526,6 +1543,15 @@ def delete_item(current_user, item_id):
             cursor.close()
             return jsonify({'success': False, 'message': 'Item not found'}), 404
         active_lit = 'FALSE' if db_type == 'postgres' else '0'
+        # Write off any remaining stock value so GL inventory keeps tying to the
+        # active-items stock report after deactivation (once only, on first delete)
+        _was_active = item.get('is_active') in (True, 1, 't', 'true', 'TRUE')
+        _remaining_value = round(float(item.get('current_stock') or 0) * float(item.get('current_cost') or 0), 2)
+        if _was_active and _remaining_value > 0:
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), datetime.date.today().isoformat(),
+                              f"Write-off on item deactivation {item.get('sku','')}", 'item_writeoff', item_id,
+                              [{'account_code': '5130', 'debit': _remaining_value, 'credit': 0, 'cost_center_id': item.get('cost_center_id')},
+                               {'account_code': '1310', 'debit': 0, 'credit': _remaining_value}])
         cursor.execute(f"UPDATE items SET is_active = {active_lit} WHERE id = {p} AND company_id = {p}", (item_id, current_user['company_id']))
         audit_insert(cursor, db_type, current_user, 'delete_item', 'item', item_id, {'sku': item.get('sku'), 'stock': item.get('current_stock')}, None)
         conn.commit()
@@ -2127,7 +2153,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.2'
+        'version': '3.4.3'
     })
 
 # ============================================================
@@ -4898,7 +4924,8 @@ def accounting_backfill(current_user):
         return cursor.fetchone() is not None
     try:
         if do_opening:
-            cursor.execute(f"""SELECT im.* FROM inventory_movements im WHERE im.company_id = {p} AND im.movement_type = 'in'
+            cursor.execute(f"""SELECT im.* FROM inventory_movements im JOIN items i ON i.id = im.item_id
+                WHERE im.company_id = {p} AND im.movement_type = 'in' AND i.is_active = {'TRUE' if db_type=='postgres' else '1'}
                 AND (im.reference_type IN ('import_opening', 'opening', 'initial') OR im.notes = 'Initial stock') ORDER BY im.id""", (current_user['company_id'],))
             for m in dict_fetchall(cursor, db_type):
                 if journal_exists('opening_inventory', m['id']):
@@ -4912,7 +4939,7 @@ def accounting_backfill(current_user):
                 if jid:
                     counts['opening_inventory'] += 1
         # Legacy seeded items: stock exists but zero movements -> post opening journal once
-        cursor.execute(f"SELECT * FROM items WHERE company_id = {p} AND current_stock > 0", (current_user['company_id'],))
+        cursor.execute(f"SELECT * FROM items WHERE company_id = {p} AND current_stock > 0 AND is_active = {'TRUE' if db_type=='postgres' else '1'}", (current_user['company_id'],))
         for _it in dict_fetchall(cursor, db_type):
             cursor.execute(f"SELECT COUNT(*) AS c FROM inventory_movements WHERE item_id = {p} AND company_id = {p}", (_it['id'], current_user['company_id']))
             _mc = dict_fetchone(cursor, db_type)

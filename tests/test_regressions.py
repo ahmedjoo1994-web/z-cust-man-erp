@@ -146,6 +146,12 @@ ids_after = [i["id"] for i in c.get("/api/items", headers=Hadmin).get_json()["it
 check("soft-deleted item leaves list", excl_id not in ids_after)
 card = c.get(f"/api/inventory/stock-card/{excl_id}", headers=Hadmin)
 check("stock-card history survives soft delete", card.status_code == 200 and len(card.get_json().get("stock_card", [])) >= 1, card.status_code)
+# Deleting an item with remaining stock writes its value off (Dr 5130 / Cr 1310),
+# so GL inventory keeps tying to the active-items stock value afterwards.
+tb2, _tb_full = tb_by_code()
+inv_rep2 = c.get("/api/reports/inventory-value", headers=Hadmin).get_json()
+gl_inv2 = float(tb2["1310"]["balance_debit"]) - float(tb2["1310"]["balance_credit"])
+check("GL ties to stock value after soft-delete write-off", abs(gl_inv2 - float(inv_rep2.get("total_value", 0))) < 1.0, (gl_inv2, inv_rep2.get("total_value")))
 
 print()
 if fails:
