@@ -750,6 +750,61 @@ def safe_post_journal(cursor, db_type, company_id, created_by, entry_date, descr
         traceback.print_exc()
         return None
 
+def _vat_treatment(data, line=None):
+    # An explicit exempt marker on either level always wins
+    for _src in (line, data):
+        _v = (_src or {}).get('vat_treatment') if isinstance(_src, dict) else None
+        if _v and str(_v).strip().lower() in ('exempt', 'معفى', 'معفي', 'zero', 'none'):
+            return 'exempt'
+    raw = None
+    if line is not None and line.get('price_includes_vat') is not None:
+        raw = line.get('price_includes_vat')
+    elif data is not None and data.get('price_includes_vat') is not None:
+        raw = data.get('price_includes_vat')
+    elif line is not None and line.get('vat_treatment'):
+        raw = line.get('vat_treatment')
+    elif data is not None and data.get('vat_treatment'):
+        raw = data.get('vat_treatment')
+    if raw is True:
+        return 'inclusive'
+    t = '' if raw is None else str(raw).strip().lower()
+    if t in ('exclusive', 'exclude', 'net', 'غير شامل', 'بدون ضريبة', 'false', '0', 'no'):
+        return 'exclusive'
+    if t in ('exempt', 'معفى', 'معفي', 'zero', 'none'):
+        return 'exempt'
+    return 'inclusive'
+
+def _split_amount(amount, rate, treatment):
+    """Return (net, vat, gross) for an entered amount under the given VAT treatment."""
+    amt = float(amount or 0)
+    rate = float(rate or 0)
+    if treatment == 'exempt' or rate <= 0:
+        return (amt, 0.0, amt)
+    if treatment == 'exclusive':
+        net = amt
+        vat = net * rate / 100.0
+        return (net, vat, net + vat)
+    gross = amt
+    net = gross / (1 + rate / 100.0)
+    return (net, gross - net, gross)
+
+def _pos_debit_account(method):
+    m = str(method or 'cash').strip().lower()
+    if m in ('bank', 'card'):
+        return '1120'
+    if m in ('room_charge', 'room', 'credit', 'customer', 'receivable'):
+        return '1210'
+    return '1110'
+
+def _sale_net_amount(s):
+    try:
+        n = float(s.get('net_amount') or 0)
+        if n > 0:
+            return n
+    except Exception:
+        pass
+    return float(s.get('total_amount') or 0) - float(s.get('vat_amount') or 0)
+
 def _unique_number(prefix):
     return f"{prefix}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6].upper()}"
 
@@ -1003,6 +1058,11 @@ def init_tourism_db(cursor, db_type, conn):
         ('pos_sales', 'vat_rate', 'DECIMAL(6,2) DEFAULT 0', 'DECIMAL(6,2) DEFAULT 0'),
         ('assets', 'depreciation_posted_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
         ('assets', 'residual_value', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
+        ('goods_receipts', 'vat_treatment', "TEXT DEFAULT 'inclusive'", "TEXT DEFAULT 'inclusive'"),
+        ('pos_sales', 'vat_treatment', "TEXT DEFAULT 'inclusive'", "TEXT DEFAULT 'inclusive'"),
+        ('pos_sales', 'net_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
+        ('pos_sales', 'payment_method', "TEXT DEFAULT 'cash'", "TEXT DEFAULT 'cash'"),
+        ('pos_sales', 'payment_reference', 'TEXT', 'TEXT'),
         ('users', 'must_change_password', 'BOOLEAN DEFAULT FALSE', 'BOOLEAN DEFAULT 0'),
     ]
     for table, col, pg_type, lite_type in migrations:
@@ -1345,7 +1405,7 @@ def add_item(current_user):
                 data['sku'], data['name_ar'], data.get('name_en', ''),
                 data.get('type', 'product'), data.get('uom', 'piece'),
                 data.get('standard_cost', 0), data.get('current_cost', 0),
-                data.get('current_stock', 0), *_extra, current_user['company_id']
+                0, *_extra, current_user['company_id']
             ))
             item_id = cursor.fetchone()['id']
         else:
@@ -1356,21 +1416,32 @@ def add_item(current_user):
                 data['sku'], data['name_ar'], data.get('name_en', ''),
                 data.get('type', 'product'), data.get('uom', 'piece'),
                 data.get('standard_cost', 0), data.get('current_cost', 0),
-                data.get('current_stock', 0), *_extra, current_user['company_id']
+                0, *_extra, current_user['company_id']
             ))
             item_id = cursor.lastrowid
         
         conn.commit()
         cursor.close()
         
-        # Log inventory movement if initial stock > 0
+        # Log inventory movement if initial stock > 0, and post its opening journal (Dr Inventory / Cr Retained earnings)
         if data.get('current_stock', 0) > 0:
-            log_inventory_movement(
+            _mid = log_inventory_movement(
                 item_id, 'in', data['current_stock'],
                 data.get('current_cost', 0),
                 data['current_stock'] * data.get('current_cost', 0),
                 'Initial stock', current_user['company_id']
             )
+            _amt = round(float(data['current_stock'] or 0) * float(data.get('current_cost', 0) or 0), 2)
+            if _amt > 0 and _mid:
+                try:
+                    _c2 = conn.cursor()
+                    safe_post_journal(_c2, db_type, current_user['company_id'], current_user.get('username'), datetime.date.today().isoformat(),
+                                      f"Opening stock {data.get('sku','')}", 'opening_inventory', _mid,
+                                      [{'account_code': '1310', 'debit': _amt, 'credit': 0},
+                                       {'account_code': '3120', 'debit': 0, 'credit': _amt}])
+                    conn.commit(); _c2.close()
+                except Exception:
+                    pass
         
         return jsonify({'success': True, 'message': 'Item added successfully', 'id': item_id})
     except Exception as e:
@@ -1531,14 +1602,16 @@ def log_inventory_movement(item_id, movement_type, quantity, unit_cost, total_co
     db_type = get_db_type()
     cursor = conn.cursor()
     
+    movement_id = None
     try:
         if db_type == 'postgres':
             cursor.execute("""
                 INSERT INTO inventory_movements 
                 (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, company_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_id, notes, company_id))
             
+            movement_id = cursor.fetchone()['id']
             stock_change = quantity if movement_type == 'in' else (-quantity if movement_type == 'out' else quantity)
             cursor.execute("UPDATE items SET current_stock = current_stock + %s WHERE id = %s", (stock_change, item_id))
         else:
@@ -1548,11 +1621,13 @@ def log_inventory_movement(item_id, movement_type, quantity, unit_cost, total_co
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_id, notes, company_id))
             
+            movement_id = cursor.lastrowid
             stock_change = quantity if movement_type == 'in' else (-quantity if movement_type == 'out' else quantity)
             cursor.execute("UPDATE items SET current_stock = current_stock + ? WHERE id = ?", (stock_change, item_id))
         
         conn.commit()
         cursor.close()
+        return movement_id
     except Exception as e:
         print(f"Inventory log error: {e}")
 
@@ -2002,7 +2077,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.3.6'
+        'version': '3.4.0'
     })
 
 # ============================================================
@@ -2320,6 +2395,11 @@ def add_spoilage(current_user):
             record_movement(cursor, db_type, current_user['company_id'], data['item_id'], 'out', qty, unit_cost,
                             store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
                             reference_type='spoilage', reference_id=new_id, notes=data.get('reason',''))
+            if unit_cost > 0:
+                safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), datetime.date.today().isoformat(),
+                                  f"Spoilage write-off: {data.get('reason','')}", 'spoilage', new_id,
+                                  [{'account_code': '5130', 'debit': round(qty * unit_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                                   {'account_code': '1310', 'debit': 0, 'credit': round(qty * unit_cost, 2)}])
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
@@ -2595,6 +2675,9 @@ def add_goods_receipt(current_user):
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     grn_number = data.get('grn_number') or (_unique_number('GRN'))
     vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
+    _header_treatment = _vat_treatment(data)
+    if _header_treatment == 'exempt':
+        vat_rate = 0.0
     warnings = []
     try:
         # Pre-validate lines + vendor price variance (before any writes)
@@ -2605,25 +2688,30 @@ def add_goods_receipt(current_user):
                 continue
             conv = float(item.get('conversion_factor') or 1) or 1
             qty_p = float(line.get('quantity_purchase', 0) or 0)
-            gross_unit = float(line.get('unit_cost_purchase', 0) or 0)
+            entered_unit = float(line.get('unit_cost_purchase', 0) or 0)
+            line_treatment = _vat_treatment(data, line)
+            line_rate = float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else vat_rate
+            if line_treatment == 'exempt':
+                line_rate = 0.0
+            net_unit, _vat_u, gross_unit = _split_amount(entered_unit, line_rate, line_treatment)
             last = float(item.get('last_purchase_price') or 0)
             if last > 0 and gross_unit > last * 1.05:
                 warnings.append({'item_id': item['id'], 'item_name': item.get('name_ar'), 'last_price': last, 'new_price': gross_unit,
                                    'variance_pct': round((gross_unit / last - 1) * 100, 2)})
-            net_unit = gross_unit / (1 + vat_rate / 100.0) if vat_rate > 0 else gross_unit
             plans.append({
                 'item': item, 'qty_purchase': qty_p, 'gross_unit': gross_unit,
                 'qty_issue': qty_p * conv, 'unit_issue': net_unit / conv,
                 'batch_no': line.get('batch_no'), 'expiry_date': line.get('expiry_date'),
                 'store_id': line.get('store_id') or data.get('store_id'),
+                'vat_rate': line_rate, 'treatment': line_treatment,
             })
         if db_type == 'postgres':
-            cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
+            cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,vat_treatment,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, _header_treatment, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
             grn_id = cursor.fetchone()['id']
         else:
-            cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
+            cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,vat_treatment,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                           (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, _header_treatment, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
             grn_id = cursor.lastrowid
         for plan in plans:
             item = plan['item']
@@ -2685,6 +2773,14 @@ def add_pos_sale(current_user):
         if abs(total_pct - 100) > 0.01:
             cursor.close()
             return jsonify({'success': False, 'message': 'Package allocation percentages must sum to 100'}), 400
+    payment_method = str(data.get('payment_method') or 'cash').strip().lower()
+    pos_treatment = _vat_treatment(data)
+    if pos_treatment == 'exempt' or sale_type in ('complimentary', 'staff_meal'):
+        pos_vat_rate = 0.0
+    elif data.get('vat_rate') not in (None, ''):
+        pos_vat_rate = float(data['vat_rate'])
+    else:
+        pos_vat_rate = float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
     # Plan lines first (reads only)
     plans = []
     for line in data.get('items', []) or []:
@@ -2696,8 +2792,12 @@ def add_pos_sale(current_user):
             rrow = cursor.fetchone()
             default_price = float((rrow['selling_price'] if isinstance(rrow, dict) else rrow[0]) or 0) if rrow else 0
             price = 0 if priced_zero else float(line.get('unit_price', default_price) or 0)
+            _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
+            _lr = 0.0 if _lt == 'exempt' else (float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else pos_vat_rate)
+            _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
             plans.append({'line_type': 'recipe', 'recipe_id': line['recipe_id'], 'item_id': None, 'qty': qty,
-                          'unit_price': price, 'unit_cost': cost, 'explosion': explosion})
+                          'unit_price': price, 'unit_cost': cost, 'explosion': explosion,
+                          'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
         elif line.get('item_id'):
             item = get_item_cost_row(cursor, db_type, line['item_id'])
             if not item:
@@ -2705,25 +2805,30 @@ def add_pos_sale(current_user):
             yld = float(item.get('yield_percent') or 100) or 100
             eff = float(item.get('current_cost') or 0) / (yld / 100.0)
             price = 0 if priced_zero else float(line.get('unit_price', 0) or 0)
+            _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
+            _lr = 0.0 if _lt == 'exempt' else (float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else pos_vat_rate)
+            _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
             plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty,
-                          'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item})
-    total_amount = sum(pl['qty'] * pl['unit_price'] for pl in plans)
+                          'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item,
+                          'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
+    total_amount = round(sum(pl.get('gross_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
+    net_amount = round(sum(pl.get('net_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
-    vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
-    vat_amount = total_amount - (total_amount / (1 + vat_rate / 100.0)) if vat_rate > 0 else 0
+    vat_rate = pos_vat_rate
+    vat_amount = round(sum(pl.get('vat_total', 0) for pl in plans), 2)
     sale_number = data.get('sale_number') or (_unique_number('POS'))
     try:
         if db_type == 'postgres':
-            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, pos_treatment, net_amount, payment_method, data.get('payment_reference',''), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.fetchone()['id']
         else:
-            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
+            cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                           (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, pos_treatment, net_amount, payment_method, data.get('payment_reference',''), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.lastrowid
         for pl in plans:
             cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl['qty'] * pl['unit_price'], pl['qty'] * pl['unit_cost']))
+                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost']))
             if pl['line_type'] == 'item':
                 record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], pl['item'].get('current_cost'),
                                 store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
@@ -2738,8 +2843,8 @@ def add_pos_sale(current_user):
             cursor.execute(f"INSERT INTO package_allocations (sale_id,cost_center_id,percent) VALUES ({p},{p},{p})",
                            (sale_id, a.get('cost_center_id'), float(a.get('percent', 0) or 0)))
         if total_amount > 0:
-            _cash_code = '1120' if data.get('payment_method') == 'bank' else '1110'
-            _net_rev = round(total_amount - vat_amount, 2)
+            _cash_code = _pos_debit_account(payment_method)
+            _net_rev = round(net_amount, 2)
             _slines = [{'account_code': _cash_code, 'debit': round(total_amount, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')}]
             if _net_rev > 0:
                 _slines.append({'account_code': '4110', 'debit': 0, 'credit': _net_rev, 'cost_center_id': data.get('cost_center_id')})
@@ -2750,12 +2855,12 @@ def add_pos_sale(current_user):
         if total_cost > 0:
             safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
                               f"COGS {sale_number}", 'pos_cogs', sale_id,
-                              [{'account_code': '5110', 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                              [{'account_code': ('5130' if sale_type in ('complimentary', 'staff_meal') else '5110'), 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
                                {'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': data.get('cost_center_id')}])
         audit_insert(cursor, db_type, current_user, 'create', 'pos_sale', sale_id, None, {'sale_number': sale_number, 'total': total_amount, 'cost': total_cost})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': sale_id, 'sale_number': sale_number, 'total_amount': round(total_amount, 2),
-                        'total_cost': round(total_cost, 2), 'margin': round(total_amount - total_cost, 2), 'vat_amount': round(vat_amount, 2)})
+                        'total_cost': round(total_cost, 2), 'margin': round(net_amount - total_cost, 2), 'vat_amount': round(vat_amount, 2), 'net_amount': round(net_amount, 2), 'payment_method': payment_method})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
@@ -2881,7 +2986,7 @@ def flash_report(current_user):
         cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
         row = dict_fetchone(cursor, db_type)
         cst = float((row or {}).get('tc') or 0)
-        rev = float(s.get('total_amount') or 0)
+        rev = _sale_net_amount(s)
         key = s.get('center_name') or f"Center {s.get('cost_center_id')}"
         b = by_center.setdefault(key, {'center': key, 'revenue': 0.0, 'cost': 0.0})
         b['cost'] += cst
@@ -3033,7 +3138,7 @@ def departmental_pl(current_user):
         q += f" AND {date_expr} <= {p}"; params.append(to_date)
     cursor.execute(q, tuple(params))
     for s in dict_fetchall(cursor, db_type):
-        amt = float(s.get('total_amount') or 0)
+        amt = _sale_net_amount(s)
         if s.get('sale_type') in ('complimentary', 'staff_meal'):
             cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
             crow = dict_fetchone(cursor, db_type)
@@ -3200,11 +3305,7 @@ def export_flash_xlsx(current_user):
     date_q = request.args.get('date') or datetime.date.today().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     date_expr = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
-    cursor.execute(f"""SELECT cc.name_ar AS center, ps.sale_type, COALESCE(SUM(ps.total_amount),0) AS revenue,
-        COALESCE((SELECT SUM(psi.total_cost) FROM pos_sale_items psi WHERE psi.sale_id = ps.id),0) AS cost_dummy
-        FROM pos_sales ps LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id
-        WHERE ps.company_id = {p} AND {date_expr} = {p} GROUP BY cc.name_ar, ps.sale_type""", (current_user['company_id'], date_q))
-    # Simpler accurate aggregation in python:
+    # Accurate aggregation in python (net revenue):
     cursor.execute(f"SELECT ps.*, cc.name_ar AS center_name FROM pos_sales ps LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id WHERE ps.company_id = {p} AND {date_expr} = {p}", (current_user['company_id'], date_q))
     sales = dict_fetchall(cursor, db_type)
     agg = {}
@@ -3214,7 +3315,7 @@ def export_flash_xlsx(current_user):
         key = (s.get('center_name') or '', s.get('sale_type') or '')
         a = agg.setdefault(key, {'date': date_q, 'center': key[0], 'sale_type': key[1], 'revenue': 0.0, 'cost': 0.0})
         if s.get('sale_type') not in ('complimentary', 'staff_meal'):
-            a['revenue'] += float(s.get('total_amount') or 0)
+            a['revenue'] += _sale_net_amount(s)
         a['cost'] += float((tc_row or {}).get('tc') or 0)
     cursor.close()
     return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx')
@@ -4356,7 +4457,7 @@ def import_pos_confirm(current_user):
         stype = str(row.get('sale_type') or row.get('type') or 'bazaar').strip() or 'bazaar'
         key = sale_no or f"{date_v}|{center_code}|{stype}"
         if key not in groups:
-            groups[key] = {'sale_number': sale_no, 'date': date_v, 'center_code': center_code, 'sale_type': stype, 'lines': []}
+            groups[key] = {'sale_number': sale_no, 'date': date_v, 'center_code': center_code, 'sale_type': stype, 'lines': [], 'payment_method': str(row.get('payment_method') or 'cash').strip().lower(), 'vat_treatment': _vat_treatment(row), 'vat_rate': row.get('vat_rate')}
             group_order.append(key)
         groups[key]['lines'].append((idx + 2, row))
 
@@ -4387,35 +4488,44 @@ def import_pos_confirm(current_user):
                 rec = recipes_by_code[recipe_code]
                 cost, explosion = compute_recipe_cost(cursor, db_type, rec['id'])
                 price = 0 if priced_zero else (float(price_raw) if price_raw not in (None, '') else float(rec.get('selling_price') or 0))
-                plans.append({'line_type': 'recipe', 'recipe_id': rec['id'], 'item_id': None, 'qty': qty, 'unit_price': price, 'unit_cost': cost, 'explosion': explosion})
+                _lt = 'exempt' if priced_zero else _vat_treatment(row)
+                _lr = 0.0 if _lt == 'exempt' else (float(row['vat_rate']) if row.get('vat_rate') not in (None, '') else default_vat)
+                _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
+                plans.append({'line_type': 'recipe', 'recipe_id': rec['id'], 'item_id': None, 'qty': qty, 'unit_price': price, 'unit_cost': cost, 'explosion': explosion, 'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
             elif item_code and item_code in items_by_sku:
                 item = items_by_sku[item_code]
                 yld = float(item.get('yield_percent') or 100) or 100
                 eff = float(item.get('current_cost') or 0) / (yld / 100.0)
                 price = 0 if priced_zero else (float(price_raw) if price_raw not in (None, '') else 0)
-                plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty, 'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0)})
+                _lt = 'exempt' if priced_zero else _vat_treatment(row)
+                _lr = 0.0 if _lt == 'exempt' else (float(row['vat_rate']) if row.get('vat_rate') not in (None, '') else default_vat)
+                _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
+                plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty, 'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
             else:
                 errors.append({'row': ridx, 'message': f'unknown item/recipe code: {item_code or recipe_code}'})
                 group_ok = False
         if not group_ok or not plans:
             continue
-        total_amount = sum(pl['qty'] * pl['unit_price'] for pl in plans)
+        total_amount = round(sum(pl.get('gross_total', pl['qty'] * pl['unit_price']) for pl in plans), 2)
+        net_amount = round(sum(pl.get('net_total', pl['qty'] * pl['unit_price']) for pl in plans), 2)
         total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
-        vat_rate = float(g['lines'][0][1].get('vat_rate') or default_vat or 0) if g['lines'] and g['lines'][0][1].get('vat_rate') not in (None, '') else default_vat
-        vat_amount = total_amount - (total_amount / (1 + vat_rate / 100.0)) if vat_rate > 0 else 0
+        grp_treatment = g.get('vat_treatment') or 'inclusive'
+        grp_method = g.get('payment_method') or 'cash'
+        vat_rate = 0.0 if grp_treatment == 'exempt' else (float(g['vat_rate']) if g.get('vat_rate') not in (None, '') else default_vat)
+        vat_amount = round(sum(pl.get('vat_total', 0) for pl in plans), 2)
         try:
             cursor.execute("SAVEPOINT pos_import")
             if db_type == 'postgres':
-                cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                               (sale_number, center_id, g['sale_type'], g['date'], total_amount, vat_amount, vat_rate, settings.get('base_currency') or 'SAR', 1, 'imported', current_user['company_id']))
+                cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                               (sale_number, center_id, g['sale_type'], g['date'], total_amount, vat_amount, vat_rate, grp_treatment, net_amount, grp_method, '', settings.get('base_currency') or 'SAR', 1, 'imported', current_user['company_id']))
                 sale_id = cursor.fetchone()['id']
             else:
-                cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                               (sale_number, center_id, g['sale_type'], g['date'], total_amount, vat_amount, vat_rate, settings.get('base_currency') or 'SAR', 1, 'imported', current_user['company_id']))
+                cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                               (sale_number, center_id, g['sale_type'], g['date'], total_amount, vat_amount, vat_rate, grp_treatment, net_amount, grp_method, '', settings.get('base_currency') or 'SAR', 1, 'imported', current_user['company_id']))
                 sale_id = cursor.lastrowid
             for pl in plans:
                 cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl['qty'] * pl['unit_price'], pl['qty'] * pl['unit_cost']))
+                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost']))
                 if pl['line_type'] == 'item':
                     irow = get_item_cost_row(cursor, db_type, pl['item_id'])
                     record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], (irow or {}).get('current_cost'),
@@ -4426,8 +4536,8 @@ def import_pos_confirm(current_user):
                         record_movement(cursor, db_type, current_user['company_id'], iid, 'out', gq * pl['qty'], (irow or {}).get('current_cost'),
                                         cost_center_id=center_id, reference_type='pos_recipe', reference_id=sale_id, notes=sale_number)
             if total_amount > 0:
-                _net = round(total_amount - vat_amount, 2)
-                _sl = [{'account_code': '1110', 'debit': round(total_amount, 2), 'credit': 0, 'cost_center_id': center_id}]
+                _net = round(net_amount, 2)
+                _sl = [{'account_code': _pos_debit_account(grp_method), 'debit': round(total_amount, 2), 'credit': 0, 'cost_center_id': center_id}]
                 if _net > 0:
                     _sl.append({'account_code': '4110', 'debit': 0, 'credit': _net, 'cost_center_id': center_id})
                 if vat_amount > 0.005:
@@ -4435,7 +4545,7 @@ def import_pos_confirm(current_user):
                 safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), g['date'], f"POS import {sale_number}", 'pos_sale', sale_id, _sl)
             if total_cost > 0:
                 safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), g['date'], f"COGS import {sale_number}", 'pos_cogs', sale_id,
-                                  [{'account_code': '5110', 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': center_id},
+                                  [{'account_code': ('5130' if g['sale_type'] in ('complimentary', 'staff_meal') else '5110'), 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': center_id},
                                    {'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': center_id}])
             cursor.execute("RELEASE SAVEPOINT pos_import")
             created += 1
@@ -4718,6 +4828,83 @@ def admin_generate_reset_code(current_user, user_id):
         audit_insert(cursor, db_type, current_user, 'generate_reset_code', 'user', user_id, None, None)
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'code': code, 'username': target.get('username'), 'expires_minutes': 30})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+
+@app.route('/api/accounting/backfill', methods=['POST'])
+@require_roles('admin')
+def accounting_backfill(current_user):
+    """Create missing journals for legacy rows: opening inventory, POS sales/COGS, spoilage. Idempotent per reference."""
+    data = request.json or {}
+    do_opening = data.get('opening_inventory', True)
+    do_pos = data.get('pos_sales', True)
+    do_spoilage = data.get('spoilage', True)
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    counts = {'opening_inventory': 0, 'pos_sales': 0, 'pos_cogs': 0, 'spoilage': 0}
+    def journal_exists(ref_type, ref_id):
+        cursor.execute(f"SELECT id FROM journal_entries WHERE reference_type = {p} AND reference_id = {p} AND company_id = {p} LIMIT 1", (ref_type, ref_id, current_user['company_id']))
+        return cursor.fetchone() is not None
+    try:
+        if do_opening:
+            cursor.execute(f"""SELECT im.* FROM inventory_movements im WHERE im.company_id = {p} AND im.movement_type = 'in'
+                AND (im.reference_type IN ('import_opening', 'opening', 'initial') OR im.notes = 'Initial stock') ORDER BY im.id""", (current_user['company_id'],))
+            for m in dict_fetchall(cursor, db_type):
+                if journal_exists('opening_inventory', m['id']):
+                    continue
+                amt = round(float(m.get('total_cost') or 0) or float(m.get('quantity') or 0) * float(m.get('unit_cost') or 0), 2)
+                if amt <= 0:
+                    continue
+                jid = safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
+                                        str(m.get('movement_date') or datetime.date.today())[:10], f"Opening inventory backfill (movement {m['id']})", 'opening_inventory', m['id'],
+                                        [{'account_code': '1310', 'debit': amt, 'credit': 0}, {'account_code': '3120', 'debit': 0, 'credit': amt}])
+                if jid:
+                    counts['opening_inventory'] += 1
+        if do_pos:
+            cursor.execute(f"SELECT * FROM pos_sales WHERE company_id = {p} ORDER BY id", (current_user['company_id'],))
+            all_sales = dict_fetchall(cursor, db_type)
+            for srow in all_sales:
+                sid = srow['id']
+                sdate = str(srow.get('sale_date') or datetime.date.today())[:10]
+                if is_period_closed(cursor, db_type, sdate):
+                    continue
+                total = float(srow.get('total_amount') or 0)
+                vat = float(srow.get('vat_amount') or 0)
+                if total > 0 and not journal_exists('pos_sale', sid):
+                    net = _sale_net_amount(srow)
+                    lines = [{'account_code': _pos_debit_account(srow.get('payment_method') or 'cash'), 'debit': round(total, 2), 'credit': 0, 'cost_center_id': srow.get('cost_center_id')}]
+                    if net > 0:
+                        lines.append({'account_code': '4110', 'debit': 0, 'credit': round(net, 2), 'cost_center_id': srow.get('cost_center_id')})
+                    if vat > 0.005:
+                        lines.append({'account_code': '2130', 'debit': 0, 'credit': round(vat, 2), 'cost_center_id': srow.get('cost_center_id')})
+                    if safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sdate, f"POS backfill {srow.get('sale_number','')}", 'pos_sale', sid, lines):
+                        counts['pos_sales'] += 1
+                cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (sid,))
+                crow = dict_fetchone(cursor, db_type)
+                cogs_amt = round(float((crow or {}).get('tc') or 0), 2)
+                if cogs_amt > 0 and not journal_exists('pos_cogs', sid):
+                    exp_code = '5130' if srow.get('sale_type') in ('complimentary', 'staff_meal') else '5110'
+                    if safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sdate, f"COGS backfill {srow.get('sale_number','')}", 'pos_cogs', sid,
+                                         [{'account_code': exp_code, 'debit': cogs_amt, 'credit': 0, 'cost_center_id': srow.get('cost_center_id')},
+                                          {'account_code': '1310', 'debit': 0, 'credit': cogs_amt, 'cost_center_id': srow.get('cost_center_id')}]):
+                        counts['pos_cogs'] += 1
+        if do_spoilage:
+            cursor.execute(f"SELECT * FROM spoilage_log WHERE company_id = {p} ORDER BY id", (current_user['company_id'],))
+            for sp in dict_fetchall(cursor, db_type):
+                if journal_exists('spoilage', sp['id']):
+                    continue
+                amt = round(float(sp.get('quantity') or 0) * float(sp.get('unit_cost') or 0), 2)
+                if amt <= 0:
+                    continue
+                sdate = str(sp.get('entry_date') or datetime.date.today())[:10]
+                if safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sdate, f"Spoilage backfill {sp.get('reason','')}", 'spoilage', sp['id'],
+                                     [{'account_code': '5130', 'debit': amt, 'credit': 0, 'cost_center_id': sp.get('cost_center_id')},
+                                      {'account_code': '1310', 'debit': 0, 'credit': amt}]):
+                    counts['spoilage'] += 1
+        audit_insert(cursor, db_type, current_user, 'accounting_backfill', 'journal_entries', None, None, counts)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'created': counts})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
