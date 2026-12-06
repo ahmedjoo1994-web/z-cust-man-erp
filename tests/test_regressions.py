@@ -113,6 +113,11 @@ check("spoilage created", r.get_json().get("success") is True, r.get_json())
 tb, _ = tb_by_code()
 check("spoilage Dr expenses 5130 = 100", abs(float(tb["5130"]["balance_debit"]) - 100) < 0.01, tb.get("5130"))
 
+# GL inventory must tie to physical stock value (seeded demo items start at zero stock)
+inv_rep = c.get("/api/reports/inventory-value", headers=Hadmin).get_json()
+gl_inv = float(tb["1310"]["balance_debit"]) - float(tb["1310"]["balance_credit"])
+check("GL inventory ties to stock value", abs(gl_inv - float(inv_rep.get("total_value", 0))) < 1.0, (gl_inv, inv_rep.get("total_value")))
+
 # Flash export (was 500)
 r = c.get("/api/export/flash.xlsx", headers=Hadmin)
 check("flash export xlsx", r.status_code == 200 and r.data[:2] == b"PK", r.status_code)

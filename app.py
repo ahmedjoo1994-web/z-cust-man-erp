@@ -605,10 +605,12 @@ def insert_default_data(cursor, db_type, conn):
     conn.commit()
     
     # Insert sample items
+    # Demo items start with ZERO stock: seeded stock without a movement/journal
+    # permanently breaks the GL-vs-physical inventory reconciliation.
     sample_items = [
-        ('ITEM001', 'منتج نهائي أ', 'Final Product A', 'product', 'piece', 100.00, 100.00, 50),
-        ('MAT001', 'مادة أولية أ', 'Raw Material A', 'material', 'kg', 20.00, 20.00, 500),
-        ('MAT002', 'مادة أولية ب', 'Raw Material B', 'material', 'kg', 15.00, 15.00, 300),
+        ('ITEM001', 'منتج نهائي أ', 'Final Product A', 'product', 'piece', 100.00, 100.00, 0),
+        ('MAT001', 'مادة أولية أ', 'Raw Material A', 'material', 'kg', 20.00, 20.00, 0),
+        ('MAT002', 'مادة أولية ب', 'Raw Material B', 'material', 'kg', 15.00, 15.00, 0),
     ]
     
     for sku, name_ar, name_en, item_type, uom, std_cost, curr_cost, stock in sample_items:
@@ -2125,7 +2127,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.1'
+        'version': '3.4.2'
     })
 
 # ============================================================
@@ -4909,6 +4911,23 @@ def accounting_backfill(current_user):
                                         [{'account_code': '1310', 'debit': amt, 'credit': 0}, {'account_code': '3120', 'debit': 0, 'credit': amt}])
                 if jid:
                     counts['opening_inventory'] += 1
+        # Legacy seeded items: stock exists but zero movements -> post opening journal once
+        cursor.execute(f"SELECT * FROM items WHERE company_id = {p} AND current_stock > 0", (current_user['company_id'],))
+        for _it in dict_fetchall(cursor, db_type):
+            cursor.execute(f"SELECT COUNT(*) AS c FROM inventory_movements WHERE item_id = {p} AND company_id = {p}", (_it['id'], current_user['company_id']))
+            _mc = dict_fetchone(cursor, db_type)
+            if _mc and int(_mc.get('c') or 0) > 0:
+                continue
+            if journal_exists('opening_inventory_seed', _it['id']):
+                continue
+            _amt = round(float(_it.get('current_stock') or 0) * float(_it.get('current_cost') or 0), 2)
+            if _amt <= 0:
+                continue
+            _idate = str(_it.get('created_at') or datetime.date.today())[:10]
+            if safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _idate,
+                                 f"Opening seed stock {_it.get('sku','')}", 'opening_inventory_seed', _it['id'],
+                                 [{'account_code': '1310', 'debit': _amt, 'credit': 0}, {'account_code': '3120', 'debit': 0, 'credit': _amt}]):
+                counts['opening_inventory'] += 1
         if do_pos:
             cursor.execute(f"SELECT * FROM pos_sales WHERE company_id = {p} ORDER BY id", (current_user['company_id'],))
             all_sales = dict_fetchall(cursor, db_type)
