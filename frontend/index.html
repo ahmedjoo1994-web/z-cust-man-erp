@@ -1542,6 +1542,30 @@
         </div>
     </div>
 
+    <!-- Password Reset Code Modal (admin only) -->
+    <div id="reset-code-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="document.getElementById('reset-code-modal').classList.add('hidden')"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+                <div class="relative transform overflow-hidden rounded-2xl bg-white text-left shadow-2xl transition-all sm:my-8 sm:w-full sm:max-w-sm">
+                    <div class="px-6 py-6 text-center">
+                        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand-100 mb-3">
+                            <i class="fa-solid fa-key text-brand-600 text-xl"></i>
+                        </div>
+                        <h3 class="text-lg font-bold text-gray-900">كود الاستعادة جاهز</h3>
+                        <p class="text-sm text-gray-600 mt-1">للمستخدم: <b id="reset-code-username">—</b></p>
+                        <div id="reset-code-value" class="my-4 text-4xl font-extrabold tracking-[0.3em] text-brand-700 bg-brand-50 border-2 border-dashed border-brand-200 rounded-2xl py-4 select-all">------</div>
+                        <p class="text-xs text-gray-500">الكود صالح لمدة <b>30 دقيقة</b> ويُستخدم مرة واحدة. شاركه مع المستخدم بأي طريقة آمنة (حضورياً أو واتساب) — ولن يظهر مرة أخرى.</p>
+                        <div class="flex gap-2 mt-5">
+                            <button onclick="copyResetCode()" class="flex-1 bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-xl font-medium"><i class="fa-solid fa-copy ml-1"></i> نسخ الكود</button>
+                            <button onclick="document.getElementById('reset-code-modal').classList.add('hidden')" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 py-2 rounded-xl font-medium">إغلاق</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300">
         <div class="bg-gray-900 text-white px-4 py-3 rounded-lg shadow-xl flex items-center gap-3">
@@ -3165,9 +3189,21 @@
         async function generateResetCodeForUser(id) {
             const res = await fetchAPI(`/users/${id}/reset-code`, { method: 'POST', body: JSON.stringify({}) });
             if (res.success && res.code) {
-                prompt('كود الاستعادة لهذا المستخدم (صالح 30 دقيقة) — شاركه معه:', res.code);
+                document.getElementById('reset-code-username').textContent = res.username || '';
+                document.getElementById('reset-code-value').textContent = res.code;
+                document.getElementById('reset-code-modal').classList.remove('hidden');
             } else {
                 showToast(res.message || 'فشل توليد الكود', 'danger');
+            }
+        }
+
+        async function copyResetCode() {
+            const code = document.getElementById('reset-code-value').textContent.trim();
+            try {
+                await navigator.clipboard.writeText(code);
+                showToast('تم نسخ كود الاستعادة');
+            } catch (e) {
+                showToast('حدّد الكود يدوياً وانسخه', 'danger');
             }
         }
 
