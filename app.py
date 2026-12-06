@@ -38,9 +38,32 @@ app.json = AppJSONProvider(app)
 def handle_500(error):
     import traceback
     traceback.print_exc()
-    if request.path.startswith('/api/'):
+    # Do not leak internal error details to unauthenticated callers
+    if request.headers.get('Authorization'):
         return jsonify({'success': False, 'message': 'Internal server error', 'error': str(error)}), 500
-    return jsonify({'success': False, 'message': 'Internal server error', 'error': str(error)}), 500
+    return jsonify({'success': False, 'message': 'Internal server error'}), 500
+
+@app.after_request
+def set_security_headers(response):
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=(), payment=()'
+    response.headers['X-Permitted-Cross-Domain-Policies'] = 'none'
+    response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+        "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
+        "img-src 'self' data: https:; "
+        "connect-src 'self'; "
+        "worker-src 'self' blob:; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+    return response
 
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'z-cust-man-secret-key-2026-ERP')
 app.config['JWT_EXPIRATION_HOURS'] = 24
@@ -892,6 +915,7 @@ def init_tourism_db(cursor, db_type, conn):
         cursor.execute("CREATE TABLE IF NOT EXISTS labor_timesheets (id SERIAL PRIMARY KEY, employee_name VARCHAR(200), cost_center_id INTEGER, work_date DATE, hours DECIMAL(10,2) NOT NULL, hour_rate DECIMAL(18,2) DEFAULT 0, total_cost DECIMAL(18,2) DEFAULT 0, activity_type VARCHAR(50) DEFAULT 'general', notes TEXT, company_id INTEGER REFERENCES companies(id), created_by VARCHAR(100), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
         cursor.execute("CREATE TABLE IF NOT EXISTS budgets (id SERIAL PRIMARY KEY, cost_center_id INTEGER NOT NULL, period VARCHAR(7) NOT NULL, budget_amount DECIMAL(18,2) NOT NULL, notes TEXT, company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(cost_center_id, period, company_id))")
         cursor.execute("CREATE TABLE IF NOT EXISTS inventory_layers (id SERIAL PRIMARY KEY, item_id INTEGER NOT NULL, store_id INTEGER, qty_remaining DECIMAL(18,6) DEFAULT 0, unit_cost DECIMAL(18,2) DEFAULT 0, batch_no VARCHAR(100), expiry_date DATE, reference_type VARCHAR(50), reference_id INTEGER, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS password_resets (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, code_hash VARCHAR(255) NOT NULL, expires_at TIMESTAMP NOT NULL, used BOOLEAN DEFAULT FALSE, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
     else:
         cursor.execute("CREATE TABLE IF NOT EXISTS company_settings (company_id INTEGER PRIMARY KEY, country_code TEXT DEFAULT 'SA', country_name_ar TEXT DEFAULT 'السعودية', base_currency TEXT DEFAULT 'SAR', currency_name_ar TEXT DEFAULT 'ريال سعودي', currency_symbol TEXT DEFAULT 'ر.س', vat_rate DECIMAL(6,2) DEFAULT 15, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
         cursor.execute("CREATE TABLE IF NOT EXISTS chart_of_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name_ar TEXT NOT NULL, name_en TEXT, parent_id INTEGER, account_type TEXT, is_active BOOLEAN DEFAULT 1, company_id INTEGER)")
@@ -902,6 +926,7 @@ def init_tourism_db(cursor, db_type, conn):
         cursor.execute("CREATE TABLE IF NOT EXISTS labor_timesheets (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_name TEXT, cost_center_id INTEGER, work_date DATE, hours DECIMAL(10,2) NOT NULL, hour_rate DECIMAL(18,2) DEFAULT 0, total_cost DECIMAL(18,2) DEFAULT 0, activity_type TEXT DEFAULT 'general', notes TEXT, company_id INTEGER, created_by TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
         cursor.execute("CREATE TABLE IF NOT EXISTS budgets (id INTEGER PRIMARY KEY AUTOINCREMENT, cost_center_id INTEGER NOT NULL, period TEXT NOT NULL, budget_amount DECIMAL(18,2) NOT NULL, notes TEXT, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(cost_center_id, period, company_id))")
         cursor.execute("CREATE TABLE IF NOT EXISTS inventory_layers (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, store_id INTEGER, qty_remaining DECIMAL(18,6) DEFAULT 0, unit_cost DECIMAL(18,2) DEFAULT 0, batch_no TEXT, expiry_date DATE, reference_type TEXT, reference_id INTEGER, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS password_resets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires_at TIMESTAMP NOT NULL, used BOOLEAN DEFAULT 0, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
     conn.commit()
     if db_type == 'postgres':
         DDL = [
@@ -1938,6 +1963,13 @@ def inventory_value_report(current_user):
 # ============================================================
 @app.route('/api/health', methods=['GET'])
 def health():
+    # Public liveness probe (used by keep-alive pingers): intentionally minimal,
+    # leaks no database/version/admin diagnostics. Detailed checks live below.
+    return jsonify({'status': 'ok'})
+
+@app.route('/api/health/details', methods=['GET'])
+@require_roles('admin')
+def health_details(current_user):
     db_status = 'not-checked'
     db_error = None
     admin_exists = None
@@ -1970,7 +2002,7 @@ def health():
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.3.3'
+        'version': '3.3.5'
     })
 
 # ============================================================
@@ -4545,6 +4577,140 @@ def admin_reset_user_password(current_user, user_id):
         audit_insert(cursor, db_type, current_user, 'reset_password', 'user', user_id, None, None)
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'must_change_password': True})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+
+# ============================================================
+# FORGOT PASSWORD (reset code flow)
+# ============================================================
+def _create_reset_code(cursor, db_type, user_row):
+    import secrets as _secrets
+    p = _ph(db_type)
+    # Invalidate any previous unused codes for this user
+    cursor.execute(f"UPDATE password_resets SET used = {'TRUE' if db_type=='postgres' else '1'} WHERE user_id = {p} AND used IN (FALSE, 0)", (user_row['id'],))
+    code = f"{_secrets.randbelow(1000000):06d}"
+    expires = datetime.datetime.now() + datetime.timedelta(minutes=30)
+    cursor.execute(f"INSERT INTO password_resets (user_id,code_hash,expires_at,used,company_id) VALUES ({p},{p},{p},{p},{p})",
+                   (user_row['id'], generate_password_hash(code), expires.isoformat(), False if db_type=='postgres' else 0, user_row.get('company_id')))
+    return code
+
+def _send_reset_email(email, code, username):
+    """Best-effort SMTP delivery when SMTP_* env vars are configured. Returns True if sent."""
+    host = os.environ.get('SMTP_HOST', '').strip()
+    if not host or not email:
+        return False
+    try:
+        import smtplib
+        from email.message import EmailMessage
+        port = int(os.environ.get('SMTP_PORT', '587') or 587)
+        user = os.environ.get('SMTP_USER', '')
+        pw = os.environ.get('SMTP_PASS', '')
+        sender = os.environ.get('SMTP_FROM', user or 'no-reply@zcustman.local')
+        msg = EmailMessage()
+        msg['Subject'] = 'رمز استعادة كلمة المرور - Z Cust Man ERP'
+        msg['From'] = sender
+        msg['To'] = email
+        msg.set_content(
+            f"مرحباً {username},\n\n"
+            f"رمز استعادة كلمة مرور حسابك هو: {code}\n"
+            f"الرمز صالح لمدة 30 دقيقة فقط. إذا لم تطلب هذا، تجاهل الرسالة.\n\n"
+            f"Your password reset code is: {code} (valid for 30 minutes).\n"
+        )
+        with smtplib.SMTP(host, port, timeout=20) as smtp:
+            if os.environ.get('SMTP_TLS', 'true').lower() != 'false':
+                smtp.starttls()
+            if user:
+                smtp.login(user, pw)
+            smtp.send_message(msg)
+        return True
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return False
+
+@app.route('/api/auth/forgot-password', methods=['POST'])
+def forgot_password():
+    data = request.json or {}
+    identifier = (data.get('username') or data.get('email') or '').strip()
+    # Generic response either way (no account enumeration)
+    generic = {'success': True, 'message': 'If this account exists, a reset code has been prepared. If no email arrives, ask the system admin for a reset code from the Users screen.'}
+    if not identifier:
+        return jsonify(generic)
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE (username = {p} OR email = {p}) AND is_active IN (TRUE, 1) LIMIT 1", (identifier, identifier))
+        user = dict_fetchone(cursor, db_type)
+        if not user:
+            cursor.close()
+            return jsonify(generic)
+        code = _create_reset_code(cursor, db_type, user)
+        conn.commit()
+        sent = _send_reset_email(user.get('email'), code, user.get('username'))
+        cursor.close()
+        if sent:
+            return jsonify({'success': True, 'message': 'تم إرسال كود الاستعادة إلى بريدك الإلكتروني - صالح لمدة 30 دقيقة'})
+        return jsonify({'success': True, 'message': 'تم تجهيز كود الاستعادة - تواصل مع مدير النظام للحصول عليه من شاشة المستخدمين'})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': True, 'message': 'If this account exists, a reset code has been prepared. If no email arrives, ask the system admin for a reset code from the Users screen.'})
+
+@app.route('/api/auth/reset-password', methods=['POST'])
+def reset_password_with_code():
+    data = request.json or {}
+    username = (data.get('username') or '').strip()
+    code = (data.get('code') or '').strip()
+    new_password = data.get('new_password') or ''
+    if not username or not code or len(new_password) < 6:
+        return jsonify({'success': False, 'message': 'Username, code and a new password (6+ characters) are required'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE (username = {p} OR email = {p}) LIMIT 1", (username, username))
+        user = dict_fetchone(cursor, db_type)
+        if not user:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Invalid code'}), 400
+        cursor.execute(f"SELECT * FROM password_resets WHERE user_id = {p} AND used IN (FALSE, 0) ORDER BY id DESC LIMIT 1", (user['id'],))
+        reset_row = dict_fetchone(cursor, db_type)
+        if not reset_row or not check_password_hash(reset_row['code_hash'], code):
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Invalid or expired code'}), 400
+        expires_at = reset_row.get('expires_at')
+        try:
+            exp_dt = datetime.datetime.fromisoformat(str(expires_at).replace(' ', 'T'))
+        except Exception:
+            exp_dt = None
+        if exp_dt and datetime.datetime.now() > exp_dt:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'Code has expired - request a new one'}), 400
+        new_hash = generate_password_hash(new_password)
+        cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'TRUE' if db_type=='postgres' else '0'} WHERE id = {p}" if db_type=='postgres' else f"UPDATE users SET password_hash = {p}, must_change_password = 0 WHERE id = {p}", (new_hash, user['id']))
+        if db_type == 'postgres':
+            cursor.execute(f"UPDATE password_resets SET used = TRUE WHERE id = {p}", (reset_row['id'],))
+        else:
+            cursor.execute(f"UPDATE password_resets SET used = 1 WHERE id = {p}", (reset_row['id'],))
+        audit_insert(cursor, db_type, {'id': user['id'], 'username': user['username'], 'company_id': user.get('company_id')}, 'reset_password_with_code', 'user', user['id'], None, None)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'message': 'Password has been reset - you can now log in'})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/users/<int:user_id>/reset-code', methods=['POST'])
+@require_roles('admin')
+def admin_generate_reset_code(current_user, user_id):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'User not found'}), 404
+        code = _create_reset_code(cursor, db_type, target)
+        audit_insert(cursor, db_type, current_user, 'generate_reset_code', 'user', user_id, None, None)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'code': code, 'username': target.get('username'), 'expires_minutes': 30})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
