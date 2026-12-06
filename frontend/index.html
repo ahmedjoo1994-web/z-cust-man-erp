@@ -225,9 +225,13 @@
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني (اختياري)</label>
-                        <input id="reg-email" type="email" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="you@example.com">
+                        <input id="reg-email" type="email" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="بريدك الإلكتروني - هو عنوان ملكية حسابك">
                     </div>
-                    <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 sm:text-base transition">إنشاء الحساب والدخول</button>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">الدولة (العملة والضريبة الافتراضية)</label>
+                        <select id="reg-country" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500 bg-white"></select>
+                    </div>
+                    <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 sm:text-base transition">إنشاء مؤسستي والدخول</button>
                 </form>
                 <form id="forgot-form" class="space-y-4 hidden">
                     <p class="text-sm text-gray-600">أدخل اسم المستخدم أو بريدك الإلكتروني وسنجهّز لك كود استعادة (صالح 30 دقيقة). لو عندك بريد مسجل هيوصلك عليه، وإلا خذ الكود من مدير النظام من شاشة «المستخدمين».</p>
@@ -393,7 +397,7 @@
                     </div>
                     <div class="text-white/90 text-sm bg-white/10 rounded-xl px-4 py-3 backdrop-blur">
                         <div id="dash-date" class="font-medium">—</div>
-                        <div class="text-xs opacity-80 mt-1">عملة النظام: <span class="curr-name font-bold">ريال سعودي</span></div>
+                        <div class="text-xs opacity-80 mt-1">عملة النظام: <span class="curr-name font-bold">—</span></div>
                     </div>
                 </div>
             </div>
@@ -706,12 +710,12 @@
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                     <div class="flex flex-wrap gap-3 items-end mb-4">
                         <h3 class="font-bold text-gray-900">قائمة الدخل القطاعية (Departmental P&L)</h3>
-                        <input type="date" id="pl-from" class="p-2 border border-gray-300 rounded-lg bg-white">
-                        <input type="date" id="pl-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="pl-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="pl-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                         <button onclick="loadPL()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
                         <span class="text-sm text-gray-600">مجمع مراكز الخدمة المُحمّل: <b id="pl-service-pool">0</b></span>
                     </div>
-                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكاليف المباشرة + COGS</th><th class="px-4 py-2 text-xs">ضيافة/عاملين</th><th class="px-4 py-2 text-xs">المُحمّل</th><th class="px-4 py-2 text-xs">صافي الربح</th></tr></thead><tbody id="pl-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكاليف المباشرة + COGS</th><th class="px-4 py-2 text-xs">ضيافة/عاملين</th><th class="px-4 py-2 text-xs">هالك</th><th class="px-4 py-2 text-xs">المُحمّل</th><th class="px-4 py-2 text-xs">صافي الربح</th></tr></thead><tbody id="pl-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
             </section>
 
@@ -796,6 +800,7 @@
                                 <input id="pos-vat" type="number" step="0.01" placeholder="نسبة الضريبة %" class="p-2 border border-gray-300 rounded-lg bg-white">
                             </div>
                             <input id="pos-reference" placeholder="رقم الغرفة / مرجع الدفع (اختياري)" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="pos-customer" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
                             <input id="pos-alloc" placeholder="تقسيم باقة: centerId:70,centerId:30" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">تنفيذ البيع وخصم المخزون</button>
                         </form>
@@ -803,6 +808,31 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
                         <h3 class="font-bold text-gray-900 mb-3">آخر المبيعات</h3>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">رقم البيع</th><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">النوع</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكلفة</th><th class="px-4 py-2 text-xs">التاريخ</th></tr></thead><tbody id="sales-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">عميل جديد (نزيل / وكالة)</h3>
+                        <form id="cust-form" class="grid grid-cols-2 gap-2">
+                            <input id="cust-name" required placeholder="اسم العميل" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2">
+                            <input id="cust-code" placeholder="الكود (اختياري)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="cust-phone" placeholder="الهاتف" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="cust-email" type="email" placeholder="الإيميل" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="cust-limit" type="number" step="0.01" placeholder="حد الائتمان" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">إضافة عميل</button>
+                        </form>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">تسوية عميل / نزيل (تحصيل)</h3>
+                        <form id="settle-form" class="grid grid-cols-2 gap-2 mb-3">
+                            <select id="settle-customer" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="settle-amount" type="number" step="0.01" required placeholder="المبلغ المحصّل" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="settle-method" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="cash">نقدي</option><option value="bank">بنك</option></select>
+                            <input id="settle-date" type="date" lang="ar-EG" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button class="bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium col-span-2">تسجيل التحصيل</button>
+                        </form>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">العميل</th><th class="px-3 py-2 text-xs">المُحمّل (غرفة/آجل)</th><th class="px-3 py-2 text-xs">المحصّل</th><th class="px-3 py-2 text-xs">المتبقي</th></tr></thead><tbody id="receivables-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
             </section>
@@ -823,7 +853,7 @@
                             <input id="asset-next-service" type="date" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">حفظ المعدة</button>
                         </form>
-                        <div class="table-responsive mt-4"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">المعدة</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجمالي الصيانة</th></tr></thead><tbody id="assets-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <div class="table-responsive mt-4"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">المعدة</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجمالي الصيانة</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="assets-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">أمر شغل صيانة</h3>
@@ -868,21 +898,21 @@
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">هندسة المنيو — تكلفة الوصفات</h3>
-                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الوصفة</th><th class="px-3 py-2 text-xs">سعر البيع</th><th class="px-3 py-2 text-xs">التكلفة المحسوبة</th><th class="px-3 py-2 text-xs">% التكلفة</th><th class="px-3 py-2 text-xs">تنبيه</th></tr></thead><tbody id="recipes-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الوصفة</th><th class="px-3 py-2 text-xs">سعر البيع</th><th class="px-3 py-2 text-xs">التكلفة المحسوبة</th><th class="px-3 py-2 text-xs">% التكلفة</th><th class="px-3 py-2 text-xs">تنبيه</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="recipes-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">الفلاتش ريبورت اليومي</h3>
-                        <div class="flex gap-2 mb-3"><input type="date" id="flash-date" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadFlash()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button></div>
+                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="flash-date" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadFlash()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button></div>
                         <div id="flash-summary" class="text-sm text-gray-700 mb-3"></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">الإيراد</th><th class="px-3 py-2 text-xs">التكلفة المعيارية</th></tr></thead><tbody id="flash-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">انحرافات الاستهلاك (نظري مقابل فعلي)</h3>
                         <div class="flex flex-wrap gap-2 mb-2">
-                            <input type="date" id="var-from" class="p-2 border border-gray-300 rounded-lg bg-white">
-                            <input type="date" id="var-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="var-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="var-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadVariance()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب الانحرافات</button>
                         </div>
                         <input id="var-counts" placeholder="جرد فعلي اختياري: itemId:qty,itemId:qty" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-3">
@@ -916,7 +946,7 @@
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">تسجيل الإشغال</button>
                         </form>
                         <h3 class="font-bold text-gray-900 mt-5 mb-2">تكلفة الغرفة المشغولة CPOR</h3>
-                        <div class="flex gap-2 mb-3"><input type="date" id="cpor-from" class="p-2 border border-gray-300 rounded-lg bg-white"><input type="date" id="cpor-to" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadCPOR()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب CPOR</button></div>
+                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="cpor-from" class="p-2 border border-gray-300 rounded-lg bg-white"><input type="date" lang="ar-EG" id="cpor-to" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadCPOR()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب CPOR</button></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">ليالي مشغولة</th><th class="px-3 py-2 text-xs">إجمالي التكلفة</th><th class="px-3 py-2 text-xs">CPOR</th></tr></thead><tbody id="cpor-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -989,7 +1019,7 @@
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">قيد يومية يدوي (متوازن: مدين = دائن)</h3>
-                        <input type="date" id="je-date" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-2">
+                        <input type="date" lang="ar-EG" id="je-date" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-2">
                         <input id="je-desc" placeholder="وصف القيد" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-2">
                         <div class="grid grid-cols-4 gap-2">
                             <select id="je-account" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2"></select>
@@ -1020,7 +1050,7 @@
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2"><i class="fa-solid fa-plus mr-1"></i> إضافة حساب إلى الشجرة</button>
                         </form>
                         <button onclick="runBackfill()" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium mb-3"><i class="fa-solid fa-landmark ml-1"></i> ترحيل القيود الناقصة (افتتاحي / مبيعات / هالك)</button>
-                        <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
 
@@ -1038,8 +1068,8 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">ميزان المراجعة</h3>
                         <div class="flex flex-wrap gap-2 mb-3">
-                            <input type="date" id="tb-from" class="p-2 border border-gray-300 rounded-lg bg-white">
-                            <input type="date" id="tb-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="tb-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="tb-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadTrialBalance()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
                             <span id="tb-totals" class="text-sm font-medium text-gray-700 self-center"></span>
                         </div>
@@ -1051,7 +1081,7 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">الميزانية العمومية</h3>
                         <div class="flex gap-2 mb-3">
-                            <input type="date" id="bs-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="bs-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadBalanceSheet()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض الميزانية</button>
                         </div>
                         <div id="bs-summary" class="text-sm text-gray-700 leading-8"></div>
@@ -1060,8 +1090,8 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">قائمة التدفقات النقدية</h3>
                         <div class="flex flex-wrap gap-2 mb-3">
-                            <input type="date" id="cf-from" class="p-2 border border-gray-300 rounded-lg bg-white">
-                            <input type="date" id="cf-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="cf-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input type="date" lang="ar-EG" id="cf-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadCashFlow()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض التدفقات</button>
                         </div>
                         <div id="cf-summary" class="text-sm text-gray-700 leading-8"></div>
@@ -1071,7 +1101,7 @@
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                     <div class="flex flex-wrap gap-3 items-end mb-3">
                         <h3 class="font-bold text-gray-900">إهلاك الأصول (قسط ثابت)</h3>
-                        <input type="date" id="depr-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="depr-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
                         <button onclick="loadDepreciationReport()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض تقرير الإهلاك</button>
                     </div>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الأصل</th><th class="px-3 py-2 text-xs">التكلفة</th><th class="px-3 py-2 text-xs">القسط الشهري</th><th class="px-3 py-2 text-xs">المُرحّل</th><th class="px-3 py-2 text-xs">المتبقي ترحيله</th><th class="px-3 py-2 text-xs">القيمة الدفترية</th><th class="px-3 py-2 text-xs">ترحيل حتى التاريخ</th></tr></thead><tbody id="depr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -2404,7 +2434,7 @@
         // ============================================
         // TOURISM ERP (v3) — centers, purchasing, POS, diving, kitchen, housing, controls
         // ============================================
-        let T = { centers: [], stores: [], items: [], recipes: [], units: [] };
+        let T = { centers: [], stores: [], items: [], recipes: [], units: [], customers: [] };
         window._prLines = [];
         window._importRows = null;
 
@@ -2424,12 +2454,12 @@
 
         async function loadMeta() {
             try {
-                const [c1, c2, c3, c4, c5] = await Promise.all([
+                const [c1, c2, c3, c4, c5, c6] = await Promise.all([
                     fetchAPI('/cost-centers'), fetchAPI('/stores'), fetchAPI('/items'),
-                    fetchAPI('/recipes'), fetchAPI('/accommodation-units')
+                    fetchAPI('/recipes'), fetchAPI('/accommodation-units'), fetchAPI('/customers')
                 ]);
                 T.centers = c1.centers || []; T.stores = c2.stores || [];
-                T.items = c3.items || []; T.recipes = c4.recipes || []; T.units = c5.units || [];
+                T.items = c3.items || []; T.recipes = c4.recipes || []; T.units = c5.units || []; T.customers = c6.customers || [];
                 const cl = r => `${r.code} - ${r.name_ar}`;
                 const sl = r => r.name_ar;
                 const il = r => `${r.sku} - ${r.name_ar}`;
@@ -2440,6 +2470,9 @@
                 ['pr-item','grn-item','pos-item','ing-item','sp-item','tr-item'].forEach(id => setOptions(id, T.items, il, 'اختر الصنف'));
                 ['pos-recipe','ing-recipe','ing-sub'].forEach(id => setOptions(id, T.recipes, rl, 'اختر وصفة'));
                 setOptions('occ-unit', T.units, ul, 'اختر الوحدة');
+                const cul = r => `${r.code ? r.code + ' - ' : ''}${r.name_ar}`;
+                setOptions('pos-customer', T.customers, cul, 'اختر العميل (إلزامي لحساب الغرفة/الآجل)');
+                setOptions('settle-customer', T.customers, cul, 'اختر العميل');
                 setOptions('mo-asset', [], r => r.name_ar, 'اختر المعدة بعد تحميل الأصول');
             } catch (e) { console.error('loadMeta', e); }
         }
@@ -2454,7 +2487,7 @@
                 tr.innerHTML = `<td class="px-4 py-3 font-medium">${cn.code}</td><td class="px-4 py-3">${cn.name_ar}</td>
                     <td class="px-4 py-3"><span class="badge ${cn.center_type === 'profit' ? 'badge-success' : 'badge-info'}">${cn.center_type === 'profit' ? 'ربحية' : 'خدمة'}</span></td>
                     <td class="px-4 py-3">${cn.headcount ?? 0}</td>
-                    <td class="px-4 py-3"><button class="text-brand-600" onclick="editCenter(${cn.id}, '${(cn.name_ar || '').replace(/'/g, '')}', '${cn.center_type}', ${cn.headcount || 0})"><i class="fa-solid fa-pen"></i></button></td>`;
+                    <td class="px-4 py-3"><button class="text-brand-600" onclick="editCenter(${cn.id}, '${(cn.name_ar || '').replace(/'/g, '')}', '${cn.center_type}', ${cn.headcount || 0})"><i class="fa-solid fa-pen"></i></button> <button class="text-red-500 hover:text-red-700" onclick="deleteCenter(${cn.id}, '${(cn.name_ar || '').replace(/'/g, '')}')"><i class="fa-solid fa-trash"></i></button></td>`;
                 tb.appendChild(tr);
             });
             loadPL();
@@ -2475,6 +2508,12 @@
                 const from = document.getElementById('pl-from')?.value || '';
                 const to = document.getElementById('pl-to')?.value || '';
                 const data = await fetchAPI(`/reports/departmental-pl?from=${from}&to=${to}`);
+                if (data.success === false || !data.departmental_pl) {
+                    const tbErr = document.getElementById('pl-table-body');
+                    if (tbErr) tbErr.innerHTML = '<tr><td class="px-4 py-3 text-red-600" colspan="7">فشل تحميل قائمة الدخل: ' + (data.message || data.error || 'خطأ بالخادم') + '</td></tr>';
+                    showToast(data.message || data.error || 'فشل تحميل قائمة الدخل القطاعية', 'danger');
+                    return;
+                }
                 document.getElementById('pl-service-pool').textContent = (data.service_pool || 0).toFixed(2);
                 const tb = document.getElementById('pl-table-body');
                 tb.innerHTML = '';
@@ -2483,12 +2522,12 @@
                     const tr = document.createElement('tr');
                     tr.className = 'hover:bg-gray-50';
                     tr.innerHTML = `<td class="px-4 py-3 font-medium">${r.center_name}</td><td class="px-4 py-3">${(r.revenue || 0).toFixed(2)}</td>
-                        <td class="px-4 py-3">${(r.direct_costs || 0).toFixed(2)}</td><td class="px-4 py-3">${(r.complimentary_staff_cost || 0).toFixed(2)}</td>
+                        <td class="px-4 py-3">${(r.direct_costs || 0).toFixed(2)}</td><td class="px-4 py-3">${(r.complimentary_staff_cost || 0).toFixed(2)}</td><td class="px-4 py-3">${(r.spoilage_cost || 0).toFixed(2)}</td>
                         <td class="px-4 py-3">${(r.allocated_overhead || 0).toFixed(2)}</td>
                         <td class="px-4 py-3 font-bold ${net >= 0 ? 'text-green-600' : 'text-red-600'}">${net.toFixed(2)}</td>`;
                     tb.appendChild(tr);
                 });
-            } catch (e) { console.error(e); }
+            } catch (e) { console.error(e); showToast('فشل تحميل قائمة الدخل القطاعية', 'danger'); }
         }
 
         function prAddLine() {
@@ -2556,6 +2595,7 @@
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
+            loadReceivables();
         }
 
         async function loadDiving() {
@@ -2567,7 +2607,7 @@
                 tb.innerHTML = '';
                 (assets.assets || []).forEach(a => {
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.asset_code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2">${a.status}</td><td class="px-3 py-2">${(a.total_maintenance_cost || 0).toFixed(2)}</td>`;
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.asset_code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2">${a.status}</td><td class="px-3 py-2">${(a.total_maintenance_cost || 0).toFixed(2)}</td><td class="px-3 py-2"><button onclick="deleteAsset(${a.id})" class="bg-red-50 text-red-600 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium">حذف</button></td>`;
                     tb.appendChild(tr);
                 });
                 const tb2 = document.getElementById('mo-table-body');
@@ -2606,7 +2646,7 @@
                     tr.innerHTML = `<td class="px-3 py-2 font-medium">${r.name_ar} <span class="text-gray-400 text-xs">(${r.code})</span>${r.is_sub_recipe ? ' <span class="badge badge-purple">فرعية</span>' : ''}</td>
                         <td class="px-3 py-2">${(r.selling_price || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.computed_cost || 0).toFixed(2)}</td>
                         <td class="px-3 py-2">${r.cost_pct || 0}%</td>
-                        <td class="px-3 py-2">${r.over_target ? '<span class="badge badge-danger">تجاوزت المستهدف</span>' : '<span class="badge badge-success">ضمن المستهدف</span>'}</td>`;
+                        <td class="px-3 py-2">${r.over_target ? '<span class="badge badge-danger">تجاوزت المستهدف</span>' : '<span class="badge badge-success">ضمن المستهدف</span>'}</td><td class="px-3 py-2"><button onclick="deleteRecipe(${r.id})" class="bg-red-50 text-red-600 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium">حذف</button></td>`;
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
@@ -2633,7 +2673,7 @@
                 const data = await fetchAPI(`/reports/flash?date=${date}`);
                 document.getElementById('flash-summary').innerHTML =
                     `إيراد اليوم: <b>${(data.total_revenue || 0).toFixed(2)}</b> | التكلفة المعيارية: <b>${(data.theoretical_cost || 0).toFixed(2)}</b> | ` +
-                    `نسبة تكلفة الأغذية والمشروبات: <b>${data.food_cost_pct || 0}%</b> | ضيافة: ${(data.complimentary_cost || 0).toFixed(2)} | وجبات عاملين: ${(data.staff_meal_cost || 0).toFixed(2)}`;
+                    `نسبة تكلفة الأغذية والمشروبات: <b>${data.food_cost_pct || 0}%</b> | ضيافة: ${(data.complimentary_cost || 0).toFixed(2)} | وجبات عاملين: ${(data.staff_meal_cost || 0).toFixed(2)} | هالك: <b>${(data.spoilage_cost || 0).toFixed(2)}</b>`;
                 const tb = document.getElementById('flash-table-body');
                 tb.innerHTML = '';
                 (data.by_center || []).forEach(r => {
@@ -2680,6 +2720,12 @@
                 const from = document.getElementById('cpor-from')?.value || '';
                 const to = document.getElementById('cpor-to')?.value || '';
                 const data = await fetchAPI(`/reports/cpor?from=${from}&to=${to}`);
+                if (data.success === false || !data.cpor) {
+                    const tbErr = document.getElementById('cpor-table-body');
+                    if (tbErr) tbErr.innerHTML = '<tr><td class="px-3 py-2 text-red-600" colspan="4">فشل تحميل تقرير CPOR: ' + (data.message || data.error || 'خطأ بالخادم') + '</td></tr>';
+                    showToast(data.message || data.error || 'فشل تحميل تقرير CPOR', 'danger');
+                    return;
+                }
                 const tb = document.getElementById('cpor-table-body');
                 tb.innerHTML = '';
                 (data.cpor || []).forEach(r => {
@@ -2687,7 +2733,7 @@
                     tr.innerHTML = `<td class="px-3 py-2">${r.center_name}</td><td class="px-3 py-2">${r.occupied_nights}</td><td class="px-3 py-2">${(r.total_cost || 0).toFixed(2)}</td><td class="px-3 py-2 font-bold">${r.cpor === null || r.cpor === undefined ? '-' : Number(r.cpor).toFixed(2)}</td>`;
                     tb.appendChild(tr);
                 });
-            } catch (e) { console.error(e); }
+            } catch (e) { console.error(e); showToast('فشل تحميل تقرير CPOR', 'danger'); }
         }
 
         async function loadControls() {
@@ -2831,6 +2877,9 @@
             e.preventDefault();
             const allocText = document.getElementById('pos-alloc').value.trim();
             const allocations = allocText ? allocText.split(',').map(s => { const [cid, pct] = s.split(':'); return { cost_center_id: parseInt(cid), percent: parseFloat(pct) }; }).filter(a => a.cost_center_id && a.percent) : [];
+            const _pm = document.getElementById('pos-method')?.value || 'cash';
+            const _cust = document.getElementById('pos-customer')?.value || '';
+            if ((_pm === 'room_charge' || _pm === 'credit') && !_cust) { showToast('اختر العميل لحساب الغرفة/الآجل', 'danger'); return; }
             const recipeId = document.getElementById('pos-recipe').value;
             const line = recipeId
                 ? { line_type: 'recipe', recipe_id: parseInt(recipeId), quantity: parseFloat(document.getElementById('pos-qty').value || 0), unit_price: parseFloat(document.getElementById('pos-price').value || 0) }
@@ -2843,6 +2892,7 @@
                 vat_treatment: document.getElementById('pos-treatment')?.value || 'inclusive',
                 vat_rate: document.getElementById('pos-treatment')?.value === 'exempt' ? 0 : parseFloat(document.getElementById('pos-vat')?.value || 0),
                 payment_reference: document.getElementById('pos-reference')?.value || '',
+                customer_id: _cust ? parseInt(_cust) : null,
                 items: [line], allocations }) });
             showToast(res.success ? `تم البيع — الهامش: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
             loadSalesSection(); loadMeta();
@@ -2987,9 +3037,9 @@
                 }
                 const st = data.settings || {};
                 CURR = {
-                    code: st.base_currency || 'SAR',
-                    name: st.currency_name_ar || 'ريال سعودي',
-                    symbol: st.currency_symbol || 'ر.س'
+                    code: st.base_currency || '',
+                    name: st.currency_name_ar || '—',
+                    symbol: st.currency_symbol || ''
                 };
                 if (data.company && data.company.name_ar) window._companyName = data.company.name_ar;
                 applyCurrency();
@@ -3052,7 +3102,7 @@
                     const bal = parseFloat(a.balance || 0);
                     const tl = typeLabels[a.account_type] || [a.account_type, 'badge-info'];
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2"><span class="badge ${tl[1]}">${tl[0]}</span></td><td class="px-3 py-2">${bal.toFixed(2)}</td>`;
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2"><span class="badge ${tl[1]}">${tl[0]}</span></td><td class="px-3 py-2">${bal.toFixed(2)}</td><td class="px-3 py-2"><button onclick="deleteAccount(${a.id}, '${a.code}')" class="bg-red-50 text-red-600 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium">حذف</button></td>`;
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
@@ -3170,7 +3220,7 @@
                 const out = data.output || {}, inp = data.input || {};
                 document.getElementById('vat-summary').innerHTML =
                     `<div>فترة التقرير: <b>${period}</b> — العملة: <b>${data.currency || ''}</b></div>` +
-                    `<div class="mt-2">ضريبة المخرجات (مبيعات): إيجار صافي ${(out.net || 0).toFixed(2)} — ضرائب <b>${(out.vat || 0).toFixed(2)}</b> — إجمالي ${(out.gross || 0).toFixed(2)}</div>` +
+                    `<div class="mt-2">ضريبة المخرجات (مبيعات): إيراد صافي ${(out.net || 0).toFixed(2)} — ضرائب <b>${(out.vat || 0).toFixed(2)}</b> — إجمالي ${(out.gross || 0).toFixed(2)}</div>` +
                     `<div>ضريبة المدخلات (مشتريات): صافي ${(inp.net || 0).toFixed(2)} — ضرائب <b>${(inp.vat || 0).toFixed(2)}</b> — إجمالي ${(inp.gross || 0).toFixed(2)}</div>` +
                     `<div class="border-t mt-2 pt-2 text-base">صافي الضريبة ${parseFloat(data.net_vat_payable || 0) >= 0 ? 'المستحقة للدفع' : 'رصيد دائن (قابل للترحيل)'}: <b>${(data.net_vat_payable || 0).toFixed(2)}</b></div>` +
                     `<button onclick="downloadVATExcel()" class="mt-3 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium">تنزيل تقرير الضريبة Excel</button>`;
@@ -3295,7 +3345,8 @@
                     full_name_ar: document.getElementById('reg-fullname').value,
                     username: document.getElementById('reg-username').value,
                     password: document.getElementById('reg-password').value,
-                    email: document.getElementById('reg-email').value
+                    email: document.getElementById('reg-email').value,
+                    country_code: document.getElementById('reg-country')?.value || ''
                 }) });
                 if (res.success && res.token) {
                     currentToken = res.token;
@@ -3640,10 +3691,93 @@
             if (res.success) { loadItems(); loadMeta(); loadDashboard(); }
         }
 
+        async function loadReceivables() {
+            try {
+                const data = await fetchAPI('/reports/receivables');
+                const tb = document.getElementById('receivables-table-body');
+                if (!tb) return;
+                tb.innerHTML = '';
+                (data.receivables || []).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${r.customer_name || '-'}</td><td class="px-3 py-2">${(r.charged || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.paid || 0).toFixed(2)}</td><td class="px-3 py-2 font-medium">${(r.outstanding || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+                if (!(data.receivables || []).length) tb.innerHTML = '<tr><td class="px-3 py-2 text-gray-400" colspan="4">لا توجد ذمم مدينة حالياً</td></tr>';
+            } catch (e) { console.error(e); }
+        }
+
+        document.getElementById('cust-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/customers', { method: 'POST', body: JSON.stringify({
+                name_ar: document.getElementById('cust-name').value,
+                code: document.getElementById('cust-code').value || undefined,
+                email: document.getElementById('cust-email').value || undefined,
+                phone: document.getElementById('cust-phone').value,
+                credit_limit: parseFloat(document.getElementById('cust-limit').value || 0) }) });
+            showToast(res.success ? 'تمت إضافة العميل' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadMeta(); loadReceivables(); }
+        });
+
+        document.getElementById('settle-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/customer-settlements', { method: 'POST', body: JSON.stringify({
+                customer_id: parseInt(document.getElementById('settle-customer').value),
+                amount: parseFloat(document.getElementById('settle-amount').value || 0),
+                payment_method: document.getElementById('settle-method').value,
+                payment_date: document.getElementById('settle-date').value || undefined }) });
+            showToast(res.success ? 'تم تسجيل التحصيل' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadReceivables(); loadTrialBalance(); }
+        });
+
+        async function deleteRecipe(id) {
+            if (!confirm('حذف هذه الوصفة (تعطيل)؟ ستختفي من القوائم ولن تؤثر على المبيعات السابقة.')) return;
+            const res = await fetchAPI(`/recipes/${id}`, { method: 'DELETE' });
+            showToast(res.success ? 'تم حذف الوصفة' : (res.message || 'فشل الحذف'), res.success ? 'success' : 'danger');
+            loadKitchen();
+        }
+
+        async function deleteAsset(id) {
+            if (!confirm('حذف هذا الأصل (يصبح في حالة مُكهّن)؟ ستبقى سجلات صيانته محفوظة.')) return;
+            const res = await fetchAPI(`/assets/${id}`, { method: 'DELETE' });
+            showToast(res.success ? 'تم حذف الأصل' : (res.message || 'فشل الحذف'), res.success ? 'success' : 'danger');
+            loadDiving();
+        }
+
+        async function deleteAccount(id, code) {
+            if (!confirm('تعطيل الحساب ' + code + '؟ لن يظهر في قوائم الاختيار ولن يُرحّل عليه جديداً، وتبقى حركاته السابقة في الدفاتر.')) return;
+            const res = await fetchAPI(`/accounts/${id}`, { method: 'DELETE' });
+            showToast(res.success ? 'تم تعطيل الحساب' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) loadAccounting();
+        }
+
+        async function deleteCenter(id, name) {
+            if (!confirm('تعطيل مركز التكلفة "' + name + '"؟ سيختفي من القوائم وتبقى تقاريره التاريخية.')) return;
+            const res = await fetchAPI(`/cost-centers/${id}`, { method: 'DELETE' });
+            showToast(res.success ? 'تم تعطيل المركز' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            loadCentersSection();
+        }
+
         // ============================================
         // INITIALIZATION
         // ============================================
+        async function loadPublicPresets() {
+            try {
+                const data = await fetchAPI('/settings/presets');
+                const sel = document.getElementById('reg-country');
+                if (sel && data.presets) {
+                    sel.innerHTML = '';
+                    data.presets.forEach(pr => {
+                        const o = document.createElement('option');
+                        o.value = pr.country_code;
+                        o.textContent = `${pr.country_name_ar} — ${pr.base_currency} (ضريبة ${pr.vat_rate}%)`;
+                        sel.appendChild(o);
+                    });
+                }
+            } catch (e) { console.error('loadPublicPresets', e); }
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
+            loadPublicPresets();
             const dd = document.getElementById('dash-date');
             if (dd) {
                 try { dd.textContent = new Date().toLocaleDateString('ar-SA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }); }

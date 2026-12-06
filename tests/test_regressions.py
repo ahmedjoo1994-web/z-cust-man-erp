@@ -93,10 +93,17 @@ tb, _ = tb_by_code()
 check("exclusive split: VAT 140 / AP 1140", abs(float(tb["1130"]["balance_debit"]) - 140) < 0.01 and abs(float(tb["2110"]["balance_credit"]) - 1140) < 0.01,
       (tb.get("1130"), tb.get("2110")))
 
-# POS room_charge + net revenue in PL
+# POS room_charge + net revenue in PL (customer is required for room/credit sales)
 r = c.post("/api/cost-centers", json={"code": "RGPL", "name_ar": "مركز اختبار", "center_type": "profit", "headcount": 0}, headers=Hadmin)
 fxpl_id = r.get_json().get("id")
+_rg_cust = c.post("/api/customers", json={"name_ar": "نزيل اختبار", "email": "guest@rg.com"}, headers=Hadmin).get_json()
+rg_cust_id = _rg_cust.get("id")
+check("customer created", bool(rg_cust_id), _rg_cust)
 r = c.post("/api/pos-sales", json={"cost_center_id": fxpl_id, "sale_type": "bazaar", "payment_method": "room_charge",
+             "vat_treatment": "inclusive", "vat_rate": 14,
+             "items": [{"line_type": "item", "item_id": excl_id, "quantity": 1, "unit_price": 114}]}, headers=Hadmin)
+check("room charge without customer rejected", r.status_code == 400, r.status_code)
+r = c.post("/api/pos-sales", json={"cost_center_id": fxpl_id, "sale_type": "bazaar", "payment_method": "room_charge", "customer_id": rg_cust_id,
              "vat_treatment": "inclusive", "vat_rate": 14,
              "items": [{"line_type": "item", "item_id": excl_id, "quantity": 1, "unit_price": 114}]}, headers=Hadmin)
 check("POS room_charge ok", r.get_json().get("success") is True, r.get_json())
@@ -123,10 +130,11 @@ r = c.get("/api/export/flash.xlsx", headers=Hadmin)
 check("flash export xlsx", r.status_code == 200 and r.data[:2] == b"PK", r.status_code)
 
 # Forgot-password code flow
-r = c.post("/api/auth/register-public", json={"username": "rguser", "password": "first123", "full_name_ar": "مستخدم"})
+r = c.post("/api/auth/register-public", json={"username": "rguser", "password": "first123", "full_name_ar": "مستخدم", "company_name": "منشأة اختبار الانحدار", "email": "rg@test.com", "country_code": "EG"})
 assert r.get_json().get("success") is True, r.get_json()
 fg_id = r.get_json()["user"]["id"]
-code = c.post(f"/api/users/{fg_id}/reset-code", json={}, headers=Hadmin).get_json().get("code")
+# rguser is admin of its own new company - its token generates the code (same-company scope)
+code = c.post(f"/api/users/{fg_id}/reset-code", json={}, headers={"Authorization": "Bearer " + r.get_json().get("token")}).get_json().get("code")
 check("admin generates reset code", bool(code) and len(code) == 6, code)
 r = c.post("/api/auth/reset-password", json={"username": "rguser", "code": "000000", "new_password": "second123"})
 check("wrong code rejected", r.status_code == 400, r.status_code)
@@ -152,6 +160,64 @@ tb2, _tb_full = tb_by_code()
 inv_rep2 = c.get("/api/reports/inventory-value", headers=Hadmin).get_json()
 gl_inv2 = float(tb2["1310"]["balance_debit"]) - float(tb2["1310"]["balance_credit"])
 check("GL ties to stock value after soft-delete write-off", abs(gl_inv2 - float(inv_rep2.get("total_value", 0))) < 1.0, (gl_inv2, inv_rep2.get("total_value")))
+
+# Date-filtered reports (were HTTP 500 from unaliased table references)
+r = c.get("/api/reports/departmental-pl?from=2020-01-01&to=2030-01-01", headers=Hadmin)
+check("PL with date filter ok", r.status_code == 200 and r.get_json().get("departmental_pl") is not None, r.status_code)
+r = c.get("/api/reports/cpor?from=2020-01-01&to=2030-01-01", headers=Hadmin)
+check("CPOR with date filter ok", r.status_code == 200 and r.get_json().get("cpor") is not None, r.status_code)
+
+# Spoilage appears in PL + flash (was GL-only)
+pl = c.get("/api/reports/departmental-pl?from=2020-01-01&to=2030-01-01", headers=Hadmin).get_json()
+spoil_total = sum(float(x.get("spoilage_cost") or 0) for x in pl.get("departmental_pl", []))
+check("PL includes spoilage cost", spoil_total >= 100, spoil_total)
+
+# Room charge requires a customer; receivable settles to zero
+cust = c.post("/api/customers", json={"name_ar": "نزيل اختبار", "email": "guest@test.com"}, headers=Hadmin).get_json()
+cust_id = cust.get("id")
+r = c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "room_charge",
+             "vat_treatment": "inclusive", "vat_rate": 14,
+             "items": [{"line_type": "item", "item_id": excl_id, "quantity": 1, "unit_price": 114}]}, headers=Hadmin)
+check("room charge without customer rejected", r.status_code == 400, r.status_code)
+r = c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "room_charge", "customer_id": cust_id,
+             "vat_treatment": "inclusive", "vat_rate": 14,
+             "items": [{"line_type": "item", "item_id": excl_id, "quantity": 1, "unit_price": 114}]}, headers=Hadmin)
+check("room charge with customer ok (revives soft-deleted item sale line)", r.get_json().get("success") is True, r.get_json())
+rec = c.get("/api/reports/receivables", headers=Hadmin).get_json()
+rrow = [x for x in rec.get("receivables", []) if x.get("customer_id") == cust_id]
+check("receivable outstanding 114", bool(rrow) and float(rrow[0]["outstanding"]) == 114, rrow)
+r = c.post("/api/customer-settlements", json={"customer_id": cust_id, "amount": 114, "payment_method": "bank"}, headers=Hadmin)
+check("settlement recorded", r.get_json().get("success") is True, r.get_json())
+rec = c.get("/api/reports/receivables", headers=Hadmin).get_json()
+rrow = [x for x in rec.get("receivables", []) if x.get("customer_id") == cust_id]
+check("receivable cleared after settlement", bool(rrow) and float(rrow[0]["outstanding"]) == 0, rrow)
+
+# Recipe soft-delete endpoint
+tmp_rec = c.post("/api/recipes", json={"code": "RG-DEL", "name_ar": "وصفة للحذف", "recipe_type": "food", "selling_price": 10}, headers=H("chef")).get_json()
+r = c.delete(f"/api/recipes/{tmp_rec.get('id')}", headers=H("chef"))
+check("recipe soft-delete ok", r.get_json().get("success") is True, r.get_json())
+codes = [x["code"] for x in c.get("/api/recipes", headers=Hadmin).get_json()["recipes"]]
+check("deleted recipe leaves list", "RG-DEL" not in codes, codes)
+
+# Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
+r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
+             "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})
+tj = r.get_json()
+check("tenant registration creates own company", tj.get("success") is True and (tj.get("user") or {}).get("role") == "admin" and tj.get("company_id") not in (None, 1), tj)
+ttok = tj.get("token")
+TH = {"Authorization": "Bearer " + ttok}
+t_items = c.get("/api/items", headers=TH).get_json().get("items", [])
+check("tenant starts with zero items", t_items == [], len(t_items))
+t_centers = c.get("/api/cost-centers", headers=TH).get_json().get("centers", [])
+check("tenant gets standard centers", len(t_centers) == 13, len(t_centers))
+r = c.post("/api/items", json={"sku": "RG-EXCL", "name_ar": "نفس كود الشركة الرئيسية", "type": "product", "uom": "piece",
+             "standard_cost": 100, "current_cost": 100, "current_stock": 0}, headers=TH)
+check("same SKU allowed in tenant (per-company unique)", r.get_json().get("success") is True, r.get_json())
+r = c.post("/api/items", json={"sku": "TEN-ONLY", "name_ar": "صنف خاص بالمستأجر", "type": "product", "uom": "piece",
+             "standard_cost": 5, "current_cost": 5, "current_stock": 0}, headers=TH)
+check("tenant creates own item", r.get_json().get("success") is True, r.get_json())
+main_skus = [i.get("sku") for i in c.get("/api/items", headers=Hadmin).get_json()["items"]]
+check("main company cannot see tenant item", "TEN-ONLY" not in main_skus, main_skus[:5])
 
 print()
 if fails:
