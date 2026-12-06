@@ -2002,7 +2002,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.3.5'
+        'version': '3.3.6'
     })
 
 # ============================================================
@@ -3958,7 +3958,7 @@ def change_password(current_user):
 
 def _alert_once(cursor, db_type, company_id, alert_type, title, details, ref_type, ref_id):
     p = _ph(db_type)
-    cursor.execute(f"SELECT id FROM alerts_tbl WHERE alert_type = {p} AND reference_id = {p} AND reference_type = {p} AND company_id = {p} AND is_read IN (FALSE, 0) LIMIT 1",
+    cursor.execute(f"SELECT id FROM alerts_tbl WHERE alert_type = {p} AND reference_id = {p} AND reference_type = {p} AND company_id = {p} AND is_read = {'FALSE' if db_type=='postgres' else '0'} LIMIT 1",
                    (alert_type, ref_id, ref_type, company_id))
     if cursor.fetchone():
         return 0
@@ -4589,7 +4589,7 @@ def _create_reset_code(cursor, db_type, user_row):
     import secrets as _secrets
     p = _ph(db_type)
     # Invalidate any previous unused codes for this user
-    cursor.execute(f"UPDATE password_resets SET used = {'TRUE' if db_type=='postgres' else '1'} WHERE user_id = {p} AND used IN (FALSE, 0)", (user_row['id'],))
+    cursor.execute(f"UPDATE password_resets SET used = {'TRUE' if db_type=='postgres' else '1'} WHERE user_id = {p} AND used = {'FALSE' if db_type=='postgres' else '0'}", (user_row['id'],))
     code = f"{_secrets.randbelow(1000000):06d}"
     expires = datetime.datetime.now() + datetime.timedelta(minutes=30)
     cursor.execute(f"INSERT INTO password_resets (user_id,code_hash,expires_at,used,company_id) VALUES ({p},{p},{p},{p},{p})",
@@ -4640,7 +4640,7 @@ def forgot_password():
         return jsonify(generic)
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
-        cursor.execute(f"SELECT * FROM users WHERE (username = {p} OR email = {p}) AND is_active IN (TRUE, 1) LIMIT 1", (identifier, identifier))
+        cursor.execute(f"SELECT * FROM users WHERE (username = {p} OR email = {p}) AND is_active = {'TRUE' if db_type=='postgres' else '1'} LIMIT 1", (identifier, identifier))
         user = dict_fetchone(cursor, db_type)
         if not user:
             cursor.close()
@@ -4671,7 +4671,7 @@ def reset_password_with_code():
         if not user:
             cursor.close()
             return jsonify({'success': False, 'message': 'Invalid code'}), 400
-        cursor.execute(f"SELECT * FROM password_resets WHERE user_id = {p} AND used IN (FALSE, 0) ORDER BY id DESC LIMIT 1", (user['id'],))
+        cursor.execute(f"SELECT * FROM password_resets WHERE user_id = {p} AND used = {'FALSE' if db_type=='postgres' else '0'} ORDER BY id DESC LIMIT 1", (user['id'],))
         reset_row = dict_fetchone(cursor, db_type)
         if not reset_row or not check_password_hash(reset_row['code_hash'], code):
             cursor.close()
@@ -4685,7 +4685,7 @@ def reset_password_with_code():
             cursor.close()
             return jsonify({'success': False, 'message': 'Code has expired - request a new one'}), 400
         new_hash = generate_password_hash(new_password)
-        cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'TRUE' if db_type=='postgres' else '0'} WHERE id = {p}" if db_type=='postgres' else f"UPDATE users SET password_hash = {p}, must_change_password = 0 WHERE id = {p}", (new_hash, user['id']))
+        cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'FALSE' if db_type=='postgres' else '0'} WHERE id = {p}" if db_type=='postgres' else f"UPDATE users SET password_hash = {p}, must_change_password = 0 WHERE id = {p}", (new_hash, user['id']))
         if db_type == 'postgres':
             cursor.execute(f"UPDATE password_resets SET used = TRUE WHERE id = {p}", (reset_row['id'],))
         else:
