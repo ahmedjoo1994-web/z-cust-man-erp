@@ -199,6 +199,63 @@ check("recipe soft-delete ok", r.get_json().get("success") is True, r.get_json()
 codes = [x["code"] for x in c.get("/api/recipes", headers=Hadmin).get_json()["recipes"]]
 check("deleted recipe leaves list", "RG-DEL" not in codes, codes)
 
+# --- v3.4.6 Export center: every screen pullable as Excel + sendable PR document ---
+import io as _io
+from openpyxl import load_workbook as _lw
+
+def _xlsx_ok(r):
+    if r.status_code != 200 or r.data[:2] != b"PK":
+        return None
+    try:
+        return _lw(_io.BytesIO(r.data))
+    except Exception:
+        return None
+
+def _wb_text(wb):
+    parts = []
+    for ws in wb.worksheets:
+        for row in ws.iter_rows(values_only=True):
+            parts.extend(str(v) for v in row if v is not None)
+    return " | ".join(parts)
+
+pr_item_id = c.post("/api/items", json={"sku": "RG-PRITEM", "name_ar": "صنف طلب الشراء", "type": "product", "uom": "piece",
+                            "standard_cost": 50, "current_cost": 50, "current_stock": 8}, headers=Hadmin).get_json()["id"]
+r = c.post("/api/purchase-requisitions", json={"beneficiary_center_id": centers["BAZAAR"]["id"],
+             "items": [{"item_id": pr_item_id, "quantity": 4}]}, headers=Hadmin)
+prj = r.get_json()
+check("PR created for export test", prj.get("success") is True and bool(prj.get("pr_number")), prj)
+pr_id = prj.get("id"); pr_number = prj.get("pr_number") or ""
+r = c.get(f"/api/export/purchase-requisition.xlsx?id={pr_id}", headers=Hadmin)
+wb = _xlsx_ok(r)
+check("single PR Excel pulls (200 xlsx)", wb is not None, r.status_code)
+if wb:
+    txt = _wb_text(wb)
+    check("PR document contains number + grand total 200", pr_number in txt and "200" in txt, txt[:200])
+    check("PR document has approvals sheet", "الاعتمادات" in wb.sheetnames, wb.sheetnames)
+r = c.get("/api/export/purchase-requisition.xlsx", headers=Hadmin)
+check("PR export without id rejected 400", r.status_code == 400, r.status_code)
+r = c.get("/api/export/purchase-requisition.xlsx?id=999999", headers=Hadmin)
+check("PR export unknown id 404", r.status_code == 404, r.status_code)
+r = c.get("/api/export/purchase-requisition.xlsx?id=" + str(pr_id))
+check("PR export unauth 401", r.status_code == 401, r.status_code)
+r = c.get("/api/export/purchase-requisitions.xlsx", headers=Hadmin)
+wb = _xlsx_ok(r)
+check("all PRs Excel pulls with PR number", wb is not None and pr_number in _wb_text(wb), r.status_code)
+for _kind, _qs in [
+    ("departmental-pl", "?from=2026-01-01&to=2026-12-31"),
+    ("cpor", "?from=2026-01-01&to=2026-12-31"),
+    ("variance", "?from=2026-01-01&to=2026-12-31"),
+    ("trial-balance", "?from=2026-01-01&to=2026-12-31"),
+    ("balance-sheet", "?as_of=2026-12-31"),
+    ("cash-flow", "?from=2026-01-01&to=2026-12-31"),
+    ("cost-summary", ""), ("inventory-value", ""), ("depreciation", "?as_of=2026-12-31"),
+    ("receivables", ""), ("payables", ""), ("pos-sales", ""),
+    ("stock-card", f"?item_id={pr_item_id}"),
+    ("items", ""), ("recipes-cost", ""), ("flash", "?date=2026-12-06"), ("vat", "?period=2026-12"),
+]:
+    r = c.get(f"/api/export/{_kind}.xlsx{_qs}", headers=Hadmin)
+    check(f"export {_kind} pulls xlsx", r.status_code == 200 and r.data[:2] == b"PK", (r.status_code, r.data[:40]))
+
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
              "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})
@@ -218,6 +275,8 @@ r = c.post("/api/items", json={"sku": "TEN-ONLY", "name_ar": "صنف خاص با
 check("tenant creates own item", r.get_json().get("success") is True, r.get_json())
 main_skus = [i.get("sku") for i in c.get("/api/items", headers=Hadmin).get_json()["items"]]
 check("main company cannot see tenant item", "TEN-ONLY" not in main_skus, main_skus[:5])
+r = c.get(f"/api/export/purchase-requisition.xlsx?id={pr_id}", headers=TH)
+check("tenant cannot export another company's PR (404)", r.status_code == 404, r.status_code)
 
 print()
 if fails:

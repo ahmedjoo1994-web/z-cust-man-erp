@@ -597,6 +597,17 @@
                         </div>
                     </div>
                 </div>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                    <h3 class="font-bold text-gray-900 mb-3">كارت الصنف (Stock Card)</h3>
+                    <div class="flex flex-wrap gap-2 mb-3">
+                        <select id="sc-item" class="flex-1 p-2 border border-gray-300 rounded-lg bg-white min-w-[220px]"></select>
+                        <button onclick="loadStockCard()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض الكارت</button>
+                        <button onclick="downloadExport('stock-card',{item_id:_val('sc-item')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button>
+                        <button onclick="printElements('كارت الصنف',['sc-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
+                    </div>
+                    <div id="sc-summary" class="text-sm text-gray-700 mb-2"></div>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">دخول</th><th class="px-3 py-2 text-xs">خروج</th><th class="px-3 py-2 text-xs">الرصيد</th><th class="px-3 py-2 text-xs">تكلفة الوحدة</th><th class="px-3 py-2 text-xs">القيمة</th></tr></thead><tbody id="sc-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
             </section>
 
             <!-- === COSTS SECTION === -->
@@ -713,6 +724,8 @@
                         <input type="date" lang="ar-EG" id="pl-from" class="p-2 border border-gray-300 rounded-lg bg-white">
                         <input type="date" lang="ar-EG" id="pl-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                         <button onclick="loadPL()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                        <button onclick="downloadExport('departmental-pl', {from:_val('pl-from'), to:_val('pl-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button>
+                        <button onclick="printElements('قائمة الدخل القطاعية',['pl-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                         <span class="text-sm text-gray-600">مجمع مراكز الخدمة المُحمّل: <b id="pl-service-pool">0</b></span>
                     </div>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكاليف المباشرة + COGS</th><th class="px-4 py-2 text-xs">ضيافة/عاملين</th><th class="px-4 py-2 text-xs">هالك</th><th class="px-4 py-2 text-xs">المُحمّل</th><th class="px-4 py-2 text-xs">صافي الربح</th></tr></thead><tbody id="pl-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -761,8 +774,12 @@
                     </div>
                 </div>
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                    <h3 class="font-bold text-gray-900 mb-3">طلبات الشراء</h3>
-                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">رقم الطلب</th><th class="px-4 py-2 text-xs">المستفيد</th><th class="px-4 py-2 text-xs">الحالة</th><th class="px-4 py-2 text-xs">إجمالي أغذية</th><th class="px-4 py-2 text-xs">إجمالي عمومي</th><th class="px-4 py-2 text-xs">اعتماد</th></tr></thead><tbody id="pr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900">طلبات الشراء</h3>
+                        <button onclick="downloadExport('purchase-requisitions')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب كل طلبات الشراء Excel</button>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-2">من كل طلب تقدر تسحب ملف Excel جاهز للإرسال للاعتماد أو للمورد، أو تطبعه / تحفظه PDF من زرار «سحب / طباعة».</p>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">رقم الطلب</th><th class="px-4 py-2 text-xs">المستفيد</th><th class="px-4 py-2 text-xs">الحالة</th><th class="px-4 py-2 text-xs">إجمالي أغذية</th><th class="px-4 py-2 text-xs">إجمالي عمومي</th><th class="px-4 py-2 text-xs">إجراءات</th></tr></thead><tbody id="pr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
             </section>
 
@@ -806,7 +823,13 @@
                         </form>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
-                        <h3 class="font-bold text-gray-900 mb-3">آخر المبيعات</h3>
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h3 class="font-bold text-gray-900">آخر المبيعات</h3>
+                            <div class="flex gap-2">
+                                <button onclick="downloadExport('pos-sales')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button>
+                                <button onclick="printElements('المبيعات',['sales-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
+                            </div>
+                        </div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">رقم البيع</th><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">النوع</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكلفة</th><th class="px-4 py-2 text-xs">التاريخ</th></tr></thead><tbody id="sales-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -824,7 +847,13 @@
                         </form>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                        <h3 class="font-bold text-gray-900 mb-3">تسوية عميل / نزيل (تحصيل)</h3>
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h3 class="font-bold text-gray-900">تسوية عميل / نزيل (تحصيل)</h3>
+                            <div class="flex gap-2">
+                                <button onclick="downloadExport('receivables')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                                <button onclick="printElements('مديونيات العملاء',['receivables-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
+                            </div>
+                        </div>
                         <form id="settle-form" class="grid grid-cols-2 gap-2 mb-3">
                             <select id="settle-customer" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
                             <input id="settle-amount" type="number" step="0.01" required placeholder="المبلغ المحصّل" class="p-2 border border-gray-300 rounded-lg bg-white">
@@ -904,7 +933,7 @@
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">الفلاتش ريبورت اليومي</h3>
-                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="flash-date" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadFlash()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button></div>
+                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="flash-date" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadFlash()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button><button onclick="downloadExport('flash', {date:_val('flash-date')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button><button onclick="printElements('الفلاتش ريبورت اليومي',['flash-summary','flash-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button></div>
                         <div id="flash-summary" class="text-sm text-gray-700 mb-3"></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">الإيراد</th><th class="px-3 py-2 text-xs">التكلفة المعيارية</th></tr></thead><tbody id="flash-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
@@ -914,6 +943,8 @@
                             <input type="date" lang="ar-EG" id="var-from" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <input type="date" lang="ar-EG" id="var-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadVariance()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب الانحرافات</button>
+                            <button onclick="downloadExport('variance', {from:_val('var-from'), to:_val('var-to'), counts:_val('var-counts')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button onclick="printElements('انحرافات الاستهلاك',['variance-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                         </div>
                         <input id="var-counts" placeholder="جرد فعلي اختياري: itemId:qty,itemId:qty" class="w-full p-2 border border-gray-300 rounded-lg bg-white mb-3">
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الصنف</th><th class="px-3 py-2 text-xs">نظري</th><th class="px-3 py-2 text-xs">فعلي</th><th class="px-3 py-2 text-xs">فرق القيمة</th></tr></thead><tbody id="variance-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -946,7 +977,7 @@
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">تسجيل الإشغال</button>
                         </form>
                         <h3 class="font-bold text-gray-900 mt-5 mb-2">تكلفة الغرفة المشغولة CPOR</h3>
-                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="cpor-from" class="p-2 border border-gray-300 rounded-lg bg-white"><input type="date" lang="ar-EG" id="cpor-to" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadCPOR()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب CPOR</button></div>
+                        <div class="flex gap-2 mb-3"><input type="date" lang="ar-EG" id="cpor-from" class="p-2 border border-gray-300 rounded-lg bg-white"><input type="date" lang="ar-EG" id="cpor-to" class="p-2 border border-gray-300 rounded-lg bg-white"><button onclick="loadCPOR()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حساب CPOR</button><button onclick="downloadExport('cpor', {from:_val('cpor-from'), to:_val('cpor-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button><button onclick="printElements('تكلفة الليلة المشغولة CPOR',['cpor-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">ليالي مشغولة</th><th class="px-3 py-2 text-xs">إجمالي التكلفة</th><th class="px-3 py-2 text-xs">CPOR</th></tr></thead><tbody id="cpor-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -1060,7 +1091,8 @@
                         <div class="flex gap-2 mb-3">
                             <input id="vat-period" placeholder="الفترة YYYY-MM" class="flex-1 p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadVAT()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض التقرير</button>
-                            <button onclick="downloadExport('vat')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm">Excel</button>
+                            <button onclick="downloadVATExcel()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button onclick="printElements('تقرير ضريبة القيمة المضافة',['vat-summary'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                         </div>
                         <div id="vat-summary" class="text-sm text-gray-700 leading-7"></div>
                     </div>
@@ -1071,6 +1103,8 @@
                             <input type="date" lang="ar-EG" id="tb-from" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <input type="date" lang="ar-EG" id="tb-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadTrialBalance()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                            <button onclick="downloadExport('trial-balance', {from:_val('tb-from'), to:_val('tb-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button onclick="printElements('ميزان المراجعة',['tb-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                             <span id="tb-totals" class="text-sm font-medium text-gray-700 self-center"></span>
                         </div>
                         <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th></tr></thead><tbody id="tb-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -1083,6 +1117,8 @@
                         <div class="flex gap-2 mb-3">
                             <input type="date" lang="ar-EG" id="bs-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadBalanceSheet()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض الميزانية</button>
+                            <button onclick="downloadExport('balance-sheet', {as_of:_val('bs-asof')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button onclick="printElements('الميزانية العمومية',['bs-summary'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                         </div>
                         <div id="bs-summary" class="text-sm text-gray-700 leading-8"></div>
                     </div>
@@ -1093,6 +1129,8 @@
                             <input type="date" lang="ar-EG" id="cf-from" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <input type="date" lang="ar-EG" id="cf-to" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <button onclick="loadCashFlow()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض التدفقات</button>
+                            <button onclick="downloadExport('cash-flow', {from:_val('cf-from'), to:_val('cf-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button onclick="printElements('قائمة التدفقات النقدية',['cf-summary'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                         </div>
                         <div id="cf-summary" class="text-sm text-gray-700 leading-8"></div>
                     </div>
@@ -1103,6 +1141,8 @@
                         <h3 class="font-bold text-gray-900">إهلاك الأصول (قسط ثابت)</h3>
                         <input type="date" lang="ar-EG" id="depr-asof" class="p-2 border border-gray-300 rounded-lg bg-white">
                         <button onclick="loadDepreciationReport()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض تقرير الإهلاك</button>
+                        <button onclick="downloadExport('depreciation', {as_of:_val('depr-asof')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button>
+                        <button onclick="printElements('تقرير إهلاك الأصول',['depr-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
                     </div>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الأصل</th><th class="px-3 py-2 text-xs">التكلفة</th><th class="px-3 py-2 text-xs">القسط الشهري</th><th class="px-3 py-2 text-xs">المُرحّل</th><th class="px-3 py-2 text-xs">المتبقي ترحيله</th><th class="px-3 py-2 text-xs">القيمة الدفترية</th><th class="px-3 py-2 text-xs">ترحيل حتى التاريخ</th></tr></thead><tbody id="depr-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
@@ -1275,9 +1315,22 @@
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                     <h3 class="text-lg font-bold text-gray-900 mb-3">Excel — تصدير واستيراد</h3>
                     <div class="flex flex-wrap gap-2 mb-3">
+                        <button onclick="downloadExport('departmental-pl', {from:_val('pl-from'), to:_val('pl-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> قائمة الدخل القطاعية</button>
+                        <button onclick="downloadExport('cpor', {from:_val('cpor-from'), to:_val('cpor-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> CPOR الإسكان</button>
+                        <button onclick="downloadExport('flash', {date:_val('flash-date')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> الفلاتش ريبورت</button>
+                        <button onclick="downloadExport('variance', {from:_val('var-from'), to:_val('var-to'), counts:_val('var-counts')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> انحرافات الاستهلاك</button>
+                        <button onclick="downloadExport('trial-balance', {from:_val('tb-from'), to:_val('tb-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> ميزان المراجعة</button>
+                        <button onclick="downloadExport('balance-sheet', {as_of:_val('bs-asof')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> الميزانية العمومية</button>
+                        <button onclick="downloadExport('cash-flow', {from:_val('cf-from'), to:_val('cf-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> التدفقات النقدية</button>
+                        <button onclick="downloadExport('cost-summary')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> تكاليف الحسابات</button>
+                        <button onclick="downloadExport('inventory-value')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> قيمة المخزون</button>
+                        <button onclick="downloadExport('pos-sales')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> مبيعات POS</button>
+                        <button onclick="downloadExport('receivables')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> مديونيات العملاء</button>
+                        <button onclick="downloadExport('payables')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> مستحقات الموردين</button>
+                        <button onclick="downloadExport('purchase-requisitions')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> طلبات الشراء (الكل)</button>
+                        <button onclick="downloadExport('depreciation', {as_of:_val('depr-asof')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> إهلاك الأصول</button>
                         <button onclick="downloadExport('items')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> دليل الأصناف</button>
                         <button onclick="downloadExport('recipes-cost')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> تكاليف الوصفات</button>
-                        <button onclick="downloadExport('flash')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> الفلاتش ريبورت</button>
                         <button onclick="downloadExport('template-items')" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> قالب الأصناف</button>
                         <button onclick="downloadExport('template-occupancy')" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-file-excel mr-1"></i> قالب الإشغال</button>
                     </div>
@@ -2039,8 +2092,10 @@
                 const data = await fetchAPI('/items');
                 const sel1 = document.getElementById('movement-item');
                 const sel2 = document.getElementById('modal-movement-item');
+                const sel3 = document.getElementById('sc-item');
                 sel1.innerHTML = '<option value="">اختر صنفاً</option>';
                 sel2.innerHTML = '<option value="">اختر صنفاً</option>';
+                if (sel3) sel3.innerHTML = '<option value="">اختر صنفاً</option>';
                 (data.items || []).forEach(item => {
                     const opt1 = document.createElement('option');
                     opt1.value = item.id;
@@ -2048,10 +2103,27 @@
                     sel1.appendChild(opt1);
                     const opt2 = opt1.cloneNode(true);
                     sel2.appendChild(opt2);
+                    if (sel3) sel3.appendChild(opt1.cloneNode(true));
                 });
             } catch (err) {
                 console.error(err);
             }
+        }
+
+        async function loadStockCard() {
+            const itemId = _val('sc-item');
+            if (!itemId) { showToast('اختر صنفاً أولاً', 'danger'); return; }
+            try {
+                const data = await fetchAPI(`/inventory/stock-card/${itemId}`);
+                const tb = document.getElementById('sc-table-body');
+                tb.innerHTML = '';
+                document.getElementById('sc-summary').innerHTML = `الصنف: <b>${(data.item || {}).sku || ''} - ${(data.item || {}).name_ar || ''}</b> — الرصيد الحالي: <b>${data.current_stock ?? '-'}</b>`;
+                (data.stock_card || []).forEach(m => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2">${m.movement_date ? new Date(m.movement_date).toLocaleDateString('ar-EG') : '-'}</td><td class="px-3 py-2">${m.movement_type || '-'}</td><td class="px-3 py-2">${m.qty_in ?? '-'}</td><td class="px-3 py-2">${m.qty_out ?? '-'}</td><td class="px-3 py-2 font-medium">${m.balance_qty ?? '-'}</td><td class="px-3 py-2">${Number(m.avg_cost || 0).toFixed(2)}</td><td class="px-3 py-2">${Number(m.balance_value || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+            } catch (e) { console.error(e); showToast('فشل تحميل كارت الصنف', 'danger'); }
         }
 
         async function loadMovements() {
@@ -2368,6 +2440,8 @@
         // ============================================
         // PDF EXPORT
         // ============================================
+        // PDF export now opens a clean Arabic printable document (browser dialog can save it as PDF).
+        // The old client-side jsPDF/helvetica path rendered Arabic garbled, so it was replaced.
         async function exportPDF() {
             try {
                 const [costSummary, inventory, items] = await Promise.all([
@@ -2375,60 +2449,27 @@
                     fetchAPI('/reports/inventory-value'),
                     fetchAPI('/items')
                 ]);
-
-                const { jsPDF } = window.jspdf;
-                const doc = new jsPDF({
-                    orientation: 'p',
-                    unit: 'mm',
-                    format: 'a4',
-                    putOnlyUsedFonts: true
-                });
-
-                // Register Arabic font (using standard font with RTL support via manual handling)
-                doc.setFont('helvetica');
-
-                // Title
-                doc.setFontSize(20);
-                doc.setTextColor(2, 132, 199);
-                doc.text('تقرير نظام Z Cust Man ERP', 15, 20);
-
-                doc.setFontSize(12);
-                doc.setTextColor(100, 100, 100);
-                doc.text('التاريخ: ' + new Date().toLocaleDateString('ar-SA'), 15, 30);
-                doc.text('إجمالي التكاليف: ' + (costSummary.grand_total || 0).toFixed(2) + ' ' + CURR.symbol, 15, 38);
-                doc.text('قيمة المخزون: ' + (inventory.total_value || 0).toFixed(2) + ' ' + CURR.symbol, 15, 46);
-                doc.text('عدد الأصناف: ' + (items.items?.length || 0), 15, 54);
-
-                // Cost Summary Table
-                doc.setFontSize(14);
-                doc.setTextColor(30, 30, 30);
-                doc.text('تفصيل التكاليف حسب الحساب:', 15, 70);
-
-                let y = 80;
-                costSummary.summary.forEach(s => {
-                    doc.text(s.account_name + ': ' + parseFloat(s.total_amount || 0).toFixed(2) + ' ' + CURR.symbol, 15, y);
-                    y += 7;
-                });
-
-                y += 10;
-                doc.text('قيمة المخزون حسب الصنف:', 15, y);
-                y += 7;
-                inventory.inventory.slice(0, 10).forEach(item => {
-                    doc.text(item.name_ar + ': ' + parseFloat(item.total_value || 0).toFixed(2) + ' ' + CURR.symbol, 15, y);
-                    y += 7;
-                });
-
-                const fileName = 'تقرير_Z_Cust_Man_' + new Date().toISOString().slice(0, 10) + '.pdf';
-                doc.save(fileName);
-                showToast('تم تصدير التقرير إلى PDF');
+                const sym = (typeof CURR !== 'undefined' && CURR) ? (CURR.symbol || CURR.code || '') : '';
+                let html = '<table><tbody>' +
+                    '<tr><th>إجمالي التكاليف</th><td><b>' + Number(costSummary.grand_total || 0).toFixed(2) + ' ' + sym + '</b></td></tr>' +
+                    '<tr><th>قيمة المخزون</th><td><b>' + Number(inventory.total_value || 0).toFixed(2) + ' ' + sym + '</b></td></tr>' +
+                    '<tr><th>عدد الأصناف</th><td>' + ((items.items || []).length) + '</td></tr></tbody></table>';
+                html += '<h3>تفصيل التكاليف حسب الحساب</h3><table><thead><tr><th>الحساب</th><th>النوع</th><th>الإجمالي (' + sym + ')</th><th>عدد القيود</th></tr></thead><tbody>';
+                (costSummary.summary || []).forEach(s => { html += '<tr><td>' + (s.account_name || '-') + '</td><td>' + (s.account_type || '-') + '</td><td>' + Number(s.total_amount || 0).toFixed(2) + '</td><td>' + (s.entry_count ?? '-') + '</td></tr>'; });
+                html += '</tbody></table>';
+                html += '<h3>قيمة المخزون حسب الصنف</h3><table><thead><tr><th>كود الصنف</th><th>الصنف</th><th>الرصيد</th><th>التكلفة (' + sym + ')</th><th>القيمة (' + sym + ')</th></tr></thead><tbody>';
+                (inventory.inventory || []).forEach(item => { html += '<tr><td>' + (item.sku || '-') + '</td><td>' + (item.name_ar || '-') + '</td><td>' + (item.current_stock ?? '-') + '</td><td>' + Number(item.current_cost || 0).toFixed(2) + '</td><td>' + Number(item.total_value || 0).toFixed(2) + '</td></tr>'; });
+                html += '</tbody></table>';
+                _printDoc('تقرير نظام Z Cust Man ERP', html);
+                showToast('اختر «حفظ كـ PDF» من نافذة الطباعة لحفظ التقرير');
             } catch (err) {
                 console.error(err);
-                showToast('فشل في تصدير PDF', 'danger');
+                showToast('فشل في تحضير التقرير للطباعة', 'danger');
             }
         }
 
         function printReports() {
-            window.print();
+            exportPDF();
         }
 
         // ============================================
@@ -2572,7 +2613,7 @@
                     tr.innerHTML = `<td class="px-4 py-3 font-medium">${pr.pr_number}</td><td class="px-4 py-3">${pr.center_name || '-'}</td>
                         <td class="px-4 py-3"><span class="badge ${pr.status === 'approved' ? 'badge-success' : 'badge-warning'}">${pr.status}</span></td>
                         <td class="px-4 py-3">${(pr.food_total || 0).toFixed(2)}</td><td class="px-4 py-3">${(pr.general_total || 0).toFixed(2)}</td>
-                        <td class="px-4 py-3">${pending ? `<button onclick="approvePR(${pr.id})" class="bg-brand-600 text-white px-3 py-1 rounded-lg text-sm">اعتماد الخطوة التالية</button>` : '-'}</td>`;
+                        <td class="px-4 py-3"><div class="flex flex-wrap gap-1">${pending ? `<button onclick="approvePR(${pr.id})" class="bg-brand-600 text-white px-3 py-1 rounded-lg text-sm">اعتماد الخطوة التالية</button>` : ''}<button onclick="downloadExport('purchase-requisition',{id:${pr.id}})" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded-lg text-sm" title="سحب ملف Excel لإرساله"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button><button onclick="printPR(${pr.id})" class="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1 rounded-lg text-sm" title="طباعة الطلب أو حفظه PDF"><i class="fa-solid fa-print mr-1"></i> طباعة / PDF</button></div></td>`;
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
@@ -2801,17 +2842,96 @@
             } catch (e) { showToast('سجل المراجعة متاح للإدارة ومراقب التكاليف فقط', 'danger'); }
         }
 
-        async function downloadExport(kind) {
+        function _val(id) { const el = document.getElementById(id); return el ? (el.value || '') : ''; }
+
+        async function downloadExport(kind, params) {
             try {
-                const resp = await fetch(`${API}/export/${kind}.xlsx`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
+                let qs = '';
+                if (params && typeof params === 'object') {
+                    const clean = {};
+                    Object.keys(params).forEach(k => { if (params[k] !== '' && params[k] != null) clean[k] = params[k]; });
+                    const s = new URLSearchParams(clean).toString();
+                    if (s) qs = '?' + s;
+                }
+                const resp = await fetch(`${API}/export/${kind}.xlsx${qs}`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
                 if (!resp.ok) throw new Error('export failed');
                 const blob = await resp.blob();
+                let fname = kind + '.xlsx';
+                const cd = resp.headers.get('Content-Disposition') || '';
+                const m = cd.match(/filename="?([^"]+)"?/);
+                if (m) fname = m[1];
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
-                a.href = url; a.download = kind + '.xlsx'; a.click();
+                a.href = url; a.download = fname; a.click();
                 setTimeout(() => URL.revokeObjectURL(url), 2000);
-                showToast('تم تنزيل ملف Excel');
+                showToast('تم تنزيل ملف Excel: ' + fname);
             } catch (e) { showToast('فشل تصدير Excel', 'danger'); }
+        }
+
+        // ---- Clean printable document (Arabic-safe; user can print or save as PDF from the dialog) ----
+        function _printDoc(title, bodyHtml) {
+            const w = window.open('', '_blank');
+            if (!w) { showToast('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى', 'danger'); return; }
+            const curr = (typeof CURR !== 'undefined' && CURR) ? ((CURR.name || '') + ' ' + (CURR.symbol || '')).trim() : '';
+            const company = window._companyName || 'Z Cust Man ERP';
+            w.document.write(
+                '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + title + '</title>' +
+                '<style>body{font-family:Tahoma,Arial,sans-serif;margin:18px;color:#111}' +
+                '.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0284c7;padding-bottom:10px;margin-bottom:14px}' +
+                'h1{font-size:19px;margin:0;color:#0369a1}h2{font-size:16px;margin:4px 0 0}.meta{font-size:12px;text-align:left;color:#444;white-space:nowrap}' +
+                'table{border-collapse:collapse;width:100%;font-size:12.5px;margin:10px 0}' +
+                'th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}th{background:#f1f5f9}' +
+                '.badge{border:1px solid #94a3b8;border-radius:10px;padding:1px 8px;font-size:11px}' +
+                'button{display:none!important}.foot{margin-top:18px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px}</style></head><body>' +
+                '<div class="head"><div><h1>' + company + '</h1><h2>' + title + '</h2></div>' +
+                '<div class="meta">التاريخ: ' + new Date().toLocaleString('ar-EG') + (curr ? '<br>العملة: ' + curr : '') + '</div></div>' +
+                bodyHtml +
+                '<div class="foot">Z Cust Man ERP — ' + company + '</div>' +
+                '<script>window.onload=function(){setTimeout(function(){window.print();},350);};<\/script>' +
+                '</body></html>');
+            w.document.close();
+        }
+
+        function printElements(title, ids) {
+            let html = '';
+            (ids || []).forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (el.tagName === 'TBODY') { const t = el.closest('table'); if (t) html += t.outerHTML; }
+                else html += el.innerHTML;
+            });
+            if (!html.trim()) { showToast('اعرض التقرير أولاً ثم اطبع', 'danger'); return; }
+            _printDoc(title, html);
+        }
+
+        async function printPR(prId) {
+            try {
+                const data = await fetchAPI('/purchase-requisitions');
+                const pr = (data.purchase_requisitions || []).find(x => String(x.id) === String(prId));
+                if (!pr) { showToast('طلب الشراء غير موجود', 'danger'); return; }
+                const cur = (typeof CURR !== 'undefined' && CURR && (CURR.symbol || CURR.code)) ? (CURR.symbol || CURR.code) : '';
+                let html = '<table><tbody>' +
+                    '<tr><th>رقم الطلب</th><td>' + (pr.pr_number || '-') + '</td><th>الحالة</th><td>' + (pr.status || '-') + '</td></tr>' +
+                    '<tr><th>المستفيد</th><td>' + (pr.center_name || '-') + '</td><th>مقدّم الطلب</th><td>' + (pr.requested_by || '-') + '</td></tr>' +
+                    '<tr><th>تاريخ الطلب</th><td>' + (pr.created_at ? new Date(pr.created_at).toLocaleString('ar-EG') : '-') + '</td><th>ملاحظات</th><td>' + (pr.notes || '-') + '</td></tr>' +
+                    '</tbody></table>';
+                html += '<table><thead><tr><th>م</th><th>الصنف</th><th>الوحدة</th><th>الرصيد الحالي</th><th>الكمية المطلوبة</th><th>السعر التقديري (' + cur + ')</th><th>الإجمالي (' + cur + ')</th><th>النوع</th></tr></thead><tbody>';
+                (pr.items || []).forEach((it, i) => {
+                    html += '<tr><td>' + (i + 1) + '</td><td>' + (it.item_name || '-') + '</td><td>' + (it.uom || '-') + '</td><td>' + (it.current_stock ?? '-') + '</td><td>' + (it.quantity ?? '-') + '</td><td>' + Number(it.estimated_price || 0).toFixed(2) + '</td><td>' + Number(it.total_price || 0).toFixed(2) + '</td><td>' + (it.execution_type || '-') + '</td></tr>';
+                });
+                html += '</tbody></table>';
+                html += '<table><tbody>' +
+                    '<tr><th>إجمالي أغذية</th><td>' + Number(pr.food_total || 0).toFixed(2) + ' ' + cur + '</td></tr>' +
+                    '<tr><th>إجمالي عمومي</th><td>' + Number(pr.general_total || 0).toFixed(2) + ' ' + cur + '</td></tr>' +
+                    '<tr><th>الإجمالي العام</th><td><b>' + (Number(pr.food_total || 0) + Number(pr.general_total || 0)).toFixed(2) + ' ' + cur + '</b></td></tr>' +
+                    '</tbody></table>';
+                if ((pr.approvals || []).length) {
+                    html += '<h3>سجل الاعتمادات</h3><table><thead><tr><th>الخطوة</th><th>الإجراء</th><th>المستخدم</th><th>الدور</th><th>التاريخ</th><th>ملاحظة</th></tr></thead><tbody>';
+                    pr.approvals.forEach(a => { html += '<tr><td>' + (a.step || '-') + '</td><td>' + (a.action || '-') + '</td><td>' + (a.username || '-') + '</td><td>' + (a.role || '-') + '</td><td>' + (a.created_at ? new Date(a.created_at).toLocaleString('ar-EG') : '-') + '</td><td>' + (a.note || '-') + '</td></tr>'; });
+                    html += '</tbody></table>';
+                }
+                _printDoc('طلب شراء ' + (pr.pr_number || ''), html);
+            } catch (e) { console.error(e); showToast('فشل تحضير طلب الشراء للطباعة', 'danger'); }
         }
 
         async function importPreview() {
@@ -3229,16 +3349,7 @@
 
         async function downloadVATExcel() {
             const period = document.getElementById('vat-period')?.value.trim() || new Date().toISOString().slice(0, 7);
-            try {
-                const resp = await fetch(`${API}/export/vat.xlsx?period=${period}`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
-                if (!resp.ok) throw new Error('export failed');
-                const blob = await resp.blob();
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url; a.download = `vat-${period}.xlsx`; a.click();
-                setTimeout(() => URL.revokeObjectURL(url), 2000);
-                showToast('تم تنزيل تقرير الضريبة');
-            } catch (e) { showToast('فشل تصدير تقرير الضريبة', 'danger'); }
+            downloadExport('vat', { period: period });
         }
 
         async function loadDepreciationReport() {

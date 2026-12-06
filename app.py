@@ -2310,7 +2310,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.5'
+        'version': '3.4.6'
     })
 
 # ============================================================
@@ -3506,21 +3506,43 @@ def stock_card(current_user, item_id):
 # ============================================================
 # TOURISM: EXCEL IMPORT / EXPORT
 # ============================================================
-def _xlsx_response(rows, filename):
+def _clean_cell(v):
+    # openpyxl cannot write Decimal/datetime objects (PostgreSQL returns them) - normalize to float/str
+    from decimal import Decimal as _Dec
+    if isinstance(v, _Dec):
+        return float(v)
+    if isinstance(v, (datetime.datetime, datetime.date)):
+        return str(v)
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False, default=str)
+    return v
+
+def _xlsx_response(rows, filename, headers=None):
     from openpyxl import Workbook
     wb = Workbook()
     ws = wb.active
     ws.title = "Sheet1"
-    if rows:
-        headers = list(rows[0].keys())
-        ws.append(headers)
+    headers = headers or (list(rows[0].keys()) if rows else [])
+    if headers:
+        ws.append(list(headers))
         for r in rows:
-            ws.append([r.get(h) for h in headers])
+            ws.append([_clean_cell(r.get(h)) for h in headers])
+    elif not rows:
+        ws.append(['لا توجد بيانات'])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name=filename,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+def _call_view_json(view, current_user):
+    """Call an existing report view (unwrapped from token_required) and return its JSON dict."""
+    fn = getattr(view, '__wrapped__', view)
+    resp = fn(current_user)
+    try:
+        return resp.get_json() or {}
+    except Exception:
+        return {}
 
 @app.route('/api/export/items.xlsx', methods=['GET'])
 @token_required
@@ -3594,6 +3616,242 @@ def export_flash_xlsx(current_user):
         a['cost'] += float((tc_row or {}).get('tc') or 0)
     cursor.close()
     return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx')
+
+# ============================================================
+# v3.4.6: EXPORT CENTER — every report/screen can be pulled as Excel,
+# and a single purchase requisition can be pulled as a sendable document.
+# ============================================================
+@app.route('/api/export/purchase-requisition.xlsx', methods=['GET'])
+@token_required
+def export_purchase_requisition_xlsx(current_user):
+    """Sendable PR document: header info + item lines + totals, approvals on sheet 2."""
+    pr_id = request.args.get('id')
+    if not pr_id:
+        return jsonify({'success': False, 'message': 'id required'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"""SELECT pr.*, cc.name_ar AS center_name FROM purchase_requisitions pr
+        LEFT JOIN cost_centers cc ON pr.beneficiary_center_id = cc.id
+        WHERE pr.id = {p} AND pr.company_id = {p}""", (int(pr_id), current_user['company_id']))
+    pr = dict_fetchone(cursor, db_type)
+    if not pr:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'Purchase requisition not found'}), 404
+    cursor.execute(f"SELECT name_ar FROM companies WHERE id = {p}", (current_user['company_id'],))
+    _crow = dict_fetchone(cursor, db_type) or {}
+    _settings = get_company_settings(cursor, db_type, current_user['company_id'])
+    curr_label = _settings.get('currency_symbol') or _settings.get('base_currency') or ''
+    cursor.execute(f"""SELECT pi.*, i.sku AS sku FROM pr_items pi LEFT JOIN items i ON i.id = pi.item_id
+        WHERE pi.pr_id = {p} ORDER BY pi.id""", (pr['id'],))
+    lines = dict_fetchall(cursor, db_type)
+    cursor.execute(f"SELECT * FROM pr_approvals WHERE pr_id = {p} ORDER BY id", (pr['id'],))
+    approvals = dict_fetchall(cursor, db_type)
+    cursor.close()
+    food_total = round(sum(float(l['total_price'] or 0) for l in lines if l.get('execution_type') == 'food'), 2)
+    general_total = round(sum(float(l['total_price'] or 0) for l in lines if l.get('execution_type') != 'food'), 2)
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "طلب الشراء"
+    ws.sheet_view.rightToLeft = True
+    bold = Font(bold=True, size=13)
+    ws['A1'] = _crow.get('name_ar') or 'Z Cust Man ERP'; ws['A1'].font = Font(bold=True, size=16)
+    ws['A2'] = 'طلب شراء (Purchase Requisition)'; ws['A2'].font = bold
+    info = [
+        ('رقم الطلب', pr.get('pr_number')),
+        ('المستفيد', pr.get('center_name') or '-'),
+        ('الحالة', pr.get('status')),
+        ('مقدّم الطلب', pr.get('requested_by') or '-'),
+        ('تاريخ الطلب', str(pr.get('created_at') or '')[:19]),
+        ('ملاحظات', pr.get('notes') or '-'),
+    ]
+    r = 4
+    for label, val in info:
+        ws.cell(row=r, column=1, value=label).font = bold
+        ws.cell(row=r, column=2, value=_clean_cell(val))
+        r += 1
+    r += 1
+    headers = ['م', 'كود الصنف', 'الصنف', f'الكمية المطلوبة', 'الوحدة', 'الرصيد الحالي', f'السعر التقديري ({curr_label})', f'الإجمالي ({curr_label})', 'النوع']
+    for c, h in enumerate(headers, start=1):
+        cell = ws.cell(row=r, column=c, value=h)
+        cell.font = bold
+        cell.alignment = Alignment(horizontal='center')
+    r += 1
+    for i, l in enumerate(lines, start=1):
+        ws.cell(row=r, column=1, value=i)
+        ws.cell(row=r, column=2, value=l.get('sku') or '')
+        ws.cell(row=r, column=3, value=l.get('item_name') or '')
+        ws.cell(row=r, column=4, value=float(l.get('quantity') or 0))
+        ws.cell(row=r, column=5, value=l.get('uom') or '')
+        ws.cell(row=r, column=6, value=float(l.get('current_stock') or 0))
+        ws.cell(row=r, column=7, value=float(l.get('estimated_price') or 0))
+        ws.cell(row=r, column=8, value=float(l.get('total_price') or 0))
+        ws.cell(row=r, column=9, value=l.get('execution_type') or '')
+        r += 1
+    r += 1
+    for label, val in [('إجمالي أغذية', food_total), ('إجمالي عمومي', general_total), ('الإجمالي العام', round(food_total + general_total, 2))]:
+        ws.cell(row=r, column=7, value=label).font = bold
+        ws.cell(row=r, column=8, value=val).font = bold
+        r += 1
+    for col, w in zip('ABCDEFGHI', [6, 14, 34, 16, 10, 15, 20, 18, 12]):
+        ws.column_dimensions[col].width = w
+    ws2 = wb.create_sheet("الاعتمادات")
+    ws2.sheet_view.rightToLeft = True
+    ws2.append(['رقم الطلب', pr.get('pr_number')])
+    ws2.append([])
+    ws2.append(['الخطوة', 'الإجراء', 'المستخدم', 'الدور', 'التاريخ', 'ملاحظة'])
+    for c in range(1, 7):
+        ws2.cell(row=3, column=c).font = bold
+    for a in approvals:
+        ws2.append([a.get('step'), a.get('action'), a.get('username'), a.get('role'), str(a.get('created_at') or '')[:19], a.get('note') or ''])
+    for col, w in zip('ABCDEF', [18, 14, 18, 18, 22, 34]):
+        ws2.column_dimensions[col].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"PR-{pr.get('pr_number') or pr['id']}.xlsx",
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+@app.route('/api/export/purchase-requisitions.xlsx', methods=['GET'])
+@token_required
+def export_purchase_requisitions_xlsx(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"""SELECT pr.pr_number, pr.status, pr.requested_by, pr.created_at, cc.name_ar AS center_name,
+        pi.item_name, i.sku, pi.uom, pi.current_stock, pi.quantity, pi.estimated_price, pi.total_price, pi.execution_type
+        FROM purchase_requisitions pr
+        LEFT JOIN cost_centers cc ON pr.beneficiary_center_id = cc.id
+        LEFT JOIN pr_items pi ON pi.pr_id = pr.id
+        LEFT JOIN items i ON i.id = pi.item_id
+        WHERE pr.company_id = {p} ORDER BY pr.id DESC, pi.id""", (current_user['company_id'],))
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    out = [{'pr_number': r.get('pr_number'), 'المستفيد': r.get('center_name'), 'الحالة': r.get('status'),
+            'مقدّم الطلب': r.get('requested_by'), 'تاريخ الطلب': str(r.get('created_at') or '')[:19],
+            'كود الصنف': r.get('sku'), 'الصنف': r.get('item_name'), 'الوحدة': r.get('uom'),
+            'الرصيد الحالي': float(r.get('current_stock') or 0), 'الكمية المطلوبة': float(r.get('quantity') or 0),
+            'السعر التقديري': float(r.get('estimated_price') or 0), 'الإجمالي': float(r.get('total_price') or 0),
+            'النوع': r.get('execution_type')} for r in rows]
+    return _xlsx_response(out, 'purchase-requisitions.xlsx')
+
+@app.route('/api/export/departmental-pl.xlsx', methods=['GET'])
+@token_required
+def export_departmental_pl_xlsx(current_user):
+    data = _call_view_json(departmental_pl, current_user)
+    rows = [{'المركز': r.get('center_name'), 'الإيراد': r.get('revenue'), 'التكاليف المباشرة + COGS': r.get('direct_costs'),
+             'ضيافة/عاملين': r.get('complimentary_staff_cost'), 'هالك': r.get('spoilage_cost'),
+             'المُحمّل': r.get('allocated_overhead'), 'صافي الربح': r.get('net_profit')} for r in data.get('departmental_pl', [])]
+    return _xlsx_response(rows, 'departmental-pl.xlsx')
+
+@app.route('/api/export/cpor.xlsx', methods=['GET'])
+@token_required
+def export_cpor_xlsx(current_user):
+    data = _call_view_json(cpor_report, current_user)
+    rows = [{'المركز': r.get('center_name'), 'ليالي مشغولة': r.get('occupied_nights'), 'تكاليف مباشرة': r.get('direct_costs'),
+             'تكاليف صرف مخزون': r.get('issue_costs'), 'إجمالي التكلفة': r.get('total_cost'), 'CPOR': r.get('cpor')} for r in data.get('cpor', [])]
+    return _xlsx_response(rows, 'cpor.xlsx')
+
+@app.route('/api/export/variance.xlsx', methods=['GET'])
+@token_required
+def export_variance_xlsx(current_user):
+    data = _call_view_json(variance_report, current_user)
+    rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('item_name'), 'نظري': r.get('theoretical_qty'),
+             'فعلي': r.get('actual_qty'), 'فرق الكمية': r.get('variance_qty'), 'فرق القيمة': r.get('variance_value'),
+             'جرد فعلي': r.get('physical_qty'), 'رصيد دفتري': r.get('book_stock')} for r in data.get('variance', [])]
+    return _xlsx_response(rows, 'variance.xlsx')
+
+@app.route('/api/export/trial-balance.xlsx', methods=['GET'])
+@token_required
+def export_trial_balance_xlsx(current_user):
+    data = _call_view_json(trial_balance, current_user)
+    rows = [{'الكود': r.get('code'), 'الحساب': r.get('name_ar'), 'النوع': r.get('account_type'),
+             'إجمالي مدين': float(r.get('total_debit') or 0), 'إجمالي دائن': float(r.get('total_credit') or 0),
+             'رصيد مدين': r.get('balance_debit'), 'رصيد دائن': r.get('balance_credit')} for r in data.get('trial_balance', [])]
+    return _xlsx_response(rows, 'trial-balance.xlsx')
+
+@app.route('/api/export/balance-sheet.xlsx', methods=['GET'])
+@token_required
+def export_balance_sheet_xlsx(current_user):
+    data = _call_view_json(balance_sheet, current_user)
+    rows = []
+    for atype, items in (data.get('sections') or {}).items():
+        for it in items:
+            rows.append({'النوع': atype, 'الكود': it.get('code'), 'الحساب': it.get('name_ar'), 'المبلغ': it.get('balance')})
+    for label, key in [('إجمالي الأصول', 'asset'), ('إجمالي الالتزامات', 'liability'), ('حقوق الملكية', 'equity'),
+                       ('الإيرادات', 'income'), ('المصروفات', 'expense')]:
+        rows.append({'النوع': 'إجمالي', 'الكود': '', 'الحساب': label, 'المبلغ': (data.get('totals') or {}).get(key)})
+    rows.append({'النوع': 'إجمالي', 'الكود': '', 'الحساب': 'ربح الفترة الحالي', 'المبلغ': data.get('current_profit')})
+    rows.append({'النوع': 'إجمالي', 'الكود': '', 'الحساب': 'إجمالي الأصول', 'المبلغ': data.get('assets_total')})
+    rows.append({'النوع': 'إجمالي', 'الكود': '', 'الحساب': 'إجمالي الالتزامات وحقوق الملكية والربح', 'المبلغ': data.get('liabilities_equity_profit_total')})
+    return _xlsx_response(rows, 'balance-sheet.xlsx')
+
+@app.route('/api/export/cash-flow.xlsx', methods=['GET'])
+@token_required
+def export_cash_flow_xlsx(current_user):
+    data = _call_view_json(cash_flow, current_user)
+    rows = [{'البند': k, 'المبلغ': v} for k, v in [
+        ('الرصيد الافتتاحي', data.get('opening_cash')), ('التشغيل', data.get('operating')),
+        ('الاستثمار', data.get('investing')), ('التمويل', data.get('financing')),
+        ('صافي التغير', data.get('net_change')), ('الرصيد الختامي', data.get('closing_cash'))]]
+    return _xlsx_response(rows, 'cash-flow.xlsx')
+
+@app.route('/api/export/cost-summary.xlsx', methods=['GET'])
+@token_required
+def export_cost_summary_xlsx(current_user):
+    data = _call_view_json(cost_summary_report, current_user)
+    rows = [{'الحساب': r.get('account_name'), 'النوع': r.get('account_type'),
+             'الإجمالي': float(r.get('total_amount') or 0), 'عدد القيود': r.get('entry_count')} for r in data.get('summary', [])]
+    return _xlsx_response(rows, 'cost-summary.xlsx')
+
+@app.route('/api/export/inventory-value.xlsx', methods=['GET'])
+@token_required
+def export_inventory_value_xlsx(current_user):
+    data = _call_view_json(inventory_value_report, current_user)
+    rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('name_ar'), 'الرصيد': float(r.get('current_stock') or 0),
+             'التكلفة الحالية': float(r.get('current_cost') or 0), 'القيمة': float(r.get('total_value') or 0)} for r in data.get('inventory', [])]
+    return _xlsx_response(rows, 'inventory-value.xlsx')
+
+@app.route('/api/export/depreciation.xlsx', methods=['GET'])
+@token_required
+def export_depreciation_xlsx(current_user):
+    data = _call_view_json(depreciation_report, current_user)
+    rows = [{'كود الأصل': r.get('asset_code'), 'الأصل': r.get('name_ar'), 'التكلفة': r.get('purchase_cost'),
+             'القسط الشهري': r.get('monthly'), 'المُرحّل': r.get('posted'), 'المتبقي ترحيله': r.get('pending'),
+             'القيمة الدفترية': r.get('book_value')} for r in data.get('depreciation', [])]
+    return _xlsx_response(rows, 'depreciation.xlsx')
+
+@app.route('/api/export/receivables.xlsx', methods=['GET'])
+@token_required
+def export_receivables_xlsx(current_user):
+    data = _call_view_json(receivables_report, current_user)
+    rows = [{'العميل': r.get('customer_name'), 'المُحمّل': r.get('charged'), 'المحصّل': r.get('paid'),
+             'المتبقي': r.get('outstanding')} for r in data.get('receivables', [])]
+    return _xlsx_response(rows, 'receivables.xlsx')
+
+@app.route('/api/export/payables.xlsx', methods=['GET'])
+@token_required
+def export_payables_xlsx(current_user):
+    data = _call_view_json(payables_report, current_user)
+    rows = [{'المورد': r.get('supplier'), 'مشتريات': r.get('purchases_gross'), 'مدفوع': r.get('paid'),
+             'المتبقي': r.get('outstanding')} for r in data.get('payables', [])]
+    return _xlsx_response(rows, 'payables.xlsx')
+
+@app.route('/api/export/pos-sales.xlsx', methods=['GET'])
+@token_required
+def export_pos_sales_xlsx(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"""SELECT ps.*, cc.name_ar AS center_name FROM pos_sales ps
+        LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id
+        WHERE ps.company_id = {p} ORDER BY ps.id DESC""", (current_user['company_id'],))
+    sales = dict_fetchall(cursor, db_type)
+    rows = []
+    for s in sales:
+        cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
+        tc = dict_fetchone(cursor, db_type) or {}
+        rows.append({'رقم البيع': s.get('sale_number'), 'التاريخ': str(s.get('sale_date') or '')[:19],
+                     'المركز': s.get('center_name'), 'النوع': s.get('sale_type'), 'طريقة الدفع': s.get('payment_method'),
+                     'الإجمالي': float(s.get('total_amount') or 0), 'الصافي (بدون ضريبة)': round(_sale_net_amount(s), 2),
+                     'الضريبة': float(s.get('vat_amount') or 0), 'التكلفة': float(tc.get('tc') or 0)})
+    cursor.close()
+    return _xlsx_response(rows, 'pos-sales.xlsx')
 
 def _parse_tabular(upload):
     fname = (upload.filename or '').lower()
