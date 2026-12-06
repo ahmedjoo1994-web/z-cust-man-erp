@@ -4,6 +4,9 @@ __pycache__/
 *.db
 *.sqlite
 .env
+neon_migrate.env
+*.dump
+*.dump.enc
 venv/
 .venv/
 *.log

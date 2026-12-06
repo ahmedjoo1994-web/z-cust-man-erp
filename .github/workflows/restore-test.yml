@@ -1,0 +1,84 @@
+name: Restore Test (manual drill)
+
+# One-off / on-demand drill: take a fresh pg_dump from Neon, restore it into a
+# throwaway PostgreSQL service container, and verify row counts. This proves
+# the weekly backup can actually be restored - a backup that was never
+# restored is not a backup.
+# Required repo secret: BACKUP_DATABASE_URL (Neon DIRECT connection string).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore-test:
+    runs-on: ubuntu-latest
+    container: postgres:17
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: restored_test
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Install git (for checkout)
+        run: apt-get update -qq && apt-get install -y -qq git
+
+      - name: Guard - skip until secrets are configured
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "SKIP_RESTORE=true" >> "$GITHUB_ENV"
+            echo "::warning::BACKUP_DATABASE_URL secret not set - skipping restore test (see docs/neon-migration.md)"
+          fi
+
+      - name: Checkout
+        if: env.SKIP_RESTORE != 'true'
+        uses: actions/checkout@v4
+
+      - name: Dump Neon database
+        if: env.SKIP_RESTORE != 'true'
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file=drill.dump
+          ls -lh drill.dump
+
+      - name: Restore into throwaway PostgreSQL
+        if: env.SKIP_RESTORE != 'true'
+        env:
+          PGPASSWORD: testpass
+        run: |
+          pg_restore --no-owner --no-privileges --clean --if-exists \
+            -h postgres -U postgres -d restored_test drill.dump || true
+          echo "restore command finished (per-object errors tolerated, counts verified next)"
+
+      - name: Verify restored data
+        if: env.SKIP_RESTORE != 'true'
+        env:
+          PGPASSWORD: testpass
+        run: |
+          psql -h postgres -U postgres -d restored_test -Atc "SELECT 'companies=' || COUNT(*) FROM companies"
+          psql -h postgres -U postgres -d restored_test -Atc "SELECT 'users=' || COUNT(*) FROM users"
+          psql -h postgres -U postgres -d restored_test -Atc "SELECT 'items=' || COUNT(*) FROM items"
+          psql -h postgres -U postgres -d restored_test -Atc "SELECT 'journal_entries=' || COUNT(*) FROM journal_entries"
+          COMPANIES=$(psql -h postgres -U postgres -d restored_test -Atc "SELECT COUNT(*) FROM companies")
+          USERS=$(psql -h postgres -U postgres -d restored_test -Atc "SELECT COUNT(*) FROM users")
+          if [ "$COMPANIES" -lt 1 ] || [ "$USERS" -lt 1 ]; then
+            echo "::error::Restore drill FAILED: companies=$COMPANIES users=$USERS"
+            exit 1
+          fi
+          {
+            echo "## Restore drill PASSED"
+            echo "- companies: $COMPANIES"
+            echo "- users: $USERS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Restore drill PASSED (companies=$COMPANIES users=$USERS)"

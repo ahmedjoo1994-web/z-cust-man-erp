@@ -1,0 +1,71 @@
+name: Weekly DB Backup (Neon)
+
+# Weekly encrypted pg_dump of the Neon database, stored as a GitHub Actions
+# artifact (90-day retention, rolling weekly cadence = ~12 backups kept).
+# Required repo secrets (Settings -> Secrets -> Actions):
+#   BACKUP_DATABASE_URL        Neon DIRECT (unpooled) connection string
+#   BACKUP_ENCRYPTION_PASSPHRASE  strong passphrase chosen by the owner (keep a copy!)
+# Until the secrets exist the job exits cleanly with a warning.
+# See docs/neon-migration.md.
+
+on:
+  schedule:
+    - cron: '0 3 * * 1' # every Monday 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    container: postgres:17
+    steps:
+      - name: Install tools (git + openssl for checkout/encryption)
+        run: |
+          apt-get update -qq && apt-get install -y -qq git openssl
+
+      - name: Guard - skip until secrets are configured
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "SKIP_BACKUP=true" >> "$GITHUB_ENV"
+            echo "::warning::BACKUP_DATABASE_URL / BACKUP_ENCRYPTION_PASSPHRASE secrets not set - skipping backup (see docs/neon-migration.md)"
+          fi
+
+      - name: Checkout
+        if: env.SKIP_BACKUP != 'true'
+        uses: actions/checkout@v4
+
+      - name: Dump database (pg_dump custom format)
+        if: env.SKIP_BACKUP != 'true'
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file=backup.dump
+          ls -lh backup.dump
+
+      - name: Verify dump integrity (pg_restore --list)
+        if: env.SKIP_BACKUP != 'true'
+        run: pg_restore --list backup.dump > dump-manifest.txt && wc -l dump-manifest.txt
+
+      - name: Encrypt dump (AES-256-CBC, passphrase from secrets)
+        if: env.SKIP_BACKUP != 'true'
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          OUT="backup-$(date +%F).dump.enc"
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in backup.dump -out "$OUT"
+          echo "BACKUP_FILE=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+
+      - name: Upload encrypted backup artifact (90-day retention)
+        if: env.SKIP_BACKUP != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-backup
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90
+          if-no-files-found: error
