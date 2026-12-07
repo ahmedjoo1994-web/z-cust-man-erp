@@ -177,8 +177,22 @@ def get_last_insert_id(cursor, db_type):
 # ============================================================
 # JWT AUTHENTICATION DECORATORS
 # ============================================================
+def _subscription_blocked_response(info):
+    msgs = {
+        'trial_expired': 'انتهت الفترة التجريبية (45 يوم) لحساب شركتك. تواصل مع إدارة نظام Z Cust Man ERP لتفعيل الاشتراك المدفوع.',
+        'paid_expired': 'انتهى اشتراك شركتك المدفوع. تواصل مع إدارة النظام للتجديد.',
+        'suspended': 'تم إيقاف حساب شركتك من إدارة النظام. تواصل مع الدعم.',
+    }
+    return jsonify({'success': False, 'code': info.get('effective'),
+                    'message': msgs.get(info.get('effective'), 'اشتراك شركتك غير مفعّل حاليًا.')}), 403
+
 def token_required(f):
-    """Decorator to require valid JWT token"""
+    """Require a valid JWT + a currently active user + an accessible company.
+
+    Authorization claims in the token are NOT trusted after issuance: role,
+    company, active state, company suspension and subscription are re-read
+    from the database for every request. Login-time checks alone would leave
+    revoked/demoted users working with old tokens."""
     @wraps(f)
     def decorated(*args, **kwargs):
         token = None
@@ -205,6 +219,32 @@ def token_required(f):
             return jsonify({'success': False, 'message': 'Token has expired'}), 401
         except jwt.InvalidTokenError:
             return jsonify({'success': False, 'message': 'Invalid token'}), 401
+
+        # Live database verification (not cached JWT claims).
+        try:
+            conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+            cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (current_user['id'],))
+            user_row = dict_fetchone(cursor, db_type)
+            if not user_row or not bool(user_row.get('is_active')):
+                cursor.close()
+                return jsonify({'success': False, 'message': 'Invalid or inactive account'}), 401
+            current_user['id'] = user_row['id']
+            current_user['username'] = user_row.get('username') or current_user.get('username') or ''
+            current_user['role'] = user_row.get('role') or 'user'
+            current_user['company_id'] = user_row.get('company_id', current_user.get('company_id', 1))
+            if current_user.get('company_id') is not None:
+                cursor.execute(f"SELECT plan, trial_ends_at, paid_until, suspended FROM companies WHERE id = {p} LIMIT 1", (current_user['company_id'],))
+                comp = dict_fetchone(cursor, db_type)
+                if comp:
+                    info = _subscription_info(comp)
+                    if info['blocked']:
+                        cursor.close()
+                        return _subscription_blocked_response(info)
+            cursor.close()
+        except Exception:
+            try: cursor.close()
+            except Exception: pass
+            return jsonify({'success': False, 'message': 'Database connection failed'}), 503
         
         return f(current_user, *args, **kwargs)
     return decorated
@@ -1443,9 +1483,15 @@ def init_tourism_db(cursor, db_type, conn):
 # ============================================================
 @app.route('/api/auth/login', methods=['POST'])
 def login():
-    data = request.json
-    username = data.get('username')
-    password = data.get('password')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'username and password required'}), 400
+    username_raw = data.get('username')
+    password_raw = data.get('password')
+    if not isinstance(username_raw, str) or not isinstance(password_raw, str):
+        return jsonify({'success': False, 'message': 'username and password required'}), 400
+    username = username_raw.strip()
+    password = password_raw
     
     if not username or not password:
         return jsonify({'success': False, 'message': 'username and password required'}), 400
@@ -1486,7 +1532,7 @@ def login():
         except Exception as e2:
             import traceback
             traceback.print_exc()
-            return jsonify({'success': False, 'message': 'Database connection failed', 'error': str(e2)}), 503
+            return jsonify({'success': False, 'message': 'Database connection failed'}), 503
 
     if not user or not check_password_hash(user['password_hash'], password):
         return jsonify({'success': False, 'message': 'Invalid username or password'}), 401
@@ -1500,13 +1546,7 @@ def login():
         if _comp:
             _info = _subscription_info(_comp)
             if _info['blocked']:
-                _msgs = {
-                    'trial_expired': 'انتهت الفترة التجريبية (45 يوم) لحساب شركتك. تواصل مع إدارة نظام Z Cust Man ERP لتفعيل الاشتراك المدفوع.',
-                    'paid_expired': 'انتهى اشتراك شركتك المدفوع. تواصل مع إدارة النظام للتجديد.',
-                    'suspended': 'تم إيقاف حساب شركتك من إدارة النظام. تواصل مع الدعم.',
-                }
-                return jsonify({'success': False, 'code': _info['effective'],
-                                'message': _msgs.get(_info['effective'], 'اشتراك شركتك غير مفعّل حاليًا.')}), 403
+                return _subscription_blocked_response(_info)
     except Exception:
         pass
 
@@ -2456,7 +2496,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.18'
+        'version': '3.4.19'
     })
 
 # ============================================================
@@ -4881,13 +4921,17 @@ def get_presets_public():
 def register_public():
     # Self-registration = a brand-new, EMPTY company owned by this user (role: admin of their own company).
     # No items, no stock, no balances - only the standard structure (centers/stores/chart) is seeded.
-    data = request.json or {}
-    username = (data.get('username') or '').strip()
-    password = data.get('password') or ''
-    full_name = (data.get('full_name_ar') or '').strip()
-    facility_name = (data.get('company_name') or '').strip()
-    email = (data.get('email') or '').strip()
-    country_code = (data.get('country_code') or '').upper().strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'Facility/company name is required'}), 400
+    def _clean(v):
+        return v.strip() if isinstance(v, str) else ''
+    username = _clean(data.get('username'))
+    password = data.get('password') if isinstance(data.get('password'), str) else ''
+    full_name = _clean(data.get('full_name_ar'))
+    facility_name = _clean(data.get('company_name'))
+    email = _clean(data.get('email'))
+    country_code = _clean(data.get('country_code')).upper()
     if not facility_name:
         return jsonify({'success': False, 'message': 'Facility/company name is required'}), 400
     if not username or len(password) < 6:

@@ -442,6 +442,53 @@ check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not 
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
 
+# --- Login review regression checks (v3.4.19) ---
+check("registration email labeled required + placeholder corrected", "البريد الإلكتروني (مطلوب)" in _fe_src and "(اختياري)</label>\n                        <input id=\"reg-email\"" not in _fe_src)
+check("fetchAPI preserves auth + custom headers", "...options,\n                headers" in _fe_src)
+check("subscription expiry returns to login with reason", "subscriptionBlocked" in _fe_src and "logout(true);" in _fe_src and "blockedMessage" in _fe_src)
+
+# Malformed login requests must be clean JSON 400, never 415/500
+_r = c.post("/api/auth/login")
+check("login no JSON -> JSON 400", _r.status_code == 400 and (_r.get_json() or {}).get("success") is False, (_r.status_code, _r.get_data(as_text=True)[:120]))
+_r = c.post("/api/auth/login", data="not-json", content_type="application/json")
+check("login malformed JSON -> JSON 400", _r.status_code == 400 and (_r.get_json() or {}).get("success") is False, (_r.status_code, _r.get_data(as_text=True)[:120]))
+_r = c.post("/api/auth/login", json=[])
+check("login wrong JSON type -> JSON 400", _r.status_code == 400 and (_r.get_json() or {}).get("success") is False, (_r.status_code, _r.get_json()))
+_r = c.post("/api/auth/login", json={"username": "admin", "password": None})
+check("login invalid field types -> JSON 400", _r.status_code == 400, (_r.status_code, _r.get_json()))
+
+# Existing tokens are re-checked against current DB state
+_suffix = "loginsec"
+_r = c.post("/api/auth/register-public", json={"company_name": "شركة فحص الدخول", "full_name_ar": "مالك الدخول",
+             "username": _suffix, "password": "secret123", "email": "loginsec@test.com", "country_code": "EG"})
+assert _r.get_json().get("success") is True, _r.get_json()
+_login_company = _r.get_json()["company_id"]
+_login_user = _r.get_json()["user"]["id"]
+_login_tok = _r.get_json()["token"]
+LH = {"Authorization": "Bearer " + _login_tok}
+check("fresh registered user can use token", c.get("/api/items", headers=LH).status_code == 200)
+
+_db_file = tmp / "erp_taklif.db"
+def _login_sql(stmt, params=()):
+    _conn = sqlite3.connect(_db_file); _conn.execute(stmt, params); _conn.commit(); _conn.close()
+
+import sqlite3
+_login_sql("UPDATE users SET is_active = 0 WHERE id = ?", (_login_user,))
+check("inactive user's existing token blocked", c.get("/api/items", headers=LH).status_code == 401)
+check("inactive user cannot login again", c.post("/api/auth/login", json={"username": _suffix, "password": "secret123"}).status_code == 401)
+_login_sql("UPDATE users SET is_active = 1 WHERE id = ?", (_login_user,))
+check("re-activated user can login again", c.post("/api/auth/login", json={"username": _suffix, "password": "secret123"}).status_code == 200)
+
+_login_sql("UPDATE users SET role = 'user' WHERE id = ?", (_login_user,))
+check("demoted role takes effect immediately", c.get("/api/users", headers=LH).status_code == 403)
+_login_sql("UPDATE users SET role = 'admin' WHERE id = ?", (_login_user,))
+check("restored role takes effect immediately", c.get("/api/users", headers=LH).status_code == 200)
+
+_login_sql("UPDATE companies SET suspended = 1 WHERE id = ?", (_login_company,))
+check("suspended company existing token blocked", c.get("/api/items", headers=LH).status_code == 403)
+check("suspended company re-login blocked", c.post("/api/auth/login", json={"username": _suffix, "password": "secret123"}).status_code == 403)
+_login_sql("UPDATE companies SET suspended = 0 WHERE id = ?", (_login_company,))
+
 print()
 if fails:
     print("FAILURES:", fails)

@@ -202,7 +202,7 @@
                         <input id="reg-password" type="password" required minlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني (اختياري)</label>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني (مطلوب)</label>
                         <input id="reg-email" type="email" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="بريدك الإلكتروني - هو عنوان ملكية حسابك">
                     </div>
                     <div>
@@ -1843,14 +1843,14 @@
             }
         });
 
-        function logout() {
+        function logout(silent) {
             currentToken = null;
             localStorage.removeItem('erp_token');
             // Clear charts
             Object.values(charts).forEach(c => c.destroy());
             charts = {};
             checkAuth();
-            showToast('تم تسجيل الخروج');
+            if (!silent) showToast('تم تسجيل الخروج');
         }
 
         // ============================================
@@ -1866,8 +1866,8 @@
             }
 
             const res = await fetch(`${API}${endpoint}`, {
-                headers,
-                ...options
+                ...options,
+                headers
             });
 
             const raw = await res.text();
@@ -1881,6 +1881,13 @@
             if (res.status === 401 && !endpoint.includes('/auth/login')) {
                 logout();
                 throw new Error('Unauthorized');
+            }
+            const subscriptionBlocked = res.status === 403 && data && ['trial_expired', 'paid_expired', 'suspended'].includes(data.code);
+            if (subscriptionBlocked) {
+                const blockedMessage = data.message || 'اشتراك شركتك غير مفعّل حاليًا';
+                logout(true);
+                showToast(blockedMessage, 'danger');
+                throw new Error('Subscription blocked');
             }
 
             return data;
