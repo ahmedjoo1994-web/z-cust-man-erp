@@ -2,8 +2,8 @@ name: Keep Z Cust Man ERP Awake
 
 on:
   schedule:
-    # Ping every 5 minutes so the free Render service never spins down (15-min idle limit)
-    - cron: "*/5 * * * *"
+    # Ping every 10 minutes so the free Render service never spins down (15-min idle limit)
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 jobs:
@@ -15,3 +15,4 @@ jobs:
         run: |
           curl -fsS https://z-cust-man-erp.onrender.com/api/health || true
           curl -fsS https://z-cust-man-erp.onrender.com/api/ping-db || true
+          curl -fsS https://z-cust-man-erp.onrender.com/ >/dev/null || true

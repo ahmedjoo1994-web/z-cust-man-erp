@@ -372,6 +372,18 @@ check("test-email UI present", "plat-test-email-to" in _fe_src)
 check("brevo https transport present (Render blocks SMTP ports)", "api.brevo.com" in (ROOT / "app.py").read_text(encoding="utf-8"))
 del os.environ["CRON_SECRET"]
 
+# v3.4.18 review fixes
+check("danger toast uses red X not green check", "fa-circle-xmark text-red-500" in _fe_src)
+check("PL clears stale + shows loading + spoilage totals", "جارٍ التحميل..." in _fe_src and "spoilage_total" in _fe_src and "spoilage_not_in_profit_centers" in _fe_src)
+check("flash auto opens current day", "loadFlash(true)" in _fe_src)
+check("customer save waits for meta ready", 'id="cust-save-btn" type="submit" disabled' in _fe_src and "_metaOk" in _fe_src)
+_r = c.post("/api/goods-receipts", json={"supplier_name": "ZERO-S", "store_id": MAIN, "vat_treatment": "exempt",
+             "items": [{"item_id": excl_id, "quantity_purchase": 0, "unit_cost_purchase": 100}]}, headers=H("storekeeper"))
+check("GRN rejects zero quantity server-side", _r.status_code == 400 and "Quantity must be positive" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/goods-receipts", json={"supplier_name": "ZERO-S", "store_id": MAIN, "vat_treatment": "exempt",
+             "items": [{"item_id": excl_id, "quantity_purchase": -1, "unit_cost_purchase": 100}]}, headers=H("storekeeper"))
+check("GRN rejects negative quantity server-side", _r.status_code == 400 and "Quantity must be positive" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
              "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})

@@ -2456,7 +2456,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.17'
+        'version': '3.4.18'
     })
 
 # ============================================================
@@ -3067,6 +3067,9 @@ def add_goods_receipt(current_user):
                 continue
             conv = float(item.get('conversion_factor') or 1) or 1
             qty_p = float(line.get('quantity_purchase', 0) or 0)
+            if qty_p <= 0:
+                item_name = item.get('name_ar') or item.get('name_en') or item.get('sku') or str(item['id'])
+                raise ValueError(f"Quantity must be positive for item {item_name} (received: {qty_p})")
             entered_unit = float(line.get('unit_cost_purchase', 0) or 0)
             line_treatment = _vat_treatment(data, line)
             line_rate = float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else vat_rate
@@ -3128,11 +3131,20 @@ def get_pos_sales(current_user):
         LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id
         WHERE ps.company_id = {p} ORDER BY ps.id DESC LIMIT 200""", (current_user['company_id'],))
     rows = dict_fetchall(cursor, db_type)
+    sale_ids = [s['id'] for s in rows if s.get('id') is not None]
+    items_by_sale = {}
+    allocations_by_sale = {}
+    if sale_ids:
+        marks = ','.join([p] * len(sale_ids))
+        cursor.execute(f"SELECT * FROM pos_sale_items WHERE sale_id IN ({marks}) ORDER BY sale_id, id", tuple(sale_ids))
+        for it in dict_fetchall(cursor, db_type):
+            items_by_sale.setdefault(it.get('sale_id'), []).append(it)
+        cursor.execute(f"SELECT pa.*, cc.name_ar AS center_name FROM package_allocations pa LEFT JOIN cost_centers cc ON pa.cost_center_id = cc.id WHERE pa.sale_id IN ({marks})", tuple(sale_ids))
+        for al in dict_fetchall(cursor, db_type):
+            allocations_by_sale.setdefault(al.get('sale_id'), []).append(al)
     for s in rows:
-        cursor.execute(f"SELECT * FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
-        s['items'] = dict_fetchall(cursor, db_type)
-        cursor.execute(f"SELECT pa.*, cc.name_ar AS center_name FROM package_allocations pa LEFT JOIN cost_centers cc ON pa.cost_center_id = cc.id WHERE pa.sale_id = {p}", (s['id'],))
-        s['allocations'] = dict_fetchall(cursor, db_type)
+        s['items'] = items_by_sale.get(s['id'], [])
+        s['allocations'] = allocations_by_sale.get(s['id'], [])
     cursor.close()
     return jsonify({'sales': rows})
 
@@ -3545,28 +3557,39 @@ def departmental_pl(current_user):
     if to_date:
         q += f" AND {date_expr} <= {p}"; params.append(to_date)
     cursor.execute(q, tuple(params))
-    for s in dict_fetchall(cursor, db_type):
+    sales = dict_fetchall(cursor, db_type)
+    sale_ids = [s['id'] for s in sales if s.get('id') is not None]
+    cost_by_sale = {}
+    allocations_by_sale = {}
+    if sale_ids:
+        marks = ','.join([p] * len(sale_ids))
+        cursor.execute(f"SELECT sale_id, COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id IN ({marks}) GROUP BY sale_id", tuple(sale_ids))
+        for _c in dict_fetchall(cursor, db_type):
+            cost_by_sale[_c.get('sale_id')] = float(_c.get('tc') or 0)
+        package_ids = [s['id'] for s in sales if s.get('sale_type') == 'package' and s.get('id') is not None]
+        if package_ids:
+            pmarks = ','.join([p] * len(package_ids))
+            cursor.execute(f"SELECT sale_id, cost_center_id, percent FROM package_allocations WHERE sale_id IN ({pmarks})", tuple(package_ids))
+            for a in dict_fetchall(cursor, db_type):
+                allocations_by_sale.setdefault(a.get('sale_id'), []).append(a)
+    for s in sales:
         amt = _sale_net_amount(s)
+        sale_cost = cost_by_sale.get(s.get('id'), 0.0)
         if s.get('sale_type') in ('complimentary', 'staff_meal'):
-            cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
-            crow = dict_fetchone(cursor, db_type)
             if s.get('cost_center_id'):
-                comp_costs[s['cost_center_id']] = comp_costs.get(s['cost_center_id'], 0) + float((crow or {}).get('tc') or 0)
+                comp_costs[s['cost_center_id']] = comp_costs.get(s['cost_center_id'], 0) + sale_cost
             continue
         if s.get('sale_type') == 'package':
-            cursor.execute(f"SELECT * FROM package_allocations WHERE sale_id = {p}", (s['id'],))
-            allocs = dict_fetchall(cursor, db_type)
+            allocs = allocations_by_sale.get(s.get('id'), [])
             if allocs:
                 for a in allocs:
-                    revenue[a['cost_center_id']] = revenue.get(a['cost_center_id'], 0) + amt * float(a['percent'] or 0) / 100.0
+                    revenue[a['cost_center_id']] = revenue.get(a['cost_center_id'], 0) + amt * float(a.get('percent') or 0) / 100.0
             elif s.get('cost_center_id'):
                 revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
         elif s.get('cost_center_id'):
             revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
-        cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
-        rrow = dict_fetchone(cursor, db_type)
         if s.get('cost_center_id'):
-            cogs[s['cost_center_id']] = cogs.get(s['cost_center_id'], 0) + float((rrow or {}).get('tc') or 0)
+            cogs[s['cost_center_id']] = cogs.get(s['cost_center_id'], 0) + sale_cost
     edate = "to_char(ce.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ce.entry_date AS TEXT),1,10)"
     direct = {}
     q2 = f"SELECT ce.cost_center_id, COALESCE(SUM(ce.amount),0) AS amt FROM cost_entries ce WHERE ce.company_id = {p} AND ce.cost_center_id IS NOT NULL"
