@@ -3795,7 +3795,7 @@
                     if (data.smtp_configured) { _smtpBanner.classList.add('hidden'); }
                     else {
                         _smtpBanner.className = 'rounded-xl border px-4 py-3 text-sm font-medium bg-amber-50 border-amber-200 text-amber-800';
-                        _smtpBanner.innerHTML = 'تنبيهات الإيميل غير مفعّلة بعد — التذكيرات بتتسجل هنا جوه النظام بس. اضبط متغيرات <b dir="ltr">SMTP_*</b> على Render (راجع <b>docs/email-alerts.md</b>) عشان إيميلات انتهاء التجربة واستعادة كلمة المرور توصل فعليًا.';
+                        _smtpBanner.innerHTML = 'تنبيهات الإيميل غير مفعّلة بعد — التذكيرات بتتسجل هنا جوه النظام بس. اضبط البريد على Render (<b dir="ltr">BREVO_API_KEY</b> أو <b dir="ltr">SMTP_*</b> — راجع <b>docs/email-alerts.md</b>) عشان إيميلات انتهاء التجربة واستعادة كلمة المرور توصل فعليًا.';
                         _smtpBanner.classList.remove('hidden');
                     }
                 }

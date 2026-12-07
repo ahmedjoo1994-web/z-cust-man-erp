@@ -2372,7 +2372,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.11'
+        'version': '3.4.12'
     })
 
 # ============================================================
@@ -4953,7 +4953,7 @@ def platform_list_companies(current_user):
                     'suspended': info['suspended']})
     return jsonify({'success': True, 'main_company_id': main_id, 'companies': out,
                     'stats': stats, 'unread_notifications': unread,
-                    'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip())})
+                    'smtp_configured': _mail_configured()})
 
 @app.route('/api/platform/notifications', methods=['GET'])
 @token_required
@@ -5089,12 +5089,12 @@ def platform_test_email(current_user):
         to_email = ((_row or {}).get('email') or '').strip()
     cursor.close()
     if not to_email or '@' not in to_email:
-        return jsonify({'success': False, 'sent': False, 'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
+        return jsonify({'success': False, 'sent': False, 'smtp_configured': _mail_configured(),
                         'message': 'لا يوجد إيميل مستلم — اكتب العنوان صراحة في حقل الاختبار'}), 400
     sent, err = _send_email_diag(to_email, 'إيميل اختبار — Z Cust Man ERP',
                               'مرحبًا،\n\nهذا إيميل تجريبي من نظام Z Cust Man ERP للتأكد أن إعدادات SMTP تعمل.\nلو وصلك، كل التنبيهات (انتهاء التجربة واستعادة كلمة المرور) هتوصلك على هذا العنوان.\n')
     return jsonify({'success': True, 'sent': bool(sent), 'to': to_email, 'error': err if not sent else '',
-                    'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
+                    'smtp_configured': _mail_configured(),
                     'message': 'تم إرسال الإيميل التجريبي' if sent else 'تعذّر الإرسال — تأكد من ضبط SMTP_* على Render (docs/email-alerts.md)'})
 
 @app.route('/api/platform/trial-reminders/run', methods=['POST'])
@@ -5132,7 +5132,7 @@ def trial_reminders_run():
     for _u in dict_fetchall(cursor, db_type):
         owners.setdefault(_u.get('company_id'), _u)
     platform_owner_email = (owners.get(main_id) or {}).get('email')
-    smtp_on = bool(os.environ.get('SMTP_HOST', '').strip())
+    smtp_on = _mail_configured()
     today = datetime.date.today()
     today_iso = today.isoformat()
     checked = reminded = emailed = 0
@@ -5939,11 +5939,56 @@ def _is_platform_owner(cursor, db_type, current_user):
     except Exception:
         return False
 
+def _mail_configured():
+    return bool(os.environ.get('BREVO_API_KEY', '').strip() or os.environ.get('SMTP_HOST', '').strip())
+
+def _scrub_mail_err(err, *secrets):
+    for secret in secrets:
+        if secret:
+            err = err.replace(str(secret), '***')
+    return err[:300]
+
+def _send_via_brevo_api(to_email, subject, body, api_key):
+    """Brevo transactional API over HTTPS (port 443) — works where SMTP ports are blocked."""
+    import urllib.request
+    import urllib.error
+    sender = os.environ.get('BREVO_FROM', '').strip() or os.environ.get('SMTP_FROM', '').strip() or os.environ.get('SMTP_USER', '').strip()
+    if not sender:
+        return False, 'BREVO_FROM/SMTP_FROM not configured'
+    payload = {
+        'sender': {'email': sender},
+        'to': [{'email': to_email}],
+        'subject': subject,
+        'textContent': body,
+    }
+    req = urllib.request.Request('https://api.brevo.com/v3/smtp/email',
+                                 data=json.dumps(payload).encode('utf-8'), method='POST')
+    req.add_header('api-key', api_key)
+    req.add_header('Content-Type', 'application/json')
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            return (200 <= resp.status < 300), '' if 200 <= resp.status < 300 else f'Brevo HTTP {resp.status}'
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read().decode('utf-8', 'replace')[:200]
+        except Exception:
+            detail = ''
+        return False, _scrub_mail_err(f'Brevo HTTP {e.code}: {detail}', api_key, sender, to_email)
+    except Exception as e:
+        return False, _scrub_mail_err(f'{type(e).__name__}: {e}', api_key, sender, to_email)
+
 def _send_email_diag(to_email, subject, body):
-    """Send via SMTP_* env. Returns (sent: bool, scrubbed_error: str)."""
+    """Send email. Prefers Brevo HTTPS API (BREVO_API_KEY) since Render blocks
+    outbound SMTP ports (Errno 101 proven live); falls back to SMTP_* env.
+    Returns (sent: bool, scrubbed_error: str)."""
+    if not to_email:
+        return False, 'recipient missing'
+    brevo_key = os.environ.get('BREVO_API_KEY', '').strip()
+    if brevo_key:
+        return _send_via_brevo_api(to_email, subject, body, brevo_key)
     host = os.environ.get('SMTP_HOST', '').strip()
-    if not host or not to_email:
-        return False, 'SMTP_HOST not configured'
+    if not host:
+        return False, 'No mail transport configured (set BREVO_API_KEY or SMTP_HOST)'
     user = os.environ.get('SMTP_USER', '')
     pw = os.environ.get('SMTP_PASS', '')
     sender = os.environ.get('SMTP_FROM', '') or user or 'no-reply@zcustman.local'
@@ -5964,11 +6009,7 @@ def _send_email_diag(to_email, subject, body):
             smtp.send_message(msg)
         return True, ''
     except Exception as e:
-        err = f"{type(e).__name__}: {e}"
-        for secret in (pw, user, sender):
-            if secret:
-                err = err.replace(str(secret), '***')
-        return False, err[:300]
+        return False, _scrub_mail_err(f'{type(e).__name__}: {e}', pw, user, sender)
 
 def _send_simple_email(to_email, subject, body):
     """Best-effort plain email via the same SMTP_* env used for password resets."""
@@ -5976,34 +6017,15 @@ def _send_simple_email(to_email, subject, body):
     return sent
 
 def _send_reset_email(email, code, username):
-    """Best-effort SMTP delivery when SMTP_* env vars are configured. Returns True if sent."""
-    host = os.environ.get('SMTP_HOST', '').strip()
-    if not host or not email:
+    """Best-effort delivery via the configured mail transport (Brevo API preferred, else SMTP)."""
+    if not email:
         return False
     try:
-        import smtplib
-        from email.message import EmailMessage
-        port = int(os.environ.get('SMTP_PORT', '587') or 587)
-        user = os.environ.get('SMTP_USER', '')
-        pw = os.environ.get('SMTP_PASS', '')
-        sender = os.environ.get('SMTP_FROM', user or 'no-reply@zcustman.local')
-        msg = EmailMessage()
-        msg['Subject'] = 'رمز استعادة كلمة المرور - Z Cust Man ERP'
-        msg['From'] = sender
-        msg['To'] = email
-        msg.set_content(
+        return _send_simple_email(email, 'رمز استعادة كلمة المرور - Z Cust Man ERP',
             f"مرحباً {username},\n\n"
             f"رمز استعادة كلمة مرور حسابك هو: {code}\n"
             f"الرمز صالح لمدة 30 دقيقة فقط. إذا لم تطلب هذا، تجاهل الرسالة.\n\n"
-            f"Your password reset code is: {code} (valid for 30 minutes).\n"
-        )
-        with smtplib.SMTP(host, port, timeout=20) as smtp:
-            if os.environ.get('SMTP_TLS', 'true').lower() != 'false':
-                smtp.starttls()
-            if user:
-                smtp.login(user, pw)
-            smtp.send_message(msg)
-        return True
+            f"Your password reset code is: {code} (valid for 30 minutes).\n")
     except Exception:
         import traceback
         traceback.print_exc()
