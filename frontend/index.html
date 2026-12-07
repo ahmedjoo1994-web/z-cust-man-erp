@@ -1223,6 +1223,13 @@
 
                 <div id="plat-smtp-banner" class="hidden rounded-xl border px-4 py-3 text-sm font-medium"></div>
 
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex flex-wrap gap-2 items-center">
+                    <span class="font-bold text-gray-900 text-sm"><i class="fa-solid fa-envelope text-brand-600 ml-1"></i> اختبار الإيميل</span>
+                    <input id="plat-test-email-to" dir="ltr" placeholder="you@example.com" class="flex-1 min-w-[220px] p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                    <button onclick="sendPlatTestEmail()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium">إرسال إيميل تجريبي</button>
+                    <span class="text-xs text-gray-500">لو وصل لصندوقك، يبقى ضبط SMTP سليم وكل التنبيهات هتوصلك.</span>
+                </div>
+
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div></div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div></div>
@@ -3844,6 +3851,12 @@
             const res = await fetchAPI(`/platform/companies/${companyId}/subscription`, {method: 'PUT', body: JSON.stringify(body)});
             showToast(res.success ? (res.message || 'تم') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
             if (res.success) loadPlatform();
+        }
+
+        async function sendPlatTestEmail() {
+            const to = (document.getElementById('plat-test-email-to')?.value || '').trim();
+            const res = await fetchAPI('/platform/test-email', {method: 'POST', body: JSON.stringify(to ? {to} : {})});
+            showToast(res.message || (res.sent ? 'تم الإرسال' : 'تعذّر الإرسال'), res.sent ? 'success' : 'danger');
         }
 
         async function markPlatNotifRead(id) {

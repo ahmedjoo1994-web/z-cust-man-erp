@@ -2372,7 +2372,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.9'
+        'version': '3.4.10'
     })
 
 # ============================================================
@@ -5070,6 +5070,32 @@ def platform_set_subscription(current_user, company_id):
     audit_insert(cursor, db_type, current_user, 'platform_subscription', 'company', company_id, None, {'action': action, 'note': note})
     conn.commit(); cursor.close()
     return jsonify({'success': True, 'message': note})
+
+@app.route('/api/platform/test-email', methods=['POST'])
+@token_required
+def platform_test_email(current_user):
+    """Owner-only SMTP smoke test (v3.4.10): sends a test email to the given
+    address (defaults to the platform owner's own email) and reports whether
+    SMTP accepted it. Requires SMTP_* env vars to actually deliver."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    data = request.json or {}
+    to_email = (data.get('to') or '').strip()
+    if not to_email:
+        cursor.execute(f"SELECT email FROM users WHERE company_id = {p} AND role = 'admin' AND email IS NOT NULL AND email <> '' ORDER BY id LIMIT 1", (main_id,))
+        _row = dict_fetchone(cursor, db_type)
+        to_email = ((_row or {}).get('email') or '').strip()
+    cursor.close()
+    if not to_email or '@' not in to_email:
+        return jsonify({'success': False, 'sent': False, 'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
+                        'message': 'لا يوجد إيميل مستلم — اكتب العنوان صراحة في حقل الاختبار'}), 400
+    sent = _send_simple_email(to_email, 'إيميل اختبار — Z Cust Man ERP',
+                              'مرحبًا،\n\nهذا إيميل تجريبي من نظام Z Cust Man ERP للتأكد أن إعدادات SMTP تعمل.\nلو وصلك، كل التنبيهات (انتهاء التجربة واستعادة كلمة المرور) هتوصلك على هذا العنوان.\n')
+    return jsonify({'success': True, 'sent': bool(sent), 'to': to_email,
+                    'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
+                    'message': 'تم إرسال الإيميل التجريبي' if sent else 'تعذّر الإرسال — تأكد من ضبط SMTP_* على Render (docs/email-alerts.md)'})
 
 @app.route('/api/platform/trial-reminders/run', methods=['POST'])
 def trial_reminders_run():
