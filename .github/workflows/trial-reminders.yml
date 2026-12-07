@@ -25,7 +25,7 @@ jobs:
             echo "::warning::CRON_SECRET secret not set - skipping trial reminders (see docs/email-alerts.md)"
             exit 0
           fi
-          curl -sS --retry 2 --retry-delay 20 --max-time 280 \
+          curl -sS --fail-with-body --retry 2 --retry-delay 20 --max-time 280 \
             -X POST https://z-cust-man-erp.onrender.com/api/platform/trial-reminders/run \
             -H "X-Cron-Secret: $CRON_SECRET" \
             -H "Content-Type: application/json" \
