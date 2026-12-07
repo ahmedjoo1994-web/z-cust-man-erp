@@ -2377,14 +2377,14 @@ def dashboard_stats(current_user):
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     cid = current_user['company_id']
     active_clause = "is_active = TRUE" if db_type == 'postgres' else "is_active = 1"
-    cursor.execute(f"SELECT COUNT(*) FROM items WHERE company_id = {p} AND {active_clause}", (cid,))
-    items_count = cursor.fetchone()[0]
-    cursor.execute(f"SELECT COALESCE(SUM(amount),0) FROM cost_entries WHERE company_id = {p}", (cid,))
-    total_cost = float(cursor.fetchone()[0] or 0)
-    cursor.execute(f"SELECT COALESCE(SUM(current_stock * current_cost),0) FROM items WHERE company_id = {p} AND {active_clause} AND current_stock > 0", (cid,))
-    inventory_value = float(cursor.fetchone()[0] or 0)
-    cursor.execute(f"SELECT COUNT(*) FROM work_orders WHERE company_id = {p} AND COALESCE(LOWER(status),'planned') NOT IN ('completed','cancelled','done','closed')", (cid,))
-    orders_count = cursor.fetchone()[0]
+    cursor.execute(f"SELECT COUNT(*) AS c FROM items WHERE company_id = {p} AND {active_clause}", (cid,))
+    items_count = (dict_fetchone(cursor, db_type) or {}).get('c', 0)
+    cursor.execute(f"SELECT COALESCE(SUM(amount),0) AS total FROM cost_entries WHERE company_id = {p}", (cid,))
+    total_cost = float((dict_fetchone(cursor, db_type) or {}).get('total') or 0)
+    cursor.execute(f"SELECT COALESCE(SUM(current_stock * current_cost),0) AS total FROM items WHERE company_id = {p} AND {active_clause} AND current_stock > 0", (cid,))
+    inventory_value = float((dict_fetchone(cursor, db_type) or {}).get('total') or 0)
+    cursor.execute(f"SELECT COUNT(*) AS c FROM work_orders WHERE company_id = {p} AND COALESCE(LOWER(status),'planned') NOT IN ('completed','cancelled','done','closed')", (cid,))
+    orders_count = (dict_fetchone(cursor, db_type) or {}).get('c', 0)
     cursor.execute(f"""SELECT im.movement_type, im.quantity, im.movement_date, i.sku, i.name_ar AS item_name
         FROM inventory_movements im LEFT JOIN items i ON i.id = im.item_id
         WHERE im.company_id = {p} ORDER BY im.id DESC LIMIT 5""", (cid,))
@@ -2443,7 +2443,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.14'
+        'version': '3.4.15'
     })
 
 # ============================================================
