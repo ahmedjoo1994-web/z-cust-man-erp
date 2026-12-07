@@ -1225,6 +1225,16 @@
                 </div>
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900"><i class="fa-solid fa-users-gear text-brand-600 ml-1"></i> إدارة مستخدمي كل الشركات</h3>
+                        <button onclick="loadPlatformUsers()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium">تحديث</button>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-3">لكل مستخدم مسجل في أي شركة: تعيين كلمة مرور مؤقتة، أو توليد كود استعادة 6 أرقام صالح 30 دقيقة. لا تُعرض كلمات المرور الحالية أبدًا.</p>
+                    <input id="plat-user-search" oninput="renderPlatformUsers()" placeholder="ابحث باسم المستخدم أو الإيميل أو اسم الشركة..." class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm mb-3">
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات الاستعادة</th></tr></thead><tbody id="plat-users-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                     <h3 class="font-bold text-gray-900 mb-1">الشركات المسجلة</h3>
                     <p class="text-xs text-gray-500 mb-3">«مدفوع سنة / شهر» يفعّل الاشتراك فورًا، «تجربة 45» يبدأ تجربة جديدة، «+45 يوم» يمدد التجربة الحالية، و«تعليق» يمنع الشركة من تسجيل الدخول.</p>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">المالك</th><th class="px-3 py-2 text-xs">تاريخ التسجيل</th><th class="px-3 py-2 text-xs">الخطة</th><th class="px-3 py-2 text-xs">تنتهي في</th><th class="px-3 py-2 text-xs">متبقي</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-companies-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -3816,6 +3826,77 @@
             return `<span class="badge ${cls} px-2 py-0.5">${t}</span>`;
         }
 
+        let _platformUsers = [];
+
+        function renderPlatformUsers() {
+            const tb = document.getElementById('plat-users-body');
+            if (!tb) return;
+            const q = (document.getElementById('plat-user-search')?.value || '').trim().toLowerCase();
+            const rows = (_platformUsers || []).filter(u => {
+                if (!q) return true;
+                return [u.username, u.email, u.full_name_ar, u.full_name_en, u.company_name, u.company_name_en, u.role]
+                    .some(v => String(v || '').toLowerCase().includes(q));
+            });
+            tb.innerHTML = '';
+            if (!rows.length) { tb.innerHTML = '<tr><td class="px-3 py-3 text-gray-400" colspan="5">لا يوجد مستخدمون مطابقون</td></tr>'; return; }
+            rows.forEach(u => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-gray-50' + (u.is_active ? '' : ' bg-gray-50 text-gray-500');
+                const cells = [];
+                function td(text, cls) { const x = document.createElement('td'); x.className = cls || 'px-3 py-2'; x.textContent = text; tr.appendChild(x); return x; }
+                const userCell = td('');
+                const userBox = document.createElement('div');
+                const userName = document.createElement('div'); userName.className = 'font-medium text-gray-900'; userName.textContent = u.username || '-';
+                const fullName = document.createElement('div'); fullName.className = 'text-xs text-gray-500'; fullName.textContent = u.full_name_ar || u.full_name_en || u.email || '';
+                userBox.appendChild(userName); userBox.appendChild(fullName); userCell.appendChild(userBox);
+                td(u.company_name || 'شركة بلا اسم'); td(u.role || '-');
+                const statusTd = td((u.is_active ? 'نشط' : 'موقوف') + (u.must_change_password ? ' • يجب تغيير كلمة المرور' : ''));
+                if (u.is_platform_owner) statusTd.textContent += ' • المالك';
+                const actionsTd = td('');
+                const wrap = document.createElement('div'); wrap.className = 'flex flex-wrap gap-1';
+                const resetPw = document.createElement('button');
+                resetPw.className = 'bg-brand-600 hover:bg-brand-700 text-white px-2 py-1 rounded-lg text-xs font-medium';
+                resetPw.innerHTML = '<i class="fa-solid fa-key ml-1"></i> كلمة مرور جديدة';
+                resetPw.onclick = () => platResetUserPassword(u.id, u.username || '');
+                const resetCode = document.createElement('button');
+                resetCode.className = 'bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-1 rounded-lg text-xs font-medium';
+                resetCode.innerHTML = '<i class="fa-solid fa-hashtag ml-1"></i> رمز استعادة';
+                resetCode.onclick = () => platGenerateResetCode(u.id);
+                wrap.appendChild(resetPw); wrap.appendChild(resetCode); actionsTd.appendChild(wrap);
+                tb.appendChild(tr);
+            });
+        }
+
+        async function loadPlatformUsers() {
+            try {
+                const data = await fetchAPI('/platform/users');
+                _platformUsers = data.users || [];
+                renderPlatformUsers();
+            } catch (e) { console.error(e); showToast('فشل تحميل مستخدمي المنصة', 'danger'); }
+        }
+
+        async function platResetUserPassword(userId, username) {
+            const label = username ? ` ${username}` : '';
+            const pw = prompt(`كلمة المرور المؤقتة الجديدة للمستخدم${label} (6 أحرف على الأقل). لن تظهر في الشات.`);
+            if (pw === null) return;
+            if (pw.length < 6) { showToast('كلمة المرور المؤقتة يجب أن تكون 6 أحرف على الأقل', 'danger'); return; }
+            if (!confirm(`تعيين كلمة مرور مؤقتة للمستخدم${label}؟ سيُطلب تغييرها عند أول دخول.`)) return;
+            const res = await fetchAPI(`/platform/users/${userId}/reset-password`, { method: 'POST', body: JSON.stringify({ new_password: pw }) });
+            showToast(res.success ? 'تم تعيين كلمة المرور المؤقتة — سيُطلب من المستخدم تغييرها عند أول دخول' : (res.message || 'فشل إعادة التعيين'), res.success ? 'success' : 'danger');
+            if (res.success) loadPlatformUsers();
+        }
+
+        async function platGenerateResetCode(userId) {
+            const res = await fetchAPI(`/platform/users/${userId}/reset-code`, { method: 'POST', body: JSON.stringify({}) });
+            if (res.success && res.code) {
+                document.getElementById('reset-code-username').textContent = (res.username || '') + (res.company_name ? ` — ${res.company_name}` : '');
+                document.getElementById('reset-code-value').textContent = res.code;
+                document.getElementById('reset-code-modal').classList.remove('hidden');
+            } else {
+                showToast(res.message || 'فشل توليد الكود', 'danger');
+            }
+        }
+
         async function loadPlatform() {
             try {
                 const data = await fetchAPI('/platform/companies');
@@ -3877,6 +3958,7 @@
                     box.appendChild(div);
                 });
                 loadPlatformBadge();
+                loadPlatformUsers();
             } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
         }
 

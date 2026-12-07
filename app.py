@@ -2496,7 +2496,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.19'
+        'version': '3.4.20'
     })
 
 # ============================================================
@@ -5098,6 +5098,84 @@ def platform_list_companies(current_user):
     return jsonify({'success': True, 'main_company_id': main_id, 'companies': out,
                     'stats': stats, 'unread_notifications': unread,
                     'smtp_configured': _mail_configured()})
+
+@app.route('/api/platform/users', methods=['GET'])
+@token_required
+def platform_list_users(current_user):
+    """Platform-owner user directory across all tenant companies (no secrets)."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    cursor.execute(f"""SELECT u.id, u.username, u.full_name_ar, u.full_name_en, u.email, u.role,
+            u.company_id, u.is_active, u.must_change_password, u.created_at,
+            c.name_ar AS company_name, c.name_en AS company_name_en, c.code AS company_code
+        FROM users u LEFT JOIN companies c ON c.id = u.company_id
+        ORDER BY u.company_id ASC, u.id ASC""")
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    out = []
+    for u in rows:
+        out.append({k: v for k, v in u.items() if k != 'password_hash'} | {
+            'created_at': str(u.get('created_at') or '')[:19],
+            'is_active': bool(u.get('is_active')),
+            'must_change_password': bool(u.get('must_change_password')),
+            'is_platform_owner': str(u.get('company_id')) == str(main_id) and u.get('role') == 'admin',
+            'is_main': str(u.get('company_id')) == str(main_id),
+        })
+    return jsonify({'success': True, 'users': out, 'main_company_id': main_id, 'total': len(out)})
+
+@app.route('/api/platform/users/<int:user_id>/reset-password', methods=['POST'])
+@token_required
+def platform_reset_user_password(current_user, user_id):
+    """Platform owner resets ANY user's password cross-company; temporary password + must_change."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        cursor.close(); return jsonify({'success': False, 'message': 'JSON object required'}), 400
+    new_password = data.get('new_password') or ''
+    if not isinstance(new_password, str) or len(new_password) < 6:
+        cursor.close(); return jsonify({'success': False, 'message': 'New password must be at least 6 characters'}), 400
+    try:
+        cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close(); return jsonify({'success': False, 'message': 'User not found'}), 404
+        new_hash = generate_password_hash(new_password)
+        cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'TRUE' if db_type == 'postgres' else '1'} WHERE id = {p}", (new_hash, user_id))
+        # Any outstanding reset codes must not override this newly set temporary password.
+        cursor.execute(f"UPDATE password_resets SET used = {'TRUE' if db_type == 'postgres' else '1'} WHERE user_id = {p} AND used = {'FALSE' if db_type == 'postgres' else '0'}", (user_id,))
+        audit_insert(cursor, db_type, current_user, 'platform_reset_password', 'user', user_id, None, {'target_company_id': target.get('company_id')})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'must_change_password': True, 'username': target.get('username'), 'company_name': target.get('company_name')})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/platform/users/<int:user_id>/reset-code', methods=['POST'])
+@token_required
+def platform_generate_user_reset_code(current_user, user_id):
+    """Platform owner generates a single-use 6-digit recovery code for ANY user."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    try:
+        cursor.execute(f"""SELECT u.*, c.name_ar AS company_name FROM users u LEFT JOIN companies c ON c.id = u.company_id
+            WHERE u.id = {p} LIMIT 1""", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close(); return jsonify({'success': False, 'message': 'User not found'}), 404
+        reset_code = _create_reset_code(cursor, db_type, target)
+        audit_insert(cursor, db_type, current_user, 'platform_generate_reset_code', 'user', user_id, None, {'target_company_id': target.get('company_id')})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'code': reset_code, 'username': target.get('username'),
+                        'company_name': target.get('company_name'), 'expires_minutes': 30})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
 
 @app.route('/api/platform/notifications', methods=['GET'])
 @token_required
