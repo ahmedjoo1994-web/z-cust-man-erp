@@ -1208,6 +1208,50 @@
                     <span class="text-xs text-gray-500">لو وصل لصندوقك، يبقى ضبط SMTP سليم وكل التنبيهات هتوصلك.</span>
                 </div>
 
+                <div id="plat-welcome-panel" class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                        <h3 class="font-bold text-gray-900"><i class="fa-solid fa-envelope-open-text text-emerald-600 ml-1"></i> رسائل الترحيب للمستخدمين الجدد</h3>
+                        <span id="plat-welcome-smtp" class="badge bg-gray-100 text-gray-700 px-2 py-0.5 text-xs">حالة البريد: جارٍ التحقق…</span>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-3">اختر مستخدمًا محددًا أو أرسل دفعة واحدة للمستخدمين الجدد. كل محاولة إرسال بتتسجل تحت في السجل. المتغيرات الجاهزة: <span dir="ltr">{name}</span>، <span dir="ltr">{company}</span>، <span dir="ltr">{username}</span>، <span dir="ltr">{trial_ends_at}</span>، <span dir="ltr">{subscription_line}</span>، <span dir="ltr">{login_url}</span>.</p>
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                        <div class="space-y-2">
+                            <label class="block text-sm font-medium text-gray-700">المستلم المحدد</label>
+                            <select id="plat-welcome-user" onchange="updatePlatWelcomeTargetInfo()" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm"></select>
+                            <p id="plat-welcome-target-info" class="text-xs text-gray-500">اختر مستخدمًا من القائمة أو اضغط «ترحيب» في صف المستخدم.</p>
+                            <button id="plat-welcome-send-user-btn" onclick="sendPlatWelcomeToUser()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-paper-plane ml-1"></i> إرسال لهذا المستخدم</button>
+                        </div>
+                        <div class="space-y-2 lg:col-span-2">
+                            <input id="plat-welcome-subject" value="أهلاً بك في Z Cust Man ERP" maxlength="300" placeholder="عنوان الرسالة" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm font-medium">
+                            <textarea id="plat-welcome-body" rows="7" maxlength="8000" placeholder="نص رسالة الترحيب…" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm">أهلًا {name}،
+
+يسعدنا انضمامك إلى نظام Z Cust Man ERP — منصة إدارة التكاليف والمحاسبة والمخزون والمبيعات لمنشأتك.
+
+تم إنشاء حسابك على منشأة «{company}» بنجاح.
+اسم المستخدم للدخول: {username}
+{subscription_line}
+رابط تسجيل الدخول: {login_url}
+
+ابدأ بتسجيل الدخول وإعداد منشأتك: راجع بيانات المنشأة والعملة والضرائب من الإعدادات، ثم أضف الأصناف والمخازن ومراكز التكلفة.
+
+احتفظ بهذا البريد لأن عنوانه هو عنوان استعادة كلمة المرور إذا نسيتها. لو واجهتك أي مشكلة، رد على هذه الرسالة وهنساعدك.
+
+أهلًا بك في Z Cust Man ERP</textarea>
+                        </div>
+                    </div>
+                    <div class="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-3">
+                        <label class="flex items-center gap-2 text-sm text-gray-700">المستخدمون الجدد في آخر
+                            <input id="plat-welcome-days" type="number" min="1" max="365" value="30" class="w-20 p-1.5 border border-gray-300 rounded-lg bg-white text-sm"> يوم
+                        </label>
+                        <label class="flex items-center gap-2 text-sm text-gray-700"><input id="plat-welcome-only-new" type="checkbox" checked class="rounded"> تخطي من وصلتهم رسالة ترحيب ناجحة قبل كده</label>
+                        <button id="plat-welcome-send-bulk-btn" onclick="sendPlatWelcomeToNewUsers()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-paper-plane ml-1"></i> إرسال للمستخدمين الجدد</button>
+                        <button onclick="loadPlatWelcomeMessages()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 rounded-lg text-sm font-medium">تحديث السجل</button>
+                    </div>
+                    <div class="table-responsive mt-4">
+                        <table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الوقت</th><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الإيميل</th><th class="px-3 py-2 text-xs">العنوان</th><th class="px-3 py-2 text-xs">الحالة</th></tr></thead><tbody id="plat-welcome-log-body" class="divide-y divide-gray-200"><tr><td class="px-3 py-3 text-gray-400" colspan="5">جارٍ تحميل سجل رسائل الترحيب…</td></tr></tbody></table>
+                    </div>
+                </div>
+
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div></div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div></div>
@@ -1231,7 +1275,7 @@
                     </div>
                     <p class="text-xs text-gray-500 mb-3">لكل مستخدم مسجل في أي شركة: تعيين كلمة مرور مؤقتة، أو توليد كود استعادة 6 أرقام صالح 30 دقيقة. لا تُعرض كلمات المرور الحالية أبدًا.</p>
                     <input id="plat-user-search" oninput="renderPlatformUsers()" placeholder="ابحث باسم المستخدم أو الإيميل أو اسم الشركة..." class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm mb-3">
-                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات الاستعادة</th></tr></thead><tbody id="plat-users-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-users-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
@@ -3873,7 +3917,7 @@
                     .some(v => String(v || '').toLowerCase().includes(q));
             });
             tb.innerHTML = '';
-            if (!rows.length) { tb.innerHTML = '<tr><td class="px-3 py-3 text-gray-400" colspan="5">لا يوجد مستخدمون مطابقون</td></tr>'; return; }
+            if (!rows.length) { tb.innerHTML = '<tr><td class="px-3 py-3 text-gray-400" colspan="5">لا يوجد مستخدمون مطابقون</td></tr>'; renderPlatWelcomeRecipients(); return; }
             rows.forEach(u => {
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-gray-50' + (u.is_active ? '' : ' bg-gray-50 text-gray-500');
@@ -3897,9 +3941,14 @@
                 resetCode.className = 'bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-1 rounded-lg text-xs font-medium';
                 resetCode.innerHTML = '<i class="fa-solid fa-hashtag ml-1"></i> رمز استعادة';
                 resetCode.onclick = () => platGenerateResetCode(u.id);
-                wrap.appendChild(resetPw); wrap.appendChild(resetCode); actionsTd.appendChild(wrap);
+                const welcomeBtn = document.createElement('button');
+                welcomeBtn.className = 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-2 py-1 rounded-lg text-xs font-medium';
+                welcomeBtn.innerHTML = '<i class="fa-solid fa-envelope-open-text ml-1"></i> ترحيب';
+                welcomeBtn.onclick = () => preparePlatWelcome(u.id);
+                wrap.appendChild(resetPw); wrap.appendChild(resetCode); wrap.appendChild(welcomeBtn); actionsTd.appendChild(wrap);
                 tb.appendChild(tr);
             });
+            renderPlatWelcomeRecipients();
         }
 
         async function loadPlatformUsers() {
@@ -3929,6 +3978,158 @@
                 document.getElementById('reset-code-modal').classList.remove('hidden');
             } else {
                 showToast(res.message || 'فشل توليد الكود', 'danger');
+            }
+        }
+
+        function renderPlatWelcomeRecipients() {
+            const sel = document.getElementById('plat-welcome-user');
+            if (!sel) return;
+            const current = sel.value;
+            sel.innerHTML = '<option value="">— اختر مستخدمًا —</option>';
+            (_platformUsers || []).filter(u => u.email && String(u.email).includes('@')).forEach(u => {
+                const opt = document.createElement('option');
+                opt.value = u.id;
+                opt.textContent = `${u.username || '-'}${u.full_name_ar || u.full_name_en ? ' — ' + (u.full_name_ar || u.full_name_en) : ''} (${u.email}) — ${u.company_name || 'شركة بلا اسم'}`;
+                sel.appendChild(opt);
+            });
+            if (current && Array.from(sel.options).some(o => o.value === current)) sel.value = current;
+            updatePlatWelcomeTargetInfo();
+        }
+
+        function updatePlatWelcomeTargetInfo() {
+            const sel = document.getElementById('plat-welcome-user');
+            const info = document.getElementById('plat-welcome-target-info');
+            if (!sel || !info) return;
+            const u = (_platformUsers || []).find(x => String(x.id) === String(sel.value));
+            if (!sel.value || !u) { info.textContent = 'اختر مستخدمًا من القائمة أو اضغط «ترحيب» في صف المستخدم.'; return; }
+            info.textContent = `${u.email || ''} • ${u.company_name || 'شركة بلا اسم'} • تاريخ التسجيل: ${u.created_at ? new Date(u.created_at).toLocaleDateString('ar-EG') : '-'}`;
+        }
+
+        function preparePlatWelcome(userId) {
+            renderPlatWelcomeRecipients();
+            const sel = document.getElementById('plat-welcome-user');
+            if (sel) sel.value = String(userId);
+            updatePlatWelcomeTargetInfo();
+            document.getElementById('plat-welcome-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            document.getElementById('plat-welcome-body')?.focus();
+        }
+
+        function _platWelcomePayload() {
+            const subject = (document.getElementById('plat-welcome-subject')?.value || '').trim();
+            const body = (document.getElementById('plat-welcome-body')?.value || '').trim();
+            const payload = { login_url: window.location.origin };
+            if (subject) payload.subject = subject;
+            if (body) payload.body = body;
+            return payload;
+        }
+
+        function _setPlatWelcomeBusy(busy) {
+            ['plat-welcome-send-user-btn', 'plat-welcome-send-bulk-btn'].forEach(id => {
+                const b = document.getElementById(id);
+                if (!b) return;
+                if (busy) {
+                    if (!b.dataset.originalHtml) b.dataset.originalHtml = b.innerHTML;
+                    b.disabled = true;
+                    b.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-1"></i> جاري الإرسال…';
+                } else {
+                    b.disabled = false;
+                    if (b.dataset.originalHtml) b.innerHTML = b.dataset.originalHtml;
+                    delete b.dataset.originalHtml;
+                }
+            });
+        }
+
+        function renderPlatWelcomeLog(messages) {
+            const tb = document.getElementById('plat-welcome-log-body');
+            if (!tb) return;
+            tb.innerHTML = '';
+            if (!messages.length) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 5; td.className = 'px-3 py-3 text-gray-400';
+                td.textContent = 'لا توجد رسائل ترحيب مرسلة بعد.';
+                tr.appendChild(td); tb.appendChild(tr); return;
+            }
+            messages.forEach(m => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-gray-50';
+                function td(text, cls) { const x = document.createElement('td'); x.className = cls || 'px-3 py-2 text-xs'; x.textContent = text; tr.appendChild(x); return x; }
+                td(m.created_at ? new Date(m.created_at).toLocaleString('ar-EG') : '-');
+                td(m.recipient_name || m.username || '-');
+                const emailTd = td(m.recipient_email || '-'); emailTd.dir = 'ltr';
+                td(m.subject || '-');
+                const statusTd = td('');
+                const badge = document.createElement('span');
+                badge.className = 'badge px-2 py-0.5 ' + (m.status === 'sent' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800');
+                badge.textContent = m.status === 'sent' ? 'تم الإرسال' : 'فشل';
+                statusTd.appendChild(badge);
+                if (m.error) {
+                    const err = document.createElement('div');
+                    err.className = 'text-red-600 mt-1 max-w-[260px]';
+                    err.textContent = m.error;
+                    statusTd.appendChild(err);
+                }
+                tb.appendChild(tr);
+            });
+        }
+
+        async function loadPlatWelcomeMessages() {
+            try {
+                const data = await fetchAPI('/platform/welcome-messages');
+                const subjectEl = document.getElementById('plat-welcome-subject');
+                const bodyEl = document.getElementById('plat-welcome-body');
+                if (subjectEl && !subjectEl.value.trim()) subjectEl.value = data.default_subject || subjectEl.value;
+                if (bodyEl && !bodyEl.value.trim()) bodyEl.value = data.default_body || bodyEl.value;
+                const smtpEl = document.getElementById('plat-welcome-smtp');
+                if (smtpEl) {
+                    smtpEl.textContent = data.smtp_configured ? 'البريد مفعّل' : 'البريد غير مفعّل — ستُسجَّل المحاولات كفشل';
+                    smtpEl.className = 'badge px-2 py-0.5 text-xs ' + (data.smtp_configured ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800');
+                }
+                renderPlatWelcomeLog(data.messages || []);
+            } catch (e) {
+                console.error(e);
+                const tb = document.getElementById('plat-welcome-log-body');
+                if (tb) tb.innerHTML = '<tr><td class="px-3 py-3 text-red-600" colspan="5">فشل تحميل سجل رسائل الترحيب</td></tr>';
+            }
+        }
+
+        async function sendPlatWelcomeToUser() {
+            const sel = document.getElementById('plat-welcome-user');
+            const userId = sel?.value || '';
+            if (!userId) { showToast('اختر مستخدمًا أولًا أو اضغط «ترحيب» في صف المستخدم', 'danger'); return; }
+            const u = (_platformUsers || []).find(x => String(x.id) === String(userId));
+            const label = u ? `${u.username || ''} (${u.email || ''})` : 'المستخدم المحدد';
+            if (!confirm(`إرسال رسالة الترحيب إلى ${label}؟`)) return;
+            _setPlatWelcomeBusy(true);
+            try {
+                const res = await fetchAPI('/platform/welcome-messages/send', { method: 'POST', body: JSON.stringify({ target_type: 'user', user_id: parseInt(userId), ..._platWelcomePayload() }) });
+                const result = (res.results || [])[0] || {};
+                showToast(res.sent ? 'تم إرسال رسالة الترحيب بنجاح' : (res.message || result.error || 'تعذّر الإرسال'), res.sent ? 'success' : 'danger');
+                loadPlatWelcomeMessages();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل الاتصال أثناء إرسال رسالة الترحيب', 'danger');
+                loadPlatWelcomeMessages();
+            } finally {
+                _setPlatWelcomeBusy(false);
+            }
+        }
+
+        async function sendPlatWelcomeToNewUsers() {
+            const days = Math.max(1, Math.min(365, parseInt(document.getElementById('plat-welcome-days')?.value || '30', 10) || 30));
+            const onlyWithout = !!document.getElementById('plat-welcome-only-new')?.checked;
+            if (!confirm(`إرسال رسالة الترحيب للمستخدمين الجدد في آخر ${days} يوم؟` + (onlyWithout ? ' سيتم تخطي من وصلتهم رسالة ناجحة قبل كده.' : ''))) return;
+            _setPlatWelcomeBusy(true);
+            try {
+                const res = await fetchAPI('/platform/welcome-messages/send', { method: 'POST', body: JSON.stringify({ target_type: 'new_users', days, only_without_welcome: onlyWithout, ..._platWelcomePayload() }) });
+                showToast(res.message || 'تمت العملية', res.success ? 'success' : 'danger');
+                loadPlatWelcomeMessages();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل الاتصال أثناء إرسال رسائل الترحيب', 'danger');
+                loadPlatWelcomeMessages();
+            } finally {
+                _setPlatWelcomeBusy(false);
             }
         }
 
@@ -3994,6 +4195,7 @@
                 });
                 loadPlatformBadge();
                 loadPlatformUsers();
+                loadPlatWelcomeMessages();
             } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
         }
 

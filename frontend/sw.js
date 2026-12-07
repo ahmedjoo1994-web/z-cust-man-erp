@@ -1,6 +1,6 @@
 /* Z Cust Man ERP shell cache (v3.4.16): instant repeat loads via stale-while-revalidate.
    API data (/api/*) is NEVER cached - always live from the network. */
-const CACHE = 'zcm-shell-v5';
+const CACHE = 'zcm-shell-v6';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

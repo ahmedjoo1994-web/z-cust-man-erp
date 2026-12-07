@@ -1362,6 +1362,19 @@ def init_tourism_db(cursor, db_type, conn):
         except Exception:
             pass
 
+    # v3.4.22: platform-owner welcome message log (manual sends to new users)
+    try:
+        if db_type == 'postgres':
+            cursor.execute("CREATE TABLE IF NOT EXISTS welcome_messages (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), company_id INTEGER REFERENCES companies(id), recipient_email VARCHAR(255) NOT NULL, recipient_name VARCHAR(255), username VARCHAR(255), company_name VARCHAR(255), subject VARCHAR(300) NOT NULL, body TEXT NOT NULL, status VARCHAR(20) NOT NULL, error TEXT, sent_by VARCHAR(100), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        else:
+            cursor.execute("CREATE TABLE IF NOT EXISTS welcome_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, company_id INTEGER, recipient_email TEXT NOT NULL, recipient_name TEXT, username TEXT, company_name TEXT, subject TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, error TEXT, sent_by TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
     # v3.4.21: POS sale idempotency keys (double-click / retry protection)
     try:
         if db_type == 'postgres':
@@ -1389,6 +1402,8 @@ def init_tourism_db(cursor, db_type, conn):
         "CREATE INDEX IF NOT EXISTS idx_spoilage_company_date ON spoilage_log(company_id, entry_date)",
         "CREATE INDEX IF NOT EXISTS idx_customers_company ON customers(company_id)",
         "CREATE INDEX IF NOT EXISTS idx_idem_company_key ON idempotency_keys(company_id, idem_key)",
+        "CREATE INDEX IF NOT EXISTS idx_welcome_created ON welcome_messages(created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_welcome_user_status ON welcome_messages(user_id, status)",
     ]:
         try:
             cursor.execute(_idx_sql)
@@ -2534,7 +2549,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.21'
+        'version': '3.4.22'
     })
 
 # ============================================================
@@ -5141,6 +5156,101 @@ def register_public():
 # ============================================================
 # v3.4.8: PLATFORM OWNER endpoints (main company admin only)
 # ============================================================
+_WELCOME_DEFAULT_SUBJECT = 'أهلاً بك في Z Cust Man ERP'
+_WELCOME_DEFAULT_BODY = """أهلًا {name}،
+
+يسعدنا انضمامك إلى نظام Z Cust Man ERP — منصة إدارة التكاليف والمحاسبة والمخزون والمبيعات لمنشأتك.
+
+تم إنشاء حسابك على منشأة «{company}» بنجاح.
+اسم المستخدم للدخول: {username}
+{subscription_line}
+رابط تسجيل الدخول: {login_url}
+
+ابدأ بتسجيل الدخول وإعداد منشأتك: راجع بيانات المنشأة والعملة والضرائب من الإعدادات، ثم أضف الأصناف والمخازن ومراكز التكلفة.
+
+احتفظ بهذا البريد لأن عنوانه هو عنوان استعادة كلمة المرور إذا نسيتها. لو واجهتك أي مشكلة، رد على هذه الرسالة وهنساعدك.
+
+أهلًا بك في Z Cust Man ERP"""
+
+def _welcome_values(user, login_url=''):
+    user = user or {}
+    display_name = user.get('full_name_ar') or user.get('full_name_en') or user.get('username') or 'بك'
+    trial_ends_at = str(user.get('trial_ends_at') or '')[:10]
+    paid_until = str(user.get('paid_until') or '')[:10]
+    if trial_ends_at and str(user.get('company_id')) != '':
+        subscription_line = f'الفترة التجريبية المجانية (45 يوم) تنتهي في: {trial_ends_at}'
+    elif paid_until:
+        subscription_line = f'اشتراكك المدفوع ساري حتى: {paid_until}'
+    else:
+        subscription_line = 'حسابك جاهز للاستخدام الآن.'
+    return {
+        'name': str(display_name),
+        'full_name': str(display_name),
+        'username': str(user.get('username') or ''),
+        'email': str(user.get('email') or ''),
+        'company': str(user.get('company_name') or user.get('company_name_en') or 'منشأتك'),
+        'company_code': str(user.get('company_code') or ''),
+        'trial_ends_at': trial_ends_at or '—',
+        'paid_until': paid_until or '—',
+        'subscription_line': subscription_line,
+        'login_url': str(login_url or '').rstrip('/'),
+    }
+
+def _render_welcome_template(text, values):
+    out = str(text or '')
+    for key, value in (values or {}).items():
+        out = out.replace('{' + key + '}', str(value))
+    return out
+
+def _welcome_email_valid(email):
+    email = str(email or '').strip()
+    return bool(email and '@' in email and ' ' not in email and email.count('@') == 1 and '.' in email.split('@')[-1])
+
+def _record_welcome_message(cursor, db_type, current_user, user, subject, body, sent, error):
+    p = _ph(db_type)
+    status = 'sent' if sent else 'failed'
+    try:
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO welcome_messages (user_id,company_id,recipient_email,recipient_name,username,company_name,subject,body,status,error,sent_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (user.get('id'), user.get('company_id'), user.get('email') or '', user.get('full_name_ar') or user.get('full_name_en') or user.get('username'), user.get('username'), user.get('company_name') or user.get('company_name_en'), subject, body, status, (error or '')[:500] or None, (current_user or {}).get('username')))
+            row = cursor.fetchone()
+            return row.get('id') if isinstance(row, dict) else (row[0] if row else None)
+        cursor.execute(f"INSERT INTO welcome_messages (user_id,company_id,recipient_email,recipient_name,username,company_name,subject,body,status,error,sent_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                       (user.get('id'), user.get('company_id'), user.get('email') or '', user.get('full_name_ar') or user.get('full_name_en') or user.get('username'), user.get('username'), user.get('company_name') or user.get('company_name_en'), subject, body, status, (error or '')[:500] or None, (current_user or {}).get('username')))
+        return cursor.lastrowid
+    except Exception:
+        try:
+            cursor.execute("ROLLBACK")
+        except Exception:
+            pass
+        return None
+
+def _send_welcome_to_user(cursor, db_type, current_user, user, subject_template, body_template, login_url=''):
+    values = _welcome_values(user, login_url)
+    subject = _render_welcome_template(subject_template or _WELCOME_DEFAULT_SUBJECT, values).strip()
+    body = _render_welcome_template(body_template or _WELCOME_DEFAULT_BODY, values).strip()
+    recipient = str(user.get('email') or '').strip()
+    if _welcome_email_valid(recipient):
+        try:
+            sent, error = _send_email_diag(recipient, subject, body)
+        except Exception as e:
+            sent, error = False, _scrub_mail_err(f'{type(e).__name__}: {e}', recipient)
+    else:
+        sent, error = False, 'لا يوجد بريد إلكتروني صالح لهذا المستخدم'
+    log_id = _record_welcome_message(cursor, db_type, current_user, user, subject, body, bool(sent), error or '')
+    return {
+        'id': log_id,
+        'user_id': user.get('id'),
+        'username': user.get('username'),
+        'recipient_email': recipient,
+        'recipient_name': user.get('full_name_ar') or user.get('full_name_en') or user.get('username'),
+        'company_name': user.get('company_name') or user.get('company_name_en'),
+        'subject': subject,
+        'status': 'sent' if sent else 'failed',
+        'sent': bool(sent),
+        'error': (error or '')[:500] if not sent else '',
+    }
+
 def _platform_guard(current_user):
     """Return (conn, db_type, cursor, p, main_id) or (..., error_response)."""
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
@@ -5283,6 +5393,149 @@ def platform_generate_user_reset_code(current_user, user_id):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/platform/welcome-messages', methods=['GET'])
+@token_required
+def platform_list_welcome_messages(current_user):
+    """Platform-owner welcome-message log + default template (v3.4.22)."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    try:
+        cursor.execute("SELECT * FROM welcome_messages ORDER BY id DESC LIMIT 100")
+        rows = dict_fetchall(cursor, db_type)
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        rows = []
+    cursor.close()
+    for r in rows:
+        r['created_at'] = str(r.get('created_at') or '')[:19]
+    return jsonify({'success': True, 'messages': rows, 'smtp_configured': _mail_configured(),
+                    'default_subject': _WELCOME_DEFAULT_SUBJECT, 'default_body': _WELCOME_DEFAULT_BODY})
+
+@app.route('/api/platform/welcome-messages/send', methods=['POST'])
+@token_required
+def platform_send_welcome_messages(current_user):
+    """Send a welcome email to one user, or one-click to recent new users.
+
+    Body: {target_type:'user', user_id} or {target_type:'new_users', days:30,
+    only_without_welcome:true}. Subject/body are editable templates preserving
+    placeholders such as {name}, {company}, {username}, {trial_ends_at},
+    {subscription_line} and {login_url}. Every attempt is logged.
+    """
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        cursor.close(); return jsonify({'success': False, 'message': 'بيانات الإرسال غير صالحة'}), 400
+
+    def _template(name, limit, default):
+        value = data.get(name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:limit]
+        return default
+
+    subject_template = _template('subject', 300, _WELCOME_DEFAULT_SUBJECT)
+    body_template = _template('body', 8000, _WELCOME_DEFAULT_BODY)
+    raw_login_url = data.get('login_url') if isinstance(data.get('login_url'), str) else ''
+    login_url = raw_login_url.strip() if raw_login_url.strip().startswith(('http://', 'https://')) else request.host_url
+    target_type = str(data.get('target_type') or ('user' if data.get('user_id') else 'new_users')).strip().lower()
+    user_sql = f"""SELECT u.id, u.username, u.full_name_ar, u.full_name_en, u.email, u.role,
+        u.company_id, u.is_active, u.created_at,
+        c.name_ar AS company_name, c.name_en AS company_name_en, c.code AS company_code,
+        c.trial_ends_at, c.paid_until, c.plan, c.suspended AS company_suspended
+        FROM users u LEFT JOIN companies c ON c.id = u.company_id"""
+
+    def _truthy(v):
+        return v is True or v == 1 or str(v).lower() in ('1', 'true', 't', 'yes')
+
+    try:
+        if target_type == 'user':
+            try:
+                user_id = int(data.get('user_id') or data.get('id') or 0)
+            except Exception:
+                cursor.close(); return jsonify({'success': False, 'message': 'اختر مستخدمًا صالحًا'}), 400
+            if not user_id:
+                cursor.close(); return jsonify({'success': False, 'message': 'اختر مستخدمًا صالحًا'}), 400
+            cursor.execute(user_sql + f" WHERE u.id = {p} LIMIT 1", (user_id,))
+            target = dict_fetchone(cursor, db_type)
+            if not target:
+                cursor.close(); return jsonify({'success': False, 'message': 'المستخدم غير موجود'}), 404
+            result = _send_welcome_to_user(cursor, db_type, current_user, target, subject_template, body_template, login_url)
+            audit_insert(cursor, db_type, current_user, 'platform_send_welcome', 'welcome_message', result.get('id') or user_id, None,
+                         {'user_id': user_id, 'recipient_email': result.get('recipient_email'), 'status': result.get('status')})
+            conn.commit(); cursor.close()
+            return jsonify({'success': True, 'sent': result.get('sent'), 'message_type': 'user',
+                            'sent_count': 1 if result.get('sent') else 0, 'failed_count': 0 if result.get('sent') else 1,
+                            'skipped_count': 0, 'results': [result],
+                            'message': 'تم إرسال رسالة الترحيب' if result.get('sent') else ('تعذّر إرسال رسالة الترحيب: ' + (result.get('error') or 'خطأ غير معروف'))})
+
+        if target_type in ('new_users', 'recent_users'):
+            try:
+                days = int(data.get('days') or 30)
+            except Exception:
+                cursor.close(); return jsonify({'success': False, 'message': 'عدد الأيام غير صالح'}), 400
+            days = max(1, min(days, 365))
+            only_without = data.get('only_without_welcome', True)
+            if isinstance(only_without, str):
+                only_without = only_without.strip().lower() not in ('0', 'false', 'no', 'off')
+            else:
+                only_without = bool(only_without)
+            welcomed_ids = set()
+            if only_without:
+                cursor.execute("SELECT user_id FROM welcome_messages WHERE status = 'sent' AND user_id IS NOT NULL")
+                welcomed_ids = {r.get('user_id') for r in dict_fetchall(cursor, db_type)}
+            cursor.execute(user_sql + " WHERE u.email IS NOT NULL AND u.email <> '' ORDER BY u.created_at DESC, u.id DESC")
+            rows = dict_fetchall(cursor, db_type)
+            cutoff = _today_riyadh() - datetime.timedelta(days=days - 1)
+            candidates = []
+            skipped = 0
+            for u in rows:
+                created = _parse_iso_date(u.get('created_at'))
+                if str(u.get('id')) == str(current_user.get('id')):
+                    skipped += 1; continue
+                if str(u.get('company_id')) == str(main_id) and u.get('role') == 'admin':
+                    skipped += 1; continue
+                if not _welcome_email_valid(u.get('email')) or not _truthy(u.get('is_active')) or _truthy(u.get('company_suspended')):
+                    skipped += 1; continue
+                if not created or created < cutoff:
+                    skipped += 1; continue
+                if only_without and u.get('id') in welcomed_ids:
+                    skipped += 1; continue
+                candidates.append(u)
+            total_matches = len(candidates)
+            candidates = candidates[:100]
+            results = []
+            for u in candidates:
+                result = _send_welcome_to_user(cursor, db_type, current_user, u, subject_template, body_template, login_url)
+                results.append(result)
+                conn.commit()
+            sent_count = sum(1 for r in results if r.get('sent'))
+            failed_count = len(results) - sent_count
+            audit_insert(cursor, db_type, current_user, 'platform_send_welcome_bulk', 'welcome_message', None, None,
+                         {'days': days, 'only_without_welcome': only_without, 'sent': sent_count, 'failed': failed_count, 'skipped': skipped})
+            conn.commit(); cursor.close()
+            return jsonify({'success': True, 'message_type': 'new_users', 'days': days,
+                            'sent_count': sent_count, 'failed_count': failed_count, 'skipped_count': skipped,
+                            'total_matches': total_matches, 'truncated': total_matches > len(candidates),
+                            'only_without_welcome': only_without, 'results': results,
+                            'message': f'تم إرسال الترحيب إلى {sent_count} مستخدم' + (f'، وفشل إرسال {failed_count}' if failed_count else '') + (f'، وتم تخطي {skipped}' if skipped else '')})
+
+        cursor.close()
+        return jsonify({'success': False, 'message': 'نوع المستلمين غير معروف — اختر مستخدمًا محددًا أو المستخدمين الجدد'}), 400
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        cursor.close()
+        return jsonify({'success': False, 'message': 'تعذر إرسال رسائل الترحيب: ' + str(e)[:300]}), 400
 
 @app.route('/api/platform/notifications', methods=['GET'])
 @token_required

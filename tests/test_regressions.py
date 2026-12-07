@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v5" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v6" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -525,6 +525,60 @@ _r = c.post("/api/auth/reset-password", json={"username": _suffix, "code": _code
 check("generated code resets password without old password", _r.get_json().get("success") is True, _r.get_json())
 _r = c.post("/api/auth/login", json={"username": _suffix, "password": "newsecret123"})
 check("login after platform reset code", _r.status_code == 200, _r.status_code)
+
+# --- v3.4.22 Platform-owner welcome messages to new users ---
+check("welcome UI present", 'id="plat-welcome-panel"' in _fe_src and 'id="plat-welcome-user"' in _fe_src
+      and "sendPlatWelcomeToUser" in _fe_src and "sendPlatWelcomeToNewUsers" in _fe_src
+      and "preparePlatWelcome" in _fe_src and "loadPlatWelcomeMessages" in _fe_src)
+_r = c.get("/api/platform/welcome-messages", headers=LH)
+check("welcome log blocked for tenant admin", _r.status_code == 403, _r.status_code)
+_r = c.post("/api/platform/welcome-messages/send", json={"target_type": "user", "user_id": _login_user}, headers=LH)
+check("welcome send blocked for tenant admin", _r.status_code == 403, _r.status_code)
+_r = c.get("/api/platform/welcome-messages", headers=Hadmin)
+check("welcome log owner path + default template", _r.status_code == 200 and "smtp_configured" in (_r.get_json() or {})
+      and "{name}" in (_r.get_json().get("default_body") or "") and "{company}" in (_r.get_json().get("default_body") or ""), _r.get_json())
+
+_appmod = sys.modules["app"]
+_orig_send = _appmod._send_email_diag
+_sent_capture = []
+def _fake_send(to_email, subject, body):
+    _sent_capture.append({"to": to_email, "subject": subject, "body": body})
+    if to_email == "tenant@rg.com":
+        return False, "forced failure"
+    return True, ""
+_appmod._send_email_diag = _fake_send
+try:
+    _r = c.post("/api/platform/welcome-messages/send", json={
+        "target_type": "user", "user_id": _login_user,
+        "subject": "أهلًا {name} في {company}",
+        "body": "مرحبًا {name} — الشركة: {company} — المستخدم: {username} — الدخول: {login_url}"}, headers=Hadmin)
+    _wj = _r.get_json() or {}
+    check("owner sends welcome to one user", _r.status_code == 200 and _wj.get("sent") is True and (_wj.get("results") or [{}])[0].get("status") == "sent", (_r.status_code, _wj))
+    _cap = _sent_capture[-1] if _sent_capture else {}
+    check("welcome placeholders rendered", _cap.get("to") == "loginsec@test.com" and "loginsec" in _cap.get("body", "")
+          and "شركة فحص الدخول" in _cap.get("body", "") and "http://localhost" in _cap.get("body", ""), _cap)
+    _r = c.get("/api/platform/welcome-messages", headers=Hadmin)
+    _logs = _r.get_json().get("messages", [])
+    check("welcome send recorded without secrets", any(x.get("recipient_email") == "loginsec@test.com" and x.get("status") == "sent" for x in _logs)
+          and "password_hash" not in str(_logs) and "newsecret123" not in str(_logs), _logs[:2])
+
+    _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "new_users", "days": 30, "only_without_welcome": True}, headers=Hadmin)
+    _wj = _r.get_json() or {}
+    _bulk_names = [x.get("username") for x in _wj.get("results", [])]
+    check("bulk welcome to new users skips already-welcomed", _r.status_code == 200 and _wj.get("success") is True
+          and _suffix not in _bulk_names and (_wj.get("sent_count") or 0) >= 1, (_r.status_code, _wj.get("sent_count"), _wj.get("failed_count"), _bulk_names[:8]))
+
+    _tenant_uid = next((u.get("id") for u in c.get("/api/platform/users", headers=Hadmin).get_json().get("users", []) if u.get("username") == "rgtenant"), None)
+    _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "user", "user_id": _tenant_uid}, headers=Hadmin)
+    _wj = _r.get_json() or {}
+    check("failed welcome recorded + reported", _r.status_code == 200 and _wj.get("sent") is False and _wj.get("failed_count") == 1, (_r.status_code, _wj))
+    _r = c.get("/api/platform/welcome-messages", headers=Hadmin)
+    check("failed welcome in log", any(x.get("recipient_email") == "tenant@rg.com" and x.get("status") == "failed" for x in _r.get_json().get("messages", [])), _r.status_code)
+
+    _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "new_users", "days": 30, "only_without_welcome": False}, headers=Hadmin)
+    check("bulk resend when only_without_welcome is false", _suffix in [x.get("username") for x in (_r.get_json() or {}).get("results", [])], _r.status_code)
+finally:
+    _appmod._send_email_diag = _orig_send
 
 # --- v3.4.21 duplicate-sale protection + Riyadh business dates + speed guards ---
 check("POS submit button disables while saving", 'id="pos-submit-btn" type="submit"' in _fe_src and "submitBtn.disabled = true" in _fe_src and "جاري تنفيذ البيع..." in _fe_src)
