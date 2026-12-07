@@ -379,10 +379,10 @@ check("flash auto opens current day", "loadFlash(true)" in _fe_src)
 check("customer save waits for meta ready", 'id="cust-save-btn" type="submit" disabled' in _fe_src and "_metaOk" in _fe_src)
 _r = c.post("/api/goods-receipts", json={"supplier_name": "ZERO-S", "store_id": MAIN, "vat_treatment": "exempt",
              "items": [{"item_id": excl_id, "quantity_purchase": 0, "unit_cost_purchase": 100}]}, headers=H("storekeeper"))
-check("GRN rejects zero quantity server-side", _r.status_code == 400 and "Quantity must be positive" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+check("GRN rejects zero quantity server-side (Arabic message)", _r.status_code == 400 and "الكمية يجب أن تكون أكبر من صفر" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 _r = c.post("/api/goods-receipts", json={"supplier_name": "ZERO-S", "store_id": MAIN, "vat_treatment": "exempt",
              "items": [{"item_id": excl_id, "quantity_purchase": -1, "unit_cost_purchase": 100}]}, headers=H("storekeeper"))
-check("GRN rejects negative quantity server-side", _r.status_code == 400 and "Quantity must be positive" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+check("GRN rejects negative quantity server-side (Arabic message)", _r.status_code == 400 and "الكمية يجب أن تكون أكبر من صفر" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v4" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v5" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -525,6 +525,41 @@ _r = c.post("/api/auth/reset-password", json={"username": _suffix, "code": _code
 check("generated code resets password without old password", _r.get_json().get("success") is True, _r.get_json())
 _r = c.post("/api/auth/login", json={"username": _suffix, "password": "newsecret123"})
 check("login after platform reset code", _r.status_code == 200, _r.status_code)
+
+# --- v3.4.21 duplicate-sale protection + Riyadh business dates + speed guards ---
+check("POS submit button disables while saving", 'id="pos-submit-btn" type="submit"' in _fe_src and "submitBtn.disabled = true" in _fe_src and "جاري تنفيذ البيع..." in _fe_src)
+check("POS sends idempotency key and reuses it only for exact retry", "idempotency_key: window._posPendingSale.key" in _fe_src and "_posPendingSale.payloadKey !== payloadKey" in _fe_src)
+check("POS idempotency enforced server-side", "def _pos_idem_existing" in src and "idempotency_keys" in src and "Idempotency-Key" in src)
+check("flash defaults to Riyadh date in UI", "_riyadhToday()" in _fe_src and "Asia/Riyadh" in _fe_src and "fd.value = _riyadhToday()" in _fe_src)
+check("spoilage + flash default to Riyadh date server-side", "_entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())" in src and "date_q = request.args.get('date') or _today_riyadh().isoformat()" in src)
+check("hot-path indexes created at startup", "idx_pos_sales_company_date" in src and "idx_pos_items_sale" in src and "idx_spoilage_company_date" in src)
+
+_idem_item = c.post("/api/items", json={"sku": "RG-IDEM", "name_ar": "صنف منع التكرار", "type": "product", "uom": "piece",
+                                         "standard_cost": 4, "current_cost": 4, "current_stock": 5}, headers=Hadmin).get_json()
+_idem_item_id = _idem_item.get("id")
+_idem_payload = {"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "cash",
+                 "vat_treatment": "exempt", "items": [{"line_type": "item", "item_id": _idem_item_id, "quantity": 1, "unit_price": 10}],
+                 "idempotency_key": "rg-pos-idem-001"}
+_r1 = c.post("/api/pos-sales", json=_idem_payload, headers=Hadmin)
+_j1 = _r1.get_json() or {}
+check("idempotent POS first sale succeeds", _r1.status_code == 200 and _j1.get("success") is True and bool(_j1.get("id")), (_r1.status_code, _j1))
+_r2 = c.post("/api/pos-sales", json=_idem_payload, headers=Hadmin)
+_j2 = _r2.get_json() or {}
+check("idempotent POS retry returns same sale", _r2.status_code == 200 and _j2.get("success") is True and _j2.get("duplicate") is True and _j2.get("id") == _j1.get("id"), (_r2.status_code, _j2))
+_idem_item_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _idem_item_id), {})
+check("idempotent POS retry does not decrement stock twice", float(_idem_item_now.get("current_stock") or 0) == 4, _idem_item_now.get("current_stock"))
+_payload3 = dict(_idem_payload); _payload3["idempotency_key"] = "rg-pos-idem-002"
+_r3 = c.post("/api/pos-sales", json=_payload3, headers=Hadmin)
+_j3 = _r3.get_json() or {}
+check("different idempotency key creates a new sale", _j3.get("success") is True and bool(_j3.get("id")) and _j3.get("id") != _j1.get("id"), (_r3.status_code, _j3))
+_idem_item_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _idem_item_id), {})
+
+_r = c.post("/api/spoilage", json={"item_id": _idem_item_id, "quantity": 1, "reason": "فحص تاريخ الرياض",
+             "cost_center_id": centers["RESTAURANT"]["id"], "entry_date": "2026-12-08"}, headers=Hadmin)
+_sp_id = (_r.get_json() or {}).get("id")
+_sp_rows = c.get("/api/spoilage", headers=Hadmin).get_json().get("spoilage", [])
+_sp_row = next((x for x in _sp_rows if x.get("id") == _sp_id), {})
+check("spoilage stores explicit Riyadh business date", _r.get_json().get("success") is True and str(_sp_row.get("entry_date") or "").startswith("2026-12-08"), (_r.status_code, _sp_row.get("entry_date")))
 
 print()
 if fails:

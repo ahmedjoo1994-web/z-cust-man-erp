@@ -1123,7 +1123,7 @@ def get_item_cost_row(cursor, db_type, item_id):
 
 def record_movement(cursor, db_type, company_id, item_id, movement_type, quantity, unit_cost=None,
                     store_id=None, cost_center_id=None, reference_type=None, reference_id=None,
-                    notes=None, batch_no=None, expiry_date=None, update_avg=True):
+                    notes=None, batch_no=None, expiry_date=None, update_avg=True, movement_date=None):
     """Insert an inventory movement and update global item stock.
     For 'in' movements the weighted-average cost is recomputed when update_avg."""
     p = _ph(db_type)
@@ -1189,18 +1189,19 @@ def record_movement(cursor, db_type, company_id, item_id, movement_type, quantit
     except Exception:
         pass
     total = qty * eff_cost
+    _movement_date = str(movement_date or _today_riyadh().isoformat())[:10]
     if db_type == 'postgres':
         cursor.execute("""
             INSERT INTO inventory_movements
-            (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id
-        """, (item_id, movement_type, qty, eff_cost, total, reference_type, reference_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id))
+            (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id
+        """, (item_id, movement_type, _movement_date, qty, eff_cost, total, reference_type, reference_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id))
         return cursor.fetchone()['id']
     cursor.execute("""
         INSERT INTO inventory_movements
-        (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-    """, (item_id, movement_type, qty, eff_cost, total, reference_type, reference_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id))
+        (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (item_id, movement_type, _movement_date, qty, eff_cost, total, reference_type, reference_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id))
     return cursor.lastrowid
 
 def init_tourism_db(cursor, db_type, conn):
@@ -1360,6 +1361,43 @@ def init_tourism_db(cursor, db_type, conn):
             conn.rollback()
         except Exception:
             pass
+
+    # v3.4.21: POS sale idempotency keys (double-click / retry protection)
+    try:
+        if db_type == 'postgres':
+            cursor.execute("CREATE TABLE IF NOT EXISTS idempotency_keys (id SERIAL PRIMARY KEY, company_id INTEGER NOT NULL, idem_key VARCHAR(100) NOT NULL, entity_type VARCHAR(50) NOT NULL, entity_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(company_id, idem_key))")
+        else:
+            cursor.execute("CREATE TABLE IF NOT EXISTS idempotency_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, idem_key TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(company_id, idem_key))")
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+    # v3.4.21: hot-path indexes (additive, IF NOT EXISTS both dialects)
+    for _idx_sql in [
+        "CREATE INDEX IF NOT EXISTS idx_pos_sales_company_date ON pos_sales(company_id, sale_date)",
+        "CREATE INDEX IF NOT EXISTS idx_pos_items_sale ON pos_sale_items(sale_id)",
+        "CREATE INDEX IF NOT EXISTS idx_movements_company_item ON inventory_movements(company_id, item_id)",
+        "CREATE INDEX IF NOT EXISTS idx_movements_company_date ON inventory_movements(company_id, movement_date)",
+        "CREATE INDEX IF NOT EXISTS idx_journal_lines_journal ON journal_lines(journal_id)",
+        "CREATE INDEX IF NOT EXISTS idx_journals_company_ref ON journal_entries(company_id, reference_type, reference_id)",
+        "CREATE INDEX IF NOT EXISTS idx_cost_entries_company ON cost_entries(company_id)",
+        "CREATE INDEX IF NOT EXISTS idx_items_company_active ON items(company_id, is_active)",
+        "CREATE INDEX IF NOT EXISTS idx_grn_items_grn ON grn_items(grn_id)",
+        "CREATE INDEX IF NOT EXISTS idx_spoilage_company_date ON spoilage_log(company_id, entry_date)",
+        "CREATE INDEX IF NOT EXISTS idx_customers_company ON customers(company_id)",
+        "CREATE INDEX IF NOT EXISTS idx_idem_company_key ON idempotency_keys(company_id, idem_key)",
+    ]:
+        try:
+            cursor.execute(_idx_sql)
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    conn.commit()
 
     _ensure_per_company_uniques(cursor, db_type, conn)
 
@@ -2496,7 +2534,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.20'
+        'version': '3.4.21'
     })
 
 # ============================================================
@@ -2802,20 +2840,21 @@ def add_spoilage(current_user):
             return jsonify({'success': False, 'message': 'Item not found'}), 400
         qty = float(data.get('quantity', 0))
         unit_cost = float(item.get('current_cost') or 0)
+        _entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())[:10]
         if db_type == 'postgres':
-            cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id']))
+            cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
             new_id = cursor.fetchone()['id']
         else:
-            cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p})",
-                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id']))
+            cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
+                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
             new_id = cursor.lastrowid
         if qty > 0:
             record_movement(cursor, db_type, current_user['company_id'], data['item_id'], 'out', qty, unit_cost,
                             store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
-                            reference_type='spoilage', reference_id=new_id, notes=data.get('reason',''))
+                            reference_type='spoilage', reference_id=new_id, notes=data.get('reason',''), movement_date=_entry_date)
             if unit_cost > 0:
-                safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), datetime.date.today().isoformat(),
+                safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _entry_date,
                                   f"Spoilage write-off: {data.get('reason','')}", 'spoilage', new_id,
                                   [{'account_code': '5130', 'debit': round(qty * unit_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
                                    {'account_code': '1310', 'debit': 0, 'credit': round(qty * unit_cost, 2)}])
@@ -3109,7 +3148,7 @@ def add_goods_receipt(current_user):
             qty_p = float(line.get('quantity_purchase', 0) or 0)
             if qty_p <= 0:
                 item_name = item.get('name_ar') or item.get('name_en') or item.get('sku') or str(item['id'])
-                raise ValueError(f"Quantity must be positive for item {item_name} (received: {qty_p})")
+                raise ValueError(f"الكمية يجب أن تكون أكبر من صفر للصنف {item_name} (الكمية المستلمة: {qty_p})")
             entered_unit = float(line.get('unit_cost_purchase', 0) or 0)
             line_treatment = _vat_treatment(data, line)
             line_rate = float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else vat_rate
@@ -3188,13 +3227,50 @@ def get_pos_sales(current_user):
     cursor.close()
     return jsonify({'sales': rows})
 
+def _pos_idem_existing(cursor, db_type, company_id, idem_key):
+    """Return (status, payload) if this idempotency key already produced a sale."""
+    p = _ph(db_type)
+    cursor.execute(f"SELECT entity_id FROM idempotency_keys WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'pos_sale' LIMIT 1", (company_id, idem_key))
+    row = dict_fetchone(cursor, db_type)
+    if not row:
+        return None
+    sale_id = row.get('entity_id')
+    if not sale_id:
+        return 409, {'success': False, 'message': 'جارٍ تنفيذ نفس البيع الآن — انتظر إتمام العملية وحدّث المبيعات'}
+    cursor.execute(f"SELECT * FROM pos_sales WHERE id = {p} AND company_id = {p} LIMIT 1", (sale_id, company_id))
+    sale = dict_fetchone(cursor, db_type)
+    if not sale:
+        return 404, {'success': False, 'message': 'البيع المرتبط بمفتاح التأكيد غير موجود'}
+    cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (sale_id,))
+    _crow = dict_fetchone(cursor, db_type) or {}
+    _cost = round(float(_crow.get('tc') or 0), 2)
+    _net = round(float(sale.get('net_amount') or 0), 2)
+    return 200, {'success': True, 'duplicate': True, 'idempotent_replay': True, 'id': sale.get('id'),
+                 'sale_number': sale.get('sale_number'), 'total_amount': round(float(sale.get('total_amount') or 0), 2),
+                 'total_cost': _cost, 'margin': round(_net - _cost, 2), 'vat_amount': round(float(sale.get('vat_amount') or 0), 2),
+                 'net_amount': _net, 'payment_method': sale.get('payment_method')}
+
 @app.route('/api/pos-sales', methods=['POST'])
 @token_required
 def add_pos_sale(current_user):
     data = request.json or {}
-    sale_date = data.get('sale_date') or datetime.datetime.now().isoformat()
+    sale_date = data.get('sale_date') or _riyadh_now().replace(tzinfo=None).isoformat()
     sale_type = data.get('sale_type', 'bazaar')
+    _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if _idem_key:
+        try:
+            _existing = _pos_idem_existing(cursor, db_type, current_user['company_id'], _idem_key)
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            _existing = None
+        if _existing:
+            _status, _payload = _existing
+            cursor.close()
+            return jsonify(_payload), _status
     if is_period_closed(cursor, db_type, sale_date):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
@@ -3257,6 +3333,25 @@ def add_pos_sale(current_user):
             cursor.close()
             return jsonify({'success': False, 'message': _cl_err}), 400
     sale_number = data.get('sale_number') or (_unique_number('POS'))
+    _idem_reserved = False
+    if _idem_key:
+        try:
+            cursor.execute(f"INSERT INTO idempotency_keys (company_id,idem_key,entity_type,entity_id) VALUES ({p},{p},'pos_sale',NULL)", (current_user['company_id'], _idem_key))
+            _idem_reserved = True
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            try:
+                _existing = _pos_idem_existing(cursor, db_type, current_user['company_id'], _idem_key)
+            except Exception:
+                _existing = None
+            if _existing:
+                _status, _payload = _existing
+                cursor.close()
+                return jsonify(_payload), _status
+            _idem_reserved = False
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,customer_id,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
@@ -3266,19 +3361,21 @@ def add_pos_sale(current_user):
             cursor.execute(f"INSERT INTO pos_sales (sale_number,cost_center_id,sale_type,sale_date,total_amount,vat_amount,vat_rate,vat_treatment,net_amount,payment_method,payment_reference,customer_id,currency,exchange_rate,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (sale_number, data.get('cost_center_id'), sale_type, sale_date, total_amount, vat_amount, vat_rate, pos_treatment, net_amount, payment_method, data.get('payment_reference',''), _customer_id, (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), data.get('notes',''), current_user['company_id']))
             sale_id = cursor.lastrowid
+        if _idem_reserved:
+            cursor.execute(f"UPDATE idempotency_keys SET entity_id = {p} WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'pos_sale'", (sale_id, current_user['company_id'], _idem_key))
         for pl in plans:
             cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost']))
             if pl['line_type'] == 'item':
                 record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], pl['item'].get('current_cost'),
                                 store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
-                                reference_type='pos_sale', reference_id=sale_id, notes=sale_number)
+                                reference_type='pos_sale', reference_id=sale_id, notes=sale_number, movement_date=str(sale_date)[:10])
             else:
                 for iid, gq in pl['explosion'].items():
                     irow = get_item_cost_row(cursor, db_type, iid)
                     record_movement(cursor, db_type, current_user['company_id'], iid, 'out', gq * pl['qty'], (irow or {}).get('current_cost'),
                                     store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
-                                    reference_type='pos_recipe', reference_id=sale_id, notes=sale_number)
+                                    reference_type='pos_recipe', reference_id=sale_id, notes=sale_number, movement_date=str(sale_date)[:10])
         for a in allocations:
             cursor.execute(f"INSERT INTO package_allocations (sale_id,cost_center_id,percent) VALUES ({p},{p},{p})",
                            (sale_id, a.get('cost_center_id'), float(a.get('percent', 0) or 0)))
@@ -3412,20 +3509,25 @@ def _date_where(col, from_date, to_date, db_type, params):
 @app.route('/api/reports/flash', methods=['GET'])
 @token_required
 def flash_report(current_user):
-    date_q = request.args.get('date') or datetime.date.today().isoformat()
+    date_q = request.args.get('date') or _today_riyadh().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     date_expr = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
     cursor.execute(f"""SELECT ps.*, cc.name_ar AS center_name FROM pos_sales ps
         LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id
         WHERE ps.company_id = {p} AND {date_expr} = {p}""", (current_user['company_id'], date_q))
     sales = dict_fetchall(cursor, db_type)
+    _cost_by_sale = {}
+    _sale_ids = [s.get('id') for s in sales if s.get('id') is not None]
+    if _sale_ids:
+        _marks = ','.join([p] * len(_sale_ids))
+        cursor.execute(f"SELECT sale_id, COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id IN ({_marks}) GROUP BY sale_id", tuple(_sale_ids))
+        for _cr in dict_fetchall(cursor, db_type):
+            _cost_by_sale[_cr.get('sale_id')] = float(_cr.get('tc') or 0)
     by_center = {}
     fb_revenue = 0.0; fb_cost = 0.0; comp_cost = 0.0; staff_cost = 0.0
     total_revenue = 0.0; total_cost = 0.0
     for s in sales:
-        cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
-        row = dict_fetchone(cursor, db_type)
-        cst = float((row or {}).get('tc') or 0)
+        cst = float(_cost_by_sale.get(s.get('id'), 0) or 0)
         rev = _sale_net_amount(s)
         key = s.get('center_name') or f"Center {s.get('cost_center_id')}"
         b = by_center.setdefault(key, {'center': key, 'revenue': 0.0, 'cost': 0.0})
@@ -3801,21 +3903,26 @@ def export_stock_card_xlsx(current_user):
 @app.route('/api/export/flash.xlsx', methods=['GET'])
 @token_required
 def export_flash_xlsx(current_user):
-    date_q = request.args.get('date') or datetime.date.today().isoformat()
+    date_q = request.args.get('date') or _today_riyadh().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     date_expr = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
     # Accurate aggregation in python (net revenue):
     cursor.execute(f"SELECT ps.*, cc.name_ar AS center_name FROM pos_sales ps LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id WHERE ps.company_id = {p} AND {date_expr} = {p}", (current_user['company_id'], date_q))
     sales = dict_fetchall(cursor, db_type)
+    _cost_by_sale = {}
+    _sale_ids = [s.get('id') for s in sales if s.get('id') is not None]
+    if _sale_ids:
+        _marks = ','.join([p] * len(_sale_ids))
+        cursor.execute(f"SELECT sale_id, COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id IN ({_marks}) GROUP BY sale_id", tuple(_sale_ids))
+        for _cr in dict_fetchall(cursor, db_type):
+            _cost_by_sale[_cr.get('sale_id')] = float(_cr.get('tc') or 0)
     agg = {}
     for s in sales:
-        cursor.execute(f"SELECT COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id = {p}", (s['id'],))
-        tc_row = dict_fetchone(cursor, db_type)
         key = (s.get('center_name') or '', s.get('sale_type') or '')
         a = agg.setdefault(key, {'date': date_q, 'center': key[0], 'sale_type': key[1], 'revenue': 0.0, 'cost': 0.0})
         if s.get('sale_type') not in ('complimentary', 'staff_meal'):
             a['revenue'] += _sale_net_amount(s)
-        a['cost'] += float((tc_row or {}).get('tc') or 0)
+        a['cost'] += float(_cost_by_sale.get(s.get('id'), 0) or 0)
     cursor.close()
     return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx')
 
@@ -6105,6 +6212,15 @@ def _create_reset_code(cursor, db_type, user_row):
 # v3.4.8: PLATFORM OWNER — trial (45 days) / paid subscriptions / notifications
 # ============================================================
 TRIAL_DAYS = 45
+
+def _riyadh_now():
+    """Current time in Asia/Riyadh (fixed UTC+3, no DST)."""
+    return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
+
+def _today_riyadh():
+    """Today's business date in Asia/Riyadh (fixed UTC+3, no DST) — used for
+    spoilage/flash so late-night local entries land on the correct day."""
+    return _riyadh_now().date()
 
 def _parse_iso_date(s):
     if not s:

@@ -804,7 +804,7 @@
                             <input id="pos-reference" placeholder="رقم الغرفة / مرجع الدفع (اختياري)" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <select id="pos-customer" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
                             <input id="pos-alloc" placeholder="تقسيم باقة: centerId:70,centerId:30" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
-                            <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">تنفيذ البيع وخصم المخزون</button>
+                            <button id="pos-submit-btn" type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium disabled:opacity-60 disabled:cursor-not-allowed">تنفيذ البيع وخصم المخزون</button>
                         </form>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
@@ -2790,7 +2790,7 @@
                 });
             } catch (e) { console.error(e); }
             const fd = document.getElementById('flash-date');
-            if (fd && !fd.value) fd.value = new Date().toISOString().slice(0, 10);
+            if (fd && !fd.value) fd.value = _riyadhToday();
         }
 
         async function addIngredient() {
@@ -2810,8 +2810,8 @@
             try {
                 const dateEl = document.getElementById('flash-date');
                 let date = '';
-                if (autoDate && dateEl && !dateEl.value) { dateEl.value = new Date().toISOString().slice(0, 10); }
-                date = (dateEl && dateEl.value) || new Date().toISOString().slice(0, 10);
+                if (autoDate && dateEl && !dateEl.value) { dateEl.value = _riyadhToday(); }
+                date = (dateEl && dateEl.value) || _riyadhToday();
                 const _tb0 = document.getElementById('flash-table-body');
                 if (_tb0) _tb0.innerHTML = '<tr><td class="px-3 py-2 text-gray-400" colspan="3"><i class="fa-solid fa-spinner fa-spin ml-2"></i>جارٍ التحميل...</td></tr>';
                 document.getElementById('flash-summary').innerHTML = '<span class="text-gray-400">جارٍ التحميل…</span>';
@@ -2950,6 +2950,7 @@
         }
 
         function _val(id) { const el = document.getElementById(id); return el ? (el.value || '') : ''; }
+        function _riyadhToday() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
 
         async function downloadExport(kind, params) {
             try {
@@ -3126,6 +3127,9 @@
 
         document.getElementById('pos-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
+            const form = e.currentTarget;
+            const submitBtn = document.getElementById('pos-submit-btn') || form.querySelector('button[type="submit"]');
+            if (form.dataset.submitting === '1' || submitBtn?.disabled) return;
             const allocText = document.getElementById('pos-alloc').value.trim();
             const allocations = allocText ? allocText.split(',').map(s => { const [cid, pct] = s.split(':'); return { cost_center_id: parseInt(cid), percent: parseFloat(pct) }; }).filter(a => a.cost_center_id && a.percent) : [];
             const _pm = document.getElementById('pos-method')?.value || 'cash';
@@ -3135,7 +3139,7 @@
             const line = recipeId
                 ? { line_type: 'recipe', recipe_id: parseInt(recipeId), quantity: parseFloat(document.getElementById('pos-qty').value || 0), unit_price: parseFloat(document.getElementById('pos-price').value || 0) }
                 : { line_type: 'item', item_id: parseInt(document.getElementById('pos-item').value), quantity: parseFloat(document.getElementById('pos-qty').value || 0), unit_price: parseFloat(document.getElementById('pos-price').value || 0) };
-            const res = await fetchAPI('/pos-sales', { method: 'POST', body: JSON.stringify({
+            const payload = {
                 cost_center_id: document.getElementById('pos-center').value ? parseInt(document.getElementById('pos-center').value) : null,
                 sale_type: document.getElementById('pos-type').value,
                 store_id: document.getElementById('pos-store').value ? parseInt(document.getElementById('pos-store').value) : null,
@@ -3144,9 +3148,40 @@
                 vat_rate: document.getElementById('pos-treatment')?.value === 'exempt' ? 0 : parseFloat(document.getElementById('pos-vat')?.value || 0),
                 payment_reference: document.getElementById('pos-reference')?.value || '',
                 customer_id: _cust ? parseInt(_cust) : null,
-                items: [line], allocations }) });
-            showToast(res.success ? `تم البيع — الهامش: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
-            loadSalesSection(); loadMeta();
+                items: [line], allocations
+            };
+            const payloadKey = JSON.stringify(payload);
+            // Reuse the same key only when retrying the exact same sale after a network failure.
+            if (!window._posPendingSale || window._posPendingSale.payloadKey !== payloadKey) {
+                const generatedKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                    ? window.crypto.randomUUID()
+                    : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+                window._posPendingSale = { key: generatedKey, payloadKey, payload };
+            }
+            const pendingPayload = { ...window._posPendingSale.payload, idempotency_key: window._posPendingSale.key };
+            const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+            form.dataset.submitting = '1';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-2"></i>جاري تنفيذ البيع...';
+            }
+            try {
+                const res = await fetchAPI('/pos-sales', { method: 'POST', body: JSON.stringify(pendingPayload) });
+                // Any HTTP response is definitive: clear the pending key so the next click is a new sale.
+                window._posPendingSale = null;
+                if (res.success && res.duplicate) {
+                    showToast('تم تسجيل هذا البيع بالفعل — لم يتم تكراره', 'success');
+                } else {
+                    showToast(res.success ? `تم البيع — الهامش: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
+                }
+                if (res.success) { loadSalesSection(); loadMeta(); }
+            } catch (err) {
+                // Network/subscription interruption: keep the same key for an exact retry.
+                showToast('تعذر إتمام الاتصال بالخادم — تحقق من المبيعات قبل الضغط مرة أخرى', 'danger');
+            } finally {
+                form.dataset.submitting = '';
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = originalBtnHtml; }
+            }
         });
 
         document.getElementById('asset-form')?.addEventListener('submit', async (e) => {
