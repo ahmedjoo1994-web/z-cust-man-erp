@@ -340,6 +340,30 @@ c.put(f"/api/platform/companies/{plat_company_id}/subscription", json={"action":
 _t3, _r3 = login("rgplat", "plat1234")
 check("unsuspended company logs in again", _r3.status_code == 200 and bool(_t3), _r3.status_code)
 
+# v3.4.9 Trial reminders: cron-secret auth, milestone at 2 days left, same-day dedupe, owner notification
+_wf = (ROOT / ".github" / "workflows" / "trial-reminders.yml").read_text(encoding="utf-8")
+check("daily reminders workflow exists", "trial-reminders/run" in _wf and "CRON_SECRET" in _wf)
+_conn = _sq3.connect(_dbp)
+_conn.execute("UPDATE companies SET plan = 'trial', trial_ends_at = ?, paid_until = NULL, last_reminder_sent = NULL WHERE id = ?",
+              ((_dtime.date.today() + _dtime.timedelta(days=2)).isoformat(), plat_company_id))
+_conn.commit(); _conn.close()
+os.environ["CRON_SECRET"] = "rg-test-secret"
+_r = c.post("/api/platform/trial-reminders/run", json={})
+check("reminders without secret rejected", _r.status_code == 403, _r.status_code)
+_r = c.post("/api/platform/trial-reminders/run", json={}, headers={"X-Cron-Secret": "wrong"})
+check("reminders with wrong secret rejected", _r.status_code == 403, _r.status_code)
+_r = c.post("/api/platform/trial-reminders/run", json={}, headers={"X-Cron-Secret": "rg-test-secret"})
+check("reminders run with cron secret", _r.status_code == 200 and (_r.get_json().get("reminded") or 0) >= 1, _r.get_json())
+_r = c.post("/api/platform/trial-reminders/run", json={}, headers={"X-Cron-Secret": "rg-test-secret"})
+check("reminders deduped same day", _r.get_json().get("reminded") == 0, _r.get_json())
+_r = c.post("/api/platform/trial-reminders/run", json={}, headers=Hadmin)
+check("reminders also allowed for platform owner token", _r.status_code == 200, _r.status_code)
+_nl = c.get("/api/platform/notifications", headers=Hadmin).get_json().get("notifications", [])
+check("trial reminder notification recorded", any((n.get("type") == "trial_reminder") for n in _nl), len(_nl))
+_r = c.get("/api/platform/companies", headers=Hadmin)
+check("companies response reports smtp state", "smtp_configured" in (_r.get_json() or {}), list((_r.get_json() or {}).keys())[:8])
+del os.environ["CRON_SECRET"]
+
 # Multi-tenant isolation: a newly registered company starts CLEAN and cannot see main data
 r = c.post("/api/auth/register-public", json={"company_name": "منشأة اختبار العزل", "full_name_ar": "مالك مستقل",
              "username": "rgtenant", "password": "tenant123", "email": "tenant@rg.com", "country_code": "EG"})

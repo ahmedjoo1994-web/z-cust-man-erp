@@ -241,6 +241,7 @@ def init_db():
                     trial_ends_at VARCHAR(20),
                     paid_until VARCHAR(20),
                     suspended BOOLEAN DEFAULT FALSE,
+                    last_reminder_sent VARCHAR(20),
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -391,6 +392,7 @@ def init_db():
                     trial_ends_at TEXT,
                     paid_until TEXT,
                     suspended INTEGER DEFAULT 0,
+                    last_reminder_sent TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -1237,6 +1239,7 @@ def init_tourism_db(cursor, db_type, conn):
         ('companies', 'trial_ends_at', 'VARCHAR(20)', 'TEXT'),
         ('companies', 'paid_until', 'VARCHAR(20)', 'TEXT'),
         ('companies', 'suspended', 'BOOLEAN DEFAULT FALSE', 'INTEGER DEFAULT 0'),
+        ('companies', 'last_reminder_sent', 'VARCHAR(20)', 'TEXT'),
     ]
     for table, col, pg_type, lite_type in migrations:
         try:
@@ -2369,7 +2372,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.8'
+        'version': '3.4.9'
     })
 
 # ============================================================
@@ -4946,9 +4949,11 @@ def platform_list_companies(current_user):
                     'owner_email': ow.get('email'), 'users_count': counts.get(comp['id'], 0),
                     'plan': info['plan'], 'effective': eff, 'days_left': info['days_left'],
                     'trial_ends_at': info['trial_ends_at'], 'paid_until': info['paid_until'],
+                    'last_reminder_sent': comp.get('last_reminder_sent'),
                     'suspended': info['suspended']})
     return jsonify({'success': True, 'main_company_id': main_id, 'companies': out,
-                    'stats': stats, 'unread_notifications': unread})
+                    'stats': stats, 'unread_notifications': unread,
+                    'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip())})
 
 @app.route('/api/platform/notifications', methods=['GET'])
 @token_required
@@ -5065,6 +5070,88 @@ def platform_set_subscription(current_user, company_id):
     audit_insert(cursor, db_type, current_user, 'platform_subscription', 'company', company_id, None, {'action': action, 'note': note})
     conn.commit(); cursor.close()
     return jsonify({'success': True, 'message': note})
+
+@app.route('/api/platform/trial-reminders/run', methods=['POST'])
+def trial_reminders_run():
+    """Daily trial/paid expiry reminders (v3.4.9).
+
+    Auth: X-Cron-Secret header matching CRON_SECRET env (GitHub Actions daily
+    workflow), OR a platform-owner JWT. Emails (best effort, SMTP_* env) go to
+    the tenant admin and the platform owner; an in-app platform notification
+    is always recorded. De-duped per company per day via last_reminder_sent.
+    Milestones: 5, 2, 1, 0 days left, and 1 day after expiry."""
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    secret = os.environ.get('CRON_SECRET', '').strip()
+    provided = (request.headers.get('X-Cron-Secret') or '').strip()
+    authed = bool(secret) and provided == secret
+    if not authed:
+        try:
+            _auth = request.headers.get('Authorization', '')
+            _tok = _auth.split(' ')[1]
+            _data = jwt.decode(_tok, app.config['SECRET_KEY'], algorithms=['HS256'])
+            _cu = {'id': _data['user_id'], 'username': _data['username'], 'role': _data['role'], 'company_id': _data.get('company_id', 1)}
+            authed = _is_platform_owner(cursor, db_type, _cu)
+        except Exception:
+            authed = False
+    if not authed:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+    cursor.execute("SELECT MIN(id) AS mid FROM companies")
+    _mr = dict_fetchone(cursor, db_type)
+    main_id = _mr.get('mid') if _mr else None
+    cursor.execute(f"SELECT * FROM companies WHERE id <> {p}", (main_id,))
+    companies = dict_fetchall(cursor, db_type)
+    cursor.execute("SELECT company_id, username, full_name_ar, email FROM users WHERE role = 'admin' ORDER BY id ASC")
+    owners = {}
+    for _u in dict_fetchall(cursor, db_type):
+        owners.setdefault(_u.get('company_id'), _u)
+    platform_owner_email = (owners.get(main_id) or {}).get('email')
+    smtp_on = bool(os.environ.get('SMTP_HOST', '').strip())
+    today = datetime.date.today()
+    today_iso = today.isoformat()
+    checked = reminded = emailed = 0
+    for comp in companies:
+        info = _subscription_info(comp)
+        checked += 1
+        if info['effective'] == 'suspended':
+            continue
+        days = info['days_left']
+        if days is None or days not in (5, 2, 1, 0, -1):
+            continue
+        if (comp.get('last_reminder_sent') or '')[:10] == today_iso:
+            continue
+        is_trial = str(info['effective']).startswith('trial')
+        kind_ar = 'الفترة التجريبية' if is_trial else 'الاشتراك المدفوع'
+        ends = info['trial_ends_at'] if is_trial else info['paid_until']
+        if days > 0:
+            status_line = f'متبقي {days} يوم على انتهاء {kind_ar} (تنتهي في {ends}).'
+        elif days == 0:
+            status_line = f'{kind_ar} تنتهي اليوم ({ends}).'
+        else:
+            status_line = f'{kind_ar} انتهت بالأمس — دخول الشركة متوقف حتى يفعّل مالك النظام الاشتراك.'
+        tenant = owners.get(comp['id']) or {}
+        tenant_email = tenant.get('email')
+        cname = comp.get('name_ar') or f"شركة {comp['id']}"
+        sent_here = 0
+        if tenant_email:
+            if _send_simple_email(tenant_email,
+                                  f'تذكير: {kind_ar} لشركتك {cname}',
+                                  f'مرحبًا {tenant.get("full_name_ar") or ""},\n\n{status_line}\n'
+                                  f'للاستمرار بعد الانتهاء تواصل مع إدارة نظام Z Cust Man ERP لتفعيل الاشتراك المدفوع.\n'):
+                sent_here += 1
+        if platform_owner_email:
+            if _send_simple_email(platform_owner_email,
+                                  f'تنبيه منصة: {kind_ar} — {cname}',
+                                  f'شركة «{cname}» (المالك: {tenant.get("full_name_ar") or "-"} — {tenant_email or "-"})\n{status_line}\n'
+                                  f'تابعها من لوحة «إدارة المنصة».\n'):
+                sent_here += 1
+        emailed += sent_here
+        cursor.execute(f"INSERT INTO platform_notifications (type,title,body,ref_company_id) VALUES ({p},{p},{p},{p})",
+                       ('trial_reminder', f'{kind_ar} — {cname}', status_line, comp['id']))
+        cursor.execute(f"UPDATE companies SET last_reminder_sent = {p} WHERE id = {p}", (today_iso, comp['id']))
+        reminded += 1
+    conn.commit(); cursor.close()
+    return jsonify({'success': True, 'checked': checked, 'reminded': reminded, 'emailed': emailed, 'smtp_configured': smtp_on})
 
 @app.route('/api/auth/change-password', methods=['POST'])
 @token_required

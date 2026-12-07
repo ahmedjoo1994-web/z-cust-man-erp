@@ -1221,6 +1221,8 @@
                     <button onclick="loadPlatform()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-rotate ml-1"></i> تحديث</button>
                 </div>
 
+                <div id="plat-smtp-banner" class="hidden rounded-xl border px-4 py-3 text-sm font-medium"></div>
+
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div></div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div></div>
@@ -3781,6 +3783,15 @@
                 set('plat-stat-expired', (st.trial_expired || 0) + (st.paid_expired || 0));
                 set('plat-stat-paid', st.paid ?? '-');
                 set('plat-stat-new', st.new_7d ?? '-');
+                const _smtpBanner = document.getElementById('plat-smtp-banner');
+                if (_smtpBanner) {
+                    if (data.smtp_configured) { _smtpBanner.classList.add('hidden'); }
+                    else {
+                        _smtpBanner.className = 'rounded-xl border px-4 py-3 text-sm font-medium bg-amber-50 border-amber-200 text-amber-800';
+                        _smtpBanner.innerHTML = 'تنبيهات الإيميل غير مفعّلة بعد — التذكيرات بتتسجل هنا جوه النظام بس. اضبط متغيرات <b dir="ltr">SMTP_*</b> على Render (راجع <b>docs/email-alerts.md</b>) عشان إيميلات انتهاء التجربة واستعادة كلمة المرور توصل فعليًا.';
+                        _smtpBanner.classList.remove('hidden');
+                    }
+                }
                 const tb = document.getElementById('plat-companies-body');
                 tb.innerHTML = '';
                 (data.companies || []).forEach(c => {
@@ -3804,7 +3815,7 @@
                         <td class="px-3 py-2 text-xs">${c.created_at ? new Date(c.created_at).toLocaleDateString('ar-EG') : '-'}</td>
                         <td class="px-3 py-2">${_platPlanBadge(c)}</td>
                         <td class="px-3 py-2 text-xs">${ends ? new Date(ends + 'T00:00:00').toLocaleDateString('ar-EG') : '-'}</td>
-                        <td class="px-3 py-2 text-xs font-medium">${c.days_left != null ? c.days_left + ' يوم' : '-'}</td>
+                        <td class="px-3 py-2 text-xs font-medium">${c.days_left != null ? `<span class="${c.days_left < 0 ? 'text-red-600 font-bold' : (c.days_left <= 5 ? 'text-amber-600 font-bold' : '')}">${c.days_left} يوم</span>` : '-'}</td>
                         <td class="px-3 py-2">${actions}</td>`;
                     tb.appendChild(tr);
                 });

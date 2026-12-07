@@ -1,0 +1,33 @@
+name: Daily Trial Reminders
+
+# Daily: asks the app to email trial/paid expiry reminders (5/2/1/0/-1 days)
+# to tenant owners + the platform owner, and record in-app notifications.
+# Required repo secret: CRON_SECRET (same value as the Render env var).
+# Until it exists the job exits cleanly with a warning.
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # daily 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send trial reminders
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::CRON_SECRET secret not set - skipping trial reminders (see docs/email-alerts.md)"
+            exit 0
+          fi
+          curl -sS --retry 2 --retry-delay 20 --max-time 280 \
+            -X POST https://z-cust-man-erp.onrender.com/api/platform/trial-reminders/run \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo
