@@ -3856,7 +3856,7 @@
         async function sendPlatTestEmail() {
             const to = (document.getElementById('plat-test-email-to')?.value || '').trim();
             const res = await fetchAPI('/platform/test-email', {method: 'POST', body: JSON.stringify(to ? {to} : {})});
-            showToast(res.message || (res.sent ? 'تم الإرسال' : 'تعذّر الإرسال'), res.sent ? 'success' : 'danger');
+            showToast((res.message || (res.sent ? 'تم الإرسال' : 'تعذّر الإرسال')) + (!res.sent && res.error ? ' | ' + res.error : ''), res.sent ? 'success' : 'danger');
         }
 
         async function markPlatNotifRead(id) {

@@ -2372,7 +2372,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.10'
+        'version': '3.4.11'
     })
 
 # ============================================================
@@ -5091,9 +5091,9 @@ def platform_test_email(current_user):
     if not to_email or '@' not in to_email:
         return jsonify({'success': False, 'sent': False, 'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
                         'message': 'لا يوجد إيميل مستلم — اكتب العنوان صراحة في حقل الاختبار'}), 400
-    sent = _send_simple_email(to_email, 'إيميل اختبار — Z Cust Man ERP',
+    sent, err = _send_email_diag(to_email, 'إيميل اختبار — Z Cust Man ERP',
                               'مرحبًا،\n\nهذا إيميل تجريبي من نظام Z Cust Man ERP للتأكد أن إعدادات SMTP تعمل.\nلو وصلك، كل التنبيهات (انتهاء التجربة واستعادة كلمة المرور) هتوصلك على هذا العنوان.\n')
-    return jsonify({'success': True, 'sent': bool(sent), 'to': to_email,
+    return jsonify({'success': True, 'sent': bool(sent), 'to': to_email, 'error': err if not sent else '',
                     'smtp_configured': bool(os.environ.get('SMTP_HOST', '').strip()),
                     'message': 'تم إرسال الإيميل التجريبي' if sent else 'تعذّر الإرسال — تأكد من ضبط SMTP_* على Render (docs/email-alerts.md)'})
 
@@ -5939,32 +5939,41 @@ def _is_platform_owner(cursor, db_type, current_user):
     except Exception:
         return False
 
-def _send_simple_email(to_email, subject, body):
-    """Best-effort plain email via the same SMTP_* env used for password resets."""
+def _send_email_diag(to_email, subject, body):
+    """Send via SMTP_* env. Returns (sent: bool, scrubbed_error: str)."""
     host = os.environ.get('SMTP_HOST', '').strip()
     if not host or not to_email:
-        return False
+        return False, 'SMTP_HOST not configured'
+    user = os.environ.get('SMTP_USER', '')
+    pw = os.environ.get('SMTP_PASS', '')
+    sender = os.environ.get('SMTP_FROM', '') or user or 'no-reply@zcustman.local'
     try:
         import smtplib
         from email.message import EmailMessage
         port = int(os.environ.get('SMTP_PORT', '587') or 587)
-        user = os.environ.get('SMTP_USER', '')
-        pw = os.environ.get('SMTP_PASS', '')
-        sender = os.environ.get('SMTP_FROM', user or 'no-reply@zcustman.local')
         msg = EmailMessage()
         msg['Subject'] = subject
         msg['From'] = sender
         msg['To'] = to_email
         msg.set_content(body)
-        with smtplib.SMTP(host, port, timeout=8) as smtp:
+        with smtplib.SMTP(host, port, timeout=25) as smtp:
             if os.environ.get('SMTP_TLS', 'true').lower() != 'false':
                 smtp.starttls()
             if user:
                 smtp.login(user, pw)
             smtp.send_message(msg)
-        return True
-    except Exception:
-        return False
+        return True, ''
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+        for secret in (pw, user, sender):
+            if secret:
+                err = err.replace(str(secret), '***')
+        return False, err[:300]
+
+def _send_simple_email(to_email, subject, body):
+    """Best-effort plain email via the same SMTP_* env used for password resets."""
+    sent, _err = _send_email_diag(to_email, subject, body)
+    return sent
 
 def _send_reset_email(email, code, username):
     """Best-effort SMTP delivery when SMTP_* env vars are configured. Returns True if sent."""

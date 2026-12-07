@@ -365,7 +365,7 @@ check("companies response reports smtp state", "smtp_configured" in (_r.get_json
 _r = c.post("/api/platform/test-email", json={"to": "owner@test.com"}, headers=H("gm"))
 check("test-email blocked for non-owner (403)", _r.status_code == 403, _r.status_code)
 _r = c.post("/api/platform/test-email", json={"to": "owner@test.com"}, headers=Hadmin)
-check("test-email owner path reports unsent without SMTP", _r.status_code == 200 and _r.get_json().get("sent") is False and _r.get_json().get("smtp_configured") is False, _r.get_json())
+check("test-email owner path reports unsent without SMTP", _r.status_code == 200 and _r.get_json().get("sent") is False and _r.get_json().get("smtp_configured") is False and "error" in (_r.get_json() or {}), _r.get_json())
 check("test-email UI present", "plat-test-email-to" in _fe_src)
 del os.environ["CRON_SECRET"]
 
