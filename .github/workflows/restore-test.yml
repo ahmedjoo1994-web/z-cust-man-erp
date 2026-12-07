@@ -15,10 +15,10 @@ permissions:
 jobs:
   restore-test:
     runs-on: ubuntu-latest
-    container: postgres:17
+    container: postgres:18
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: testpass
           POSTGRES_DB: restored_test

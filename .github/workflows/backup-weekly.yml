@@ -19,7 +19,7 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    container: postgres:17
+    container: postgres:18
     steps:
       - name: Install tools (git + openssl for checkout/encryption)
         run: |
