@@ -2369,6 +2369,19 @@ def inventory_value_report(current_user):
     cursor.close()
     return jsonify({'inventory': inventory, 'total_value': total_value})
 
+@app.route('/api/ping-db', methods=['GET'])
+def ping_db():
+    """Public liveness probe that also wakes the database compute (v3.4.16).
+    Returns only ok/error - no data. Used by the keep-alive workflow."""
+    try:
+        conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+        cursor.execute("SELECT 1 AS one")
+        cursor.fetchone()
+        cursor.close()
+        return jsonify({'status': 'ok'})
+    except Exception:
+        return jsonify({'status': 'error'}), 503
+
 @app.route('/api/dashboard/stats', methods=['GET'])
 @token_required
 def dashboard_stats(current_user):
@@ -2443,7 +2456,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.15'
+        'version': '3.4.16'
     })
 
 # ============================================================
@@ -6463,6 +6476,13 @@ def serve_index():
 @app.route('/frontend/<path:filename>')
 def serve_frontend(filename):
     return send_from_directory(_frontend_dir(), filename)
+
+@app.route('/sw.js')
+def serve_sw():
+    response = send_from_directory(_frontend_dir(), 'sw.js')
+    response.headers['Service-Worker-Allowed'] = '/'
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 # ============================================================
 # RUN APP

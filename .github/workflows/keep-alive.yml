@@ -11,5 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ping health endpoint
-        run: curl -fsS https://z-cust-man-erp.onrender.com/api/health || true
+      - name: Ping health + DB wake endpoints
+        run: |
+          curl -fsS https://z-cust-man-erp.onrender.com/api/health || true
+          curl -fsS https://z-cust-man-erp.onrender.com/api/ping-db || true

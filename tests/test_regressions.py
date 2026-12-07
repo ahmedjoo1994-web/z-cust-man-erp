@@ -39,6 +39,8 @@ tmp = pathlib.Path(tempfile.mkdtemp(prefix="zcm_test_"))
 (tmp / "frontend").mkdir(parents=True)
 shutil.copy(ROOT / "app.py", tmp / "app.py")
 shutil.copy(ROOT / "frontend" / "index.html", tmp / "frontend" / "index.html")
+if (ROOT / "frontend" / "sw.js").exists():
+    shutil.copy(ROOT / "frontend" / "sw.js", tmp / "frontend" / "sw.js")
 os.chdir(tmp)
 sys.path.insert(0, str(tmp))
 from app import app  # noqa: E402
@@ -420,6 +422,11 @@ _r = c.get("/api/dashboard/stats", headers=Hadmin)
 _sj = _r.get_json() or {}
 _items_now = c.get("/api/items", headers=Hadmin).get_json().get("items", [])
 check("dashboard stats ok + counts match items list", _r.status_code == 200 and _sj.get("items_count") == len(_items_now) and isinstance(_sj.get("orders_count"), int) and isinstance(_sj.get("recent_movements"), list) and len(_sj.get("recent_movements", [])) <= 5, {k: _sj.get(k) for k in ("items_count", "orders_count")})
+_r = c.get("/api/ping-db")
+check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
+_r = c.get("/sw.js")
+check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
+check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src and "defer src=" in _fe_src)
 
 print()
 if fails:
