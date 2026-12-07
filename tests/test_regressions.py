@@ -392,6 +392,26 @@ check("main company cannot see tenant item", "TEN-ONLY" not in main_skus, main_s
 r = c.get(f"/api/export/purchase-requisition.xlsx?id={pr_id}", headers=TH)
 check("tenant cannot export another company's PR (404)", r.status_code == 404, r.status_code)
 
+# Credit limit enforced at sale time
+lim = c.post("/api/customers", json={"name_ar": "عميل حد", "email": "lim@test.com", "credit_limit": 100}, headers=Hadmin).get_json()
+lim_id = lim.get("id")
+def _credit_sale(amount):
+    return c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "credit", "customer_id": lim_id,
+                  "vat_treatment": "exempt", "items": [{"line_type": "item", "item_id": excl_id, "quantity": 1, "unit_price": amount}]}, headers=Hadmin)
+check("credit sale within limit ok", _credit_sale(60).get_json().get("success") is True)
+r = _credit_sale(60)
+check("credit sale over limit rejected", r.status_code == 400, r.get_json())
+c.post("/api/customer-settlements", json={"customer_id": lim_id, "amount": 60, "payment_method": "bank"}, headers=Hadmin)
+check("credit sale ok again after settlement", _credit_sale(60).get_json().get("success") is True)
+
+# Spoilage: flash and P&L use the same GL source (incl. deleted-item write-offs)
+import datetime as _dt
+_today = _dt.date.today().isoformat()
+_pl = c.get(f"/api/reports/departmental-pl?from={_today}&to={_today}", headers=Hadmin).get_json()
+_pl_sp = round(float(_pl.get("spoilage_total") or 0), 2)
+_fl = c.get(f"/api/reports/flash?date={_today}", headers=Hadmin).get_json()
+check("flash spoilage equals P&L spoilage", abs(float(_fl.get("spoilage_cost") or 0) - _pl_sp) < 0.01, (_fl.get("spoilage_cost"), _pl_sp))
+
 print()
 if fails:
     print("FAILURES:", fails)

@@ -813,6 +813,47 @@ def _pos_debit_account(method):
         return '1210'
     return '1110'
 
+def _customer_credit_check(cursor, db_type, company_id, customer_id, new_amount):
+    """Return an error message if adding new_amount to the customer's open receivable
+    would exceed their credit limit; None when allowed. Limit 0/empty means no limit."""
+    p = _ph(db_type)
+    cursor.execute(f"SELECT name_ar, credit_limit FROM customers WHERE id = {p} AND company_id = {p} LIMIT 1", (customer_id, company_id))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    name = row['name_ar'] if isinstance(row, dict) else row[0]
+    limit = float((row['credit_limit'] if isinstance(row, dict) else row[1]) or 0)
+    if limit <= 0:
+        return None
+    cursor.execute(f"SELECT COALESCE(SUM(total_amount),0) FROM pos_sales WHERE company_id = {p} AND customer_id = {p} AND payment_method IN ('room_charge', 'credit')", (company_id, customer_id))
+    r = cursor.fetchone()
+    charged = float((r[0] if not isinstance(r, dict) else list(r.values())[0]) or 0)
+    cursor.execute(f"SELECT COALESCE(SUM(amount),0) FROM customer_settlements WHERE company_id = {p} AND customer_id = {p}", (company_id, customer_id))
+    r = cursor.fetchone()
+    paid = float((r[0] if not isinstance(r, dict) else list(r.values())[0]) or 0)
+    outstanding = charged - paid
+    if outstanding + float(new_amount or 0) > limit + 0.005:
+        return f"تجاوز حد الائتمان للعميل {name}: الحد {limit:.2f}، المستحق {outstanding:.2f}، البيع الجديد {float(new_amount or 0):.2f}"
+    return None
+
+def _spoilage_by_center(cursor, db_type, company_id, from_date=None, to_date=None):
+    """Single source of truth for spoilage: GL debits on 5130 from spoilage journals and
+    item-deletion write-offs (so deleted items are included). Returns {center_id_or_None: amount}."""
+    p = _ph(db_type)
+    jdate = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    q = f"""SELECT jl.cost_center_id, COALESCE(SUM(jl.debit - jl.credit),0) AS amt
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
+        JOIN chart_of_accounts a ON a.id = jl.account_id
+        WHERE je.company_id = {p} AND je.reference_type IN ('spoilage', 'item_writeoff') AND a.code = '5130'"""
+    prm = [company_id]
+    if from_date:
+        q += f" AND {jdate} >= {p}"; prm.append(from_date)
+    if to_date:
+        q += f" AND {jdate} <= {p}"; prm.append(to_date)
+    q += " GROUP BY jl.cost_center_id"
+    cursor.execute(q, tuple(prm))
+    return {r['cost_center_id']: float(r['amt'] or 0) for r in dict_fetchall(cursor, db_type)}
+
 def _sale_net_amount(s):
     try:
         n = float(s.get('net_amount') or 0)
@@ -2372,7 +2413,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.12'
+        'version': '3.4.13'
     })
 
 # ============================================================
@@ -3115,6 +3156,11 @@ def add_pos_sale(current_user):
     total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
     vat_rate = pos_vat_rate
     vat_amount = round(sum(pl.get('vat_total', 0) for pl in plans), 2)
+    if payment_method in ('room_charge', 'credit') and _customer_id:
+        _cl_err = _customer_credit_check(cursor, db_type, current_user['company_id'], _customer_id, total_amount)
+        if _cl_err:
+            cursor.close()
+            return jsonify({'success': False, 'message': _cl_err}), 400
     sale_number = data.get('sale_number') or (_unique_number('POS'))
     try:
         if db_type == 'postgres':
@@ -3303,17 +3349,17 @@ def flash_report(current_user):
         LEFT JOIN cost_centers cc ON ce.cost_center_id = cc.id
         WHERE ce.company_id = {p} AND {date_expr2} = {p} GROUP BY cc.name_ar""", (current_user['company_id'], date_q))
     direct_expenses = dict_fetchall(cursor, db_type)
-    # Spoilage (write-offs) for the day, from the spoilage log (also posted to GL 5130)
-    _spdate = "to_char(sl.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(sl.entry_date AS TEXT),1,10)"
-    cursor.execute(f"""SELECT cc.name_ar AS center_name, COALESCE(SUM(sl.quantity * sl.unit_cost),0) AS amt
-        FROM spoilage_log sl LEFT JOIN cost_centers cc ON sl.cost_center_id = cc.id
-        WHERE sl.company_id = {p} AND {_spdate} = {p} GROUP BY cc.name_ar""", (current_user['company_id'], date_q))
-    spoilage_rows = dict_fetchall(cursor, db_type)
-    spoilage_total = sum(float(r['amt'] or 0) for r in spoilage_rows)
-    for _sr in spoilage_rows:
-        _k = _sr.get('center_name') or 'بدون مركز'
+    # Spoilage for the day from the GL (same source as the departmental P&L; includes deleted-item write-offs)
+    _sp_by_center = _spoilage_by_center(cursor, db_type, current_user['company_id'], date_q, date_q)
+    _cc_names = {}
+    cursor.execute(f"SELECT id, name_ar FROM cost_centers WHERE company_id = {p}", (current_user['company_id'],))
+    for _r in dict_fetchall(cursor, db_type):
+        _cc_names[_r['id']] = _r['name_ar']
+    spoilage_total = sum(_sp_by_center.values())
+    for _cid, _amt in _sp_by_center.items():
+        _k = _cc_names.get(_cid) or 'بدون مركز'
         _b = by_center.setdefault(_k, {'center': _k, 'revenue': 0.0, 'cost': 0.0})
-        _b['cost'] += float(_sr['amt'] or 0)
+        _b['cost'] += float(_amt or 0)
     cursor.close()
     return jsonify({'date': date_q, 'by_center': list(by_center.values()), 'total_revenue': round(total_revenue, 2),
                     'theoretical_cost': round(total_cost, 2), 'food_cost_pct': round((fb_cost / fb_revenue * 100) if fb_revenue else 0, 2),
@@ -3490,22 +3536,8 @@ def departmental_pl(current_user):
     cursor.execute(q2, tuple(prm2))
     for r in dict_fetchall(cursor, db_type):
         direct[r['cost_center_id']] = float(r['amt'] or 0)
-    # Spoilage expense per center (GL journals with reference_type='spoilage', expense accounts)
-    spoilage_costs = {}
-    _jdate = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
-    _q3 = f"""SELECT jl.cost_center_id, COALESCE(SUM(jl.debit - jl.credit),0) AS amt
-        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
-        JOIN chart_of_accounts a ON a.id = jl.account_id
-        WHERE je.company_id = {p} AND je.reference_type = 'spoilage' AND a.account_type = 'expense' AND jl.cost_center_id IS NOT NULL"""
-    _prm3 = [current_user['company_id']]
-    if from_date:
-        _q3 += f" AND {_jdate} >= {p}"; _prm3.append(from_date)
-    if to_date:
-        _q3 += f" AND {_jdate} <= {p}"; _prm3.append(to_date)
-    _q3 += " GROUP BY jl.cost_center_id"
-    cursor.execute(_q3, tuple(_prm3))
-    for r in dict_fetchall(cursor, db_type):
-        spoilage_costs[r['cost_center_id']] = float(r['amt'] or 0)
+    # Spoilage expense per center: same GL source as the flash report (includes deleted-item write-offs)
+    spoilage_costs = _spoilage_by_center(cursor, db_type, current_user['company_id'], from_date, to_date)
     service_pool = sum(direct.get(c['id'], 0) for c in centers if c.get('center_type') == 'service')
     profit_centers = [c for c in centers if c.get('center_type') == 'profit']
     total_hc = sum(float(c.get('headcount') or 0) for c in profit_centers) or 1
@@ -3523,7 +3555,9 @@ def departmental_pl(current_user):
                      'allocated_overhead': round(allocated, 2),
                      'net_profit': round(rev - dc - comp_c - sp_c - allocated, 2)})
     cursor.close()
-    return jsonify({'from': from_date, 'to': to_date, 'service_pool': round(service_pool, 2), 'departmental_pl': rows})
+    return jsonify({'from': from_date, 'to': to_date, 'service_pool': round(service_pool, 2), 'departmental_pl': rows,
+                    'spoilage_total': round(sum(spoilage_costs.values()), 2),
+                    'spoilage_not_in_profit_centers': round(sum(spoilage_costs.values()) - sum(spoilage_costs.get(c['id'], 0) for c in profit_centers), 2)})
 
 @app.route('/api/inventory/stock-card/<int:item_id>', methods=['GET'])
 @token_required
@@ -5663,6 +5697,11 @@ def import_pos_confirm(current_user):
         if grp_method in ('room_charge', 'credit') and not cust_id:
             errors.append({'sale_number': sale_number, 'message': 'Customer is required for room charge / credit sales'})
             continue
+        if grp_method in ('room_charge', 'credit') and cust_id:
+            _cl_err = _customer_credit_check(cursor, db_type, current_user['company_id'], cust_id, total_amount)
+            if _cl_err:
+                errors.append({'sale_number': sale_number, 'message': _cl_err})
+                continue
         vat_rate = 0.0 if grp_treatment == 'exempt' else (float(g['vat_rate']) if g.get('vat_rate') not in (None, '') else default_vat)
         vat_amount = round(sum(pl.get('vat_total', 0) for pl in plans), 2)
         try:
