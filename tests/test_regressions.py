@@ -412,6 +412,15 @@ _pl_sp = round(float(_pl.get("spoilage_total") or 0), 2)
 _fl = c.get(f"/api/reports/flash?date={_today}", headers=Hadmin).get_json()
 check("flash spoilage equals P&L spoilage", abs(float(_fl.get("spoilage_cost") or 0) - _pl_sp) < 0.01, (_fl.get("spoilage_cost"), _pl_sp))
 
+# Dashboard stats: one light aggregates call (no full-list downloads), all date inputs ar-EG
+import re as _re2
+_date_tags = _re2.findall(r'<input[^>]*type="date"[^>]*>', _fe_src)
+check("all date inputs have ar-EG lang", len(_date_tags) >= 19 and all('lang="ar-EG"' in t for t in _date_tags), len(_date_tags))
+_r = c.get("/api/dashboard/stats", headers=Hadmin)
+_sj = _r.get_json() or {}
+_items_now = c.get("/api/items", headers=Hadmin).get_json().get("items", [])
+check("dashboard stats ok + counts match items list", _r.status_code == 200 and _sj.get("items_count") == len(_items_now) and isinstance(_sj.get("orders_count"), int) and isinstance(_sj.get("recent_movements"), list) and len(_sj.get("recent_movements", [])) <= 5, {k: _sj.get(k) for k in ("items_count", "orders_count")})
+
 print()
 if fails:
     print("FAILURES:", fails)
