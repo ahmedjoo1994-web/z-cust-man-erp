@@ -2631,7 +2631,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.27'
+        'version': '3.4.28'
     })
 
 # ============================================================
@@ -5622,6 +5622,74 @@ def platform_generate_user_reset_code(current_user, user_id):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': str(e)}), 400
+
+def _platform_set_user_active(current_user, user_id, make_active):
+    """Soft-delete (deactivate) or restore a user — platform owner only.
+
+    Deletion is a soft delete: is_active flips to false, which immediately
+    blocks new logins and every existing token (token_required re-reads the
+    DB per request), while history/audit rows are preserved. The owner can
+    restore the account with the restore endpoint."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    active_lit = 'TRUE' if db_type == 'postgres' else '1'
+    inactive_lit = 'FALSE' if db_type == 'postgres' else '0'
+    try:
+        cursor.execute(f"""SELECT u.*, c.name_ar AS company_name FROM users u LEFT JOIN companies c ON c.id = u.company_id
+            WHERE u.id = {p} LIMIT 1""", (user_id,))
+        target = dict_fetchone(cursor, db_type)
+        if not target:
+            cursor.close(); return jsonify({'success': False, 'message': 'المستخدم غير موجود'}), 404
+        currently_active = bool(target.get('is_active'))
+        if make_active:
+            if currently_active:
+                cursor.close()
+                return jsonify({'success': True, 'is_active': True, 'username': target.get('username'),
+                                'company_name': target.get('company_name'), 'message': 'المستخدم نشط بالفعل'})
+            cursor.execute(f"UPDATE users SET is_active = {active_lit} WHERE id = {p}", (user_id,))
+            audit_insert(cursor, db_type, current_user, 'platform_restore_user', 'user', user_id, None, {'target_company_id': target.get('company_id')})
+            conn.commit(); cursor.close()
+            return jsonify({'success': True, 'is_active': True, 'username': target.get('username'),
+                            'company_name': target.get('company_name'), 'message': 'تمت استعادة المستخدم وتفعيل حسابه'})
+        # Soft-delete path: the platform owner may delete ANY user (any role,
+        # any company, including a company's only admin — it stays restorable
+        # here). The sole exception is deleting your own current account when
+        # you are the only active platform-owner admin: that would brick the
+        # platform with nobody left able to restore it.
+        if not currently_active:
+            cursor.close()
+            return jsonify({'success': True, 'is_active': False, 'username': target.get('username'),
+                            'company_name': target.get('company_name'), 'message': 'المستخدم محذوف (موقوف) بالفعل'})
+        if str(target.get('id')) == str(current_user.get('id')):
+            cursor.execute(f"SELECT COUNT(*) AS c FROM users WHERE company_id = {p} AND role = 'admin' AND is_active = {active_lit}",
+                           (main_id,))
+            _crow = dict_fetchone(cursor, db_type) or {}
+            if int(_crow.get('c') or 0) <= 1:
+                cursor.close(); return jsonify({'success': False, 'message': 'أنت مالك المنصة الوحيد النشط — لا يمكن حذف حسابك الحالي قبل تعيين مالك آخر'}), 400
+        cursor.execute(f"UPDATE users SET is_active = {inactive_lit} WHERE id = {p}", (user_id,))
+        # Outstanding recovery codes must not resurrect a deleted account's access.
+        cursor.execute(f"UPDATE password_resets SET used = {active_lit} WHERE user_id = {p} AND used = {inactive_lit}", (user_id,))
+        audit_insert(cursor, db_type, current_user, 'platform_delete_user', 'user', user_id, None, {'target_company_id': target.get('company_id')})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'is_active': False, 'username': target.get('username'),
+                        'company_name': target.get('company_name'), 'message': 'تم حذف المستخدم — تم تعطيل حسابه فورًا ويمكن استعادته في أي وقت'})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+
+@app.route('/api/platform/users/<int:user_id>/delete', methods=['POST'])
+@token_required
+def platform_delete_user(current_user, user_id):
+    """Platform owner soft-deletes (deactivates) any user in any company."""
+    return _platform_set_user_active(current_user, user_id, False)
+
+@app.route('/api/platform/users/<int:user_id>/restore', methods=['POST'])
+@token_required
+def platform_restore_user(current_user, user_id):
+    """Platform owner restores a soft-deleted user account."""
+    return _platform_set_user_active(current_user, user_id, True)
 
 @app.route('/api/platform/welcome-messages', methods=['GET'])
 @token_required

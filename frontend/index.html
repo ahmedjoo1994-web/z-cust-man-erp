@@ -1283,7 +1283,7 @@
                         <h3 class="font-bold text-gray-900"><i class="fa-solid fa-users-gear text-brand-600 ml-1"></i> إدارة مستخدمي كل الشركات</h3>
                         <button onclick="loadPlatformUsers()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium">تحديث</button>
                     </div>
-                    <p class="text-xs text-gray-500 mb-3">لكل مستخدم مسجل في أي شركة: تعيين كلمة مرور مؤقتة، أو توليد كود استعادة 6 أرقام صالح 30 دقيقة. لا تُعرض كلمات المرور الحالية أبدًا.</p>
+                    <p class="text-xs text-gray-500 mb-3">لكل مستخدم مسجل في أي شركة: تعيين كلمة مرور مؤقتة، أو توليد كود استعادة 6 أرقام صالح 30 دقيقة، أو حذف المستخدم (تعطيل فوري للحساب مع حفظ السجل التاريخي، ويمكن استعادته). لا تُعرض كلمات المرور الحالية أبدًا.</p>
                     <input id="plat-user-search" oninput="renderPlatformUsers()" placeholder="ابحث باسم المستخدم أو الإيميل أو اسم الشركة..." class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm mb-3">
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-users-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
@@ -4077,7 +4077,17 @@
                 welcomeBtn.className = 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-2 py-1 rounded-lg text-xs font-medium';
                 welcomeBtn.innerHTML = '<i class="fa-solid fa-envelope-open-text ml-1"></i> ترحيب';
                 welcomeBtn.onclick = () => preparePlatWelcome(u.id);
-                wrap.appendChild(resetPw); wrap.appendChild(resetCode); wrap.appendChild(welcomeBtn); actionsTd.appendChild(wrap);
+                const deleteBtn = document.createElement('button');
+                if (u.is_active) {
+                    deleteBtn.className = 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded-lg text-xs font-medium';
+                    deleteBtn.innerHTML = '<i class="fa-solid fa-trash ml-1"></i> حذف';
+                    deleteBtn.onclick = () => platDeleteUser(u.id, u.username || '');
+                } else {
+                    deleteBtn.className = 'bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded-lg text-xs font-medium';
+                    deleteBtn.innerHTML = '<i class="fa-solid fa-rotate-left ml-1"></i> استعادة';
+                    deleteBtn.onclick = () => platRestoreUser(u.id, u.username || '');
+                }
+                wrap.appendChild(resetPw); wrap.appendChild(resetCode); wrap.appendChild(welcomeBtn); wrap.appendChild(deleteBtn); actionsTd.appendChild(wrap);
                 tb.appendChild(tr);
             });
             renderPlatWelcomeRecipients();
@@ -4110,6 +4120,31 @@
                 document.getElementById('reset-code-modal').classList.remove('hidden');
             } else {
                 showToast(res.message || 'فشل توليد الكود', 'danger');
+            }
+        }
+
+        async function platDeleteUser(userId, username) {
+            const label = username || 'هذا المستخدم';
+            if (!confirm(`حذف المستخدم ${label}؟\nسيتم تعطيل حسابه فورًا ولن يقدر يسجل دخول، وكل جلساته الحالية هتتقفل. البيانات والسجل التاريخي هيتفضلوا، وتقدر ترجعه في أي وقت بزرار «استعادة».`)) return;
+            try {
+                const res = await fetchAPI(`/platform/users/${userId}/delete`, { method: 'POST', body: '{}' });
+                showToast(res.success ? `تم حذف المستخدم ${label} — الحساب بقى موقوف` : (res.message || 'فشل حذف المستخدم'), res.success ? 'success' : 'danger');
+                if (res.success) loadPlatformUsers();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل الاتصال أثناء حذف المستخدم', 'danger');
+            }
+        }
+
+        async function platRestoreUser(userId, username) {
+            const label = username || 'هذا المستخدم';
+            try {
+                const res = await fetchAPI(`/platform/users/${userId}/restore`, { method: 'POST', body: '{}' });
+                showToast(res.success ? `تمت استعادة المستخدم ${label} وتفعيل حسابه` : (res.message || 'فشل استعادة المستخدم'), res.success ? 'success' : 'danger');
+                if (res.success) loadPlatformUsers();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل الاتصال أثناء استعادة المستخدم', 'danger');
             }
         }
 
