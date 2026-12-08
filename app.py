@@ -1464,9 +1464,14 @@ def init_tourism_db(cursor, db_type, conn):
                 pass
     conn.commit()
 
-    # Tour 18: occupancy rows saved without a unit are invalid data — purge them.
+    # Tour 18/23: occupancy rows saved without a unit are invalid data — back
+    # them up first (recoverable), log the count, and only then purge them.
     try:
+        cursor.execute("CREATE TABLE IF NOT EXISTS occupancy_records_backup (id INTEGER, unit_id INTEGER, record_date DATE, occupied_nights DECIMAL(18,2), guests INTEGER, company_id INTEGER, created_at TIMESTAMP, deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        cursor.execute("INSERT INTO occupancy_records_backup (id, unit_id, record_date, occupied_nights, guests, company_id, created_at) SELECT id, unit_id, record_date, occupied_nights, guests, company_id, created_at FROM occupancy_records WHERE unit_id IS NULL")
         cursor.execute("DELETE FROM occupancy_records WHERE unit_id IS NULL")
+        if cursor.rowcount:
+            print(f"Occupancy cleanup: backed up and removed {cursor.rowcount} unit-less row(s) at startup")
         conn.commit()
     except Exception:
         try:
@@ -2684,7 +2689,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.41'
+        'version': '3.4.42'
     })
 
 # ============================================================

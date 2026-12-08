@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.41 -->
+    <!-- Z Cust Man ERP v3.4.42 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.41</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.42</span></p>
         </div>
     </div>
 
@@ -1736,7 +1736,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.41</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.42</span></p>
             </div>
         </footer>
 
@@ -2078,6 +2078,7 @@
         const API = window.location.origin + '/api';
         let CURR = { symbol: '', code: '', name: '—' };
         function applyCurrency() {
+            if (!CURR.name || CURR.name === '—') return;
             document.querySelectorAll('.curr-name').forEach(el => { el.textContent = CURR.name; el.style.visibility = ''; });
             document.querySelectorAll('.curr-symbol').forEach(el => { el.textContent = CURR.symbol; el.style.visibility = ''; });
             if (window._companyName) document.querySelectorAll('.curr-company').forEach(el => el.textContent = window._companyName);
@@ -3956,6 +3957,7 @@
         async function _loadSettingsFresh() {
             try {
                 const data = await fetchAPI('/settings');
+                if (!data || !data.settings) throw new Error('settings unavailable');
                 const presets = data.presets || [];
                 window._countryPresets = presets;
                 const sel = document.getElementById('set-country');

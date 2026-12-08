@@ -1,8 +1,8 @@
-/* Z Cust Man ERP v3.4.41 shell cache: HTML navigations are network-first
+/* Z Cust Man ERP v3.4.42 shell cache: HTML navigations are network-first
    so a new UI build appears immediately instead of a stale cached shell;
    static assets use stale-while-revalidate. API data (/api/*) is NEVER
    cached - always live from the network. Bump CACHE with every build. */
-const CACHE = 'zcm-shell-v27';
+const CACHE = 'zcm-shell-v28';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
