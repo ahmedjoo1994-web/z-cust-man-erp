@@ -559,6 +559,10 @@ _r = c.post(f"/api/platform/users/{_login_user}/restore", json={}, headers=Hadmi
 check("platform owner restores the deleted sole admin", _r.status_code == 200 and _r.get_json().get("is_active") is True, (_r.status_code, _r.get_json()))
 _dt, _dr = login(_suffix, "newsecret123")
 check("restored sole admin can login again", _dr.status_code == 200 and bool(_dt), _dr.status_code)
+_r = c.put(f"/api/users/{_owner_id}", json={"role": "user"}, headers=Hadmin)
+check("sole platform owner cannot be demoted via users endpoint", _r.status_code == 400 and "مالك المنصة الوحيد" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.get("/api/auth/me", headers=Hadmin)
+check("platform owner still active after demotion attempt", _r.status_code == 200 and (_r.get_json().get("user") or {}).get("is_platform_owner") is True, _r.status_code)
 
 # --- v3.4.22 Platform-owner welcome messages to new users ---
 check("welcome UI present", 'id="plat-welcome-panel"' in _fe_src and 'id="plat-welcome-user"' in _fe_src

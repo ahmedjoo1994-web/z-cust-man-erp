@@ -2631,7 +2631,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.28'
+        'version': '3.4.29'
     })
 
 # ============================================================
@@ -6711,6 +6711,22 @@ def update_user_by_admin(current_user, user_id):
         if str(target.get('company_id')) != str(current_user['company_id']):
             cursor.close()
             return jsonify({'success': False, 'message': 'User not found'}), 404
+        # Platform-owner protection (v3.4.29): the only active platform-owner
+        # admin (admin of the main company) can never be deactivated or
+        # demoted through this endpoint either — otherwise any main-company
+        # admin flow could brick the platform owner account.
+        _deactivating = 'is_active' in data and not data.get('is_active')
+        _demoting = 'role' in data and data.get('role') != 'admin' and target.get('role') == 'admin'
+        if (_deactivating or _demoting) and target.get('role') == 'admin':
+            cursor.execute("SELECT MIN(id) AS mid FROM companies")
+            _mr = dict_fetchone(cursor, db_type)
+            if _mr and str(target.get('company_id')) == str(_mr.get('mid')):
+                _active_lit = 'TRUE' if db_type == 'postgres' else '1'
+                cursor.execute(f"SELECT COUNT(*) AS c FROM users WHERE company_id = {p} AND role = 'admin' AND is_active = {_active_lit}", (_mr.get('mid'),))
+                _crow = dict_fetchone(cursor, db_type) or {}
+                if int(_crow.get('c') or 0) <= 1:
+                    cursor.close()
+                    return jsonify({'success': False, 'message': 'حساب مالك المنصة الوحيد النشط محمي — لا يمكن إيقافه أو تخفيض صلاحيته'}), 400
         sets = []
         params = []
         if 'role' in data:
