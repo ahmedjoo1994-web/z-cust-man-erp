@@ -253,6 +253,12 @@ def apply_cleanup(conn, report, backup_out):
     if protected_test_user_ids:
         rows = fetchall(cur, "SELECT * FROM users WHERE id = ANY(%s)", (protected_test_user_ids,))
         backup["deactivated_users"] = [{k: _json_safe(v) for k, v in r.items() if k != "password_hash"} for r in rows]
+    if test_item_ids:
+        rows = fetchall(cur, "SELECT * FROM items WHERE id = ANY(%s)", (test_item_ids,))
+        backup["deactivated_items"] = [{k: _json_safe(v) for k, v in r.items()} for r in rows]
+    if test_customer_ids:
+        rows = fetchall(cur, "SELECT * FROM customers WHERE id = ANY(%s)", (test_customer_ids,))
+        backup["deactivated_customers"] = [{k: _json_safe(v) for k, v in r.items()} for r in rows]
     with open(backup_out, "w", encoding="utf-8") as fh:
         json.dump(backup, fh, ensure_ascii=False, indent=1)
     print(f"backup written: {backup_out} tables={len(backup['tables'])}", flush=True)
