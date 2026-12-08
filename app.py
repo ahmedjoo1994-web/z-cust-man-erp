@@ -5244,6 +5244,8 @@ def cleanup_test_data(current_user):
         deposit_ids = [r['id'] for r in deposits if r.get('customer_name') in customer_names]
         settlements_all = _all_opt('customer_settlements')
         settlement_ids = [r['id'] for r in settlements_all if r.get('customer_id') in set(customer_ids)]
+        transfers_all = _all_opt('internal_transfers')
+        transfer_ids = [r['id'] for r in transfers_all if r.get('item_id') in set(item_ids)]
         goods_all = _all_opt('goods_receipts')
         pr_approvals_all = _all_opt('pr_approvals')
         bom_items_all = _all_opt('production_bom_items')
@@ -5286,6 +5288,8 @@ def cleanup_test_data(current_user):
         _purge('journal_lines', journal_lines, f"DELETE FROM journal_lines WHERE journal_id = {p}", [(j,) for j in journal_ids])
         _purge('journal_entries', _by_ids(journals, journal_ids), f"DELETE FROM journal_entries WHERE id = {p}", [(i,) for i in journal_ids])
         _purge('pos_sale_items', [r for r in sale_items if r.get('sale_id') in set(sale_ids)], f"DELETE FROM pos_sale_items WHERE sale_id = {p}", [(i,) for i in sale_ids])
+        _psi_ref_rows = [r for r in sale_items if r.get('sale_id') not in set(sale_ids) and (r.get('item_id') in set(item_ids) or r.get('recipe_id') in set(recipe_ids))]
+        _purge('pos_sale_items_by_ref', _psi_ref_rows, f"DELETE FROM pos_sale_items WHERE id = {p}", [(r['id'],) for r in _psi_ref_rows])
         _purge('pos_sales', _by_ids(sales_all, sale_ids), f"DELETE FROM pos_sales WHERE id = {p}", [(i,) for i in sale_ids])
         _purge('spoilage_log', _by_ids(spoilage, spoilage_ids), f"DELETE FROM spoilage_log WHERE id = {p}", [(i,) for i in spoilage_ids])
         _purge('inventory_layers', [r for r in layers if r.get('item_id') in set(item_ids)], f"DELETE FROM inventory_layers WHERE item_id = {p}", [(i,) for i in item_ids])
@@ -5301,6 +5305,8 @@ def cleanup_test_data(current_user):
         _purge('recipe_ingredients_sub', ing_sub_rows, f"DELETE FROM recipe_ingredients WHERE sub_recipe_id = {p}", [(i,) for i in recipe_ids])
         _purge('recipes', _by_ids(recipes, recipe_ids), f"DELETE FROM recipes WHERE id = {p}", [(i,) for i in recipe_ids])
         _purge('work_orders', _by_ids(work_orders_all, work_order_ids), f"DELETE FROM work_orders WHERE id = {p}", [(i,) for i in work_order_ids])
+        _wo_item_rows = [r for r in work_orders_all if r.get('id') not in set(work_order_ids) and r.get('product_item_id') in set(item_ids)]
+        _purge('work_orders_by_item', _wo_item_rows, f"DELETE FROM work_orders WHERE id = {p}", [(r['id'],) for r in _wo_item_rows])
         _purge('production_bom_items', [r for r in bom_items_all if r.get('bom_id') in set(bom_ids)], f"DELETE FROM production_bom_items WHERE bom_id = {p}", [(i,) for i in bom_ids])
         _bom_item_rows = [r for r in bom_items_all if r.get('bom_id') not in set(bom_ids) and r.get('item_id') in set(item_ids)]
         _purge('production_bom_items_by_item', _bom_item_rows, f"DELETE FROM production_bom_items WHERE id = {p}", [(r['id'],) for r in _bom_item_rows])
@@ -5315,6 +5321,9 @@ def cleanup_test_data(current_user):
         _purge('customer_deposits', _by_ids(deposits, deposit_ids), f"DELETE FROM customer_deposits WHERE id = {p}", [(i,) for i in deposit_ids])
         _purge('customer_settlements', _by_ids(settlements_all, settlement_ids), f"DELETE FROM customer_settlements WHERE id = {p}", [(i,) for i in settlement_ids])
         _purge('customers', _by_ids(customers, customer_ids), f"DELETE FROM customers WHERE id = {p}", [(i,) for i in customer_ids])
+        _purge('internal_transfers', _by_ids(transfers_all, transfer_ids), f"DELETE FROM internal_transfers WHERE id = {p}", [(i,) for i in transfer_ids])
+        _ing_item_rows = [r for r in ing_all if r.get('recipe_id') not in set(recipe_ids) and r.get('item_id') in set(item_ids)]
+        _purge('recipe_ingredients_by_item', _ing_item_rows, f"DELETE FROM recipe_ingredients WHERE id = {p}", [(r['id'],) for r in _ing_item_rows])
         _purge('items', _by_ids(items, item_ids), f"DELETE FROM items WHERE id = {p}", [(i,) for i in item_ids])
 
         cursor.execute("SELECT COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c FROM journal_lines")
