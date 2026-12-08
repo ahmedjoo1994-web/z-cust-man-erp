@@ -305,10 +305,25 @@
                         </div>
 
                         <div class="flex items-center gap-3 ml-4">
-                            <button id="platform-bell" data-platform-owner style="display:none" onclick="showSection('platform')" class="relative p-2 text-gray-600 hover:bg-amber-50 rounded-lg transition" title="تنبيهات المنصة — تسجيلات واشتراكات">
-                                <i class="fa-solid fa-bell text-lg text-amber-600"></i>
-                                <span id="platform-bell-badge" class="hidden absolute -top-0.5 -left-0.5 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">0</span>
-                            </button>
+                            <div id="platform-bell-wrap" data-platform-owner style="display:none" class="relative">
+                                <button id="platform-bell" onclick="togglePlatNotifications(event)" aria-haspopup="true" aria-expanded="false" class="relative p-2 text-gray-600 hover:bg-amber-50 rounded-lg transition" title="تنبيهات المنصة — تسجيلات واشتراكات">
+                                    <i class="fa-solid fa-bell text-lg text-amber-600"></i>
+                                    <span id="platform-bell-badge" class="hidden absolute -top-0.5 -left-0.5 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">0</span>
+                                </button>
+                                <div id="plat-notifications-dropdown" class="hidden absolute left-0 top-full mt-2 w-[92vw] max-w-sm bg-white rounded-2xl shadow-2xl border border-gray-100 z-50 overflow-hidden text-gray-700">
+                                    <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
+                                        <div>
+                                            <div class="font-bold text-gray-900 text-sm"><i class="fa-solid fa-bell text-amber-500 ml-1"></i> تنبيهات المنصة</div>
+                                            <div id="plat-notifications-unread" class="text-[11px] text-gray-500">جارٍ التحميل…</div>
+                                        </div>
+                                        <button onclick="markAllPlatRead(event)" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg text-xs font-medium">تعليم الكل كمقروء</button>
+                                    </div>
+                                    <div id="plat-notifications-list" class="max-h-[60vh] overflow-y-auto divide-y divide-gray-100 text-sm">
+                                        <p class="px-4 py-3 text-gray-400 text-xs">جارٍ تحميل التنبيهات…</p>
+                                    </div>
+                                    <button onclick="closePlatNotifications(); showSection('platform')" class="w-full px-4 py-2.5 text-xs font-medium text-brand-700 hover:bg-brand-50 border-t border-gray-100"><i class="fa-solid fa-crown text-amber-500 ml-1"></i> فتح إدارة المنصة</button>
+                                </div>
+                            </div>
                             <div class="hidden sm:block text-sm text-gray-700 font-medium">
                                 <span id="current-user-name" class="text-brand-600 font-bold">المدير</span>
                                 <span class="text-gray-500">|</span>
@@ -1223,8 +1238,8 @@
                             <button id="plat-welcome-send-user-btn" onclick="sendPlatWelcomeToUser()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-paper-plane ml-1"></i> إرسال لهذا المستخدم</button>
                         </div>
                         <div class="space-y-2 lg:col-span-2">
-                            <input id="plat-welcome-subject" value="أهلاً بك في Z Cust Man ERP" maxlength="300" placeholder="عنوان الرسالة" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm font-medium">
-                            <textarea id="plat-welcome-body" rows="7" maxlength="8000" placeholder="نص رسالة الترحيب…" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm">أهلًا {name}،
+                            <input id="plat-welcome-subject" oninput="_updatePlatWelcomeTemplateStatus()" value="أهلاً بك في Z Cust Man ERP" maxlength="300" placeholder="عنوان الرسالة" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm font-medium">
+                            <textarea id="plat-welcome-body" oninput="_updatePlatWelcomeTemplateStatus()" rows="7" maxlength="8000" placeholder="نص رسالة الترحيب…" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm">أهلًا {name}،
 
 يسعدنا انضمامك إلى نظام Z Cust Man ERP — منصة إدارة التكاليف والمحاسبة والمخزون والمبيعات لمنشأتك.
 
@@ -1239,7 +1254,7 @@
 
 أهلًا بك في Z Cust Man ERP</textarea>
                             <div class="flex flex-wrap items-center gap-2 pt-1">
-                                <button id="plat-welcome-save-btn" onclick="savePlatWelcomeTemplate()" class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ القالب</button>
+                                <button id="plat-welcome-save-btn" type="button" onclick="savePlatWelcomeTemplate()" class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ القالب</button>
                                 <span id="plat-welcome-template-status" class="text-xs text-gray-500">جارٍ تحميل القالب المحفوظ…</span>
                             </div>
                         </div>
@@ -1263,14 +1278,6 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تجربة منتهية</div><div class="text-2xl font-bold text-red-600" id="plat-stat-expired">…</div></div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">اشتراكات مدفوعة</div><div class="text-2xl font-bold text-green-600" id="plat-stat-paid">…</div></div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تسجيلات آخر 7 أيام</div><div class="text-2xl font-bold text-brand-600" id="plat-stat-new">…</div></div>
-                </div>
-
-                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-                        <h3 class="font-bold text-gray-900"><i class="fa-solid fa-bell text-amber-500 ml-1"></i> التنبيهات <span id="plat-unread" class="badge badge-warning px-2 py-0.5">0 غير مقروء</span></h3>
-                        <button onclick="markAllPlatRead()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium">تعليم الكل كمقروء</button>
-                    </div>
-                    <div id="plat-notifications" class="space-y-2 text-sm text-gray-700"><p class="text-gray-400">جارٍ التحميل…</p></div>
                 </div>
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
@@ -3923,16 +3930,100 @@
             banner.classList.remove('hidden');
         }
 
-        async function loadPlatformBadge() {
+        let _platNotifications = [];
+        let _platNotificationsUnread = 0;
+
+        function _updatePlatNotificationBadges() {
+            const n = _platNotificationsUnread || 0;
+            ['platform-badge', 'platform-badge-m', 'platform-bell-badge'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.textContent = n; el.classList.toggle('hidden', !n); }
+            });
+            const unreadEl = document.getElementById('plat-notifications-unread');
+            if (unreadEl) unreadEl.textContent = n ? `${n} غير مقروء` : 'لا توجد تنبيهات غير مقروءة';
+        }
+
+        function renderPlatNotifications() {
+            const list = document.getElementById('plat-notifications-list');
+            if (!list) return;
+            list.innerHTML = '';
+            if (!_platNotifications.length) {
+                const p = document.createElement('p');
+                p.className = 'px-4 py-3 text-gray-400 text-xs';
+                p.textContent = 'لا توجد تنبيهات بعد — أول تسجيل شركة جديدة على النظام سيظهر هنا فورًا.';
+                list.appendChild(p);
+            } else {
+                _platNotifications.forEach(n => {
+                    const wrap = document.createElement('div');
+                    wrap.className = 'px-4 py-3 flex justify-between gap-2 ' + (n.is_read ? 'text-gray-500' : 'bg-amber-50');
+                    const main = document.createElement('div');
+                    main.className = 'min-w-0';
+                    const title = document.createElement('div');
+                    title.className = 'font-medium ' + (n.is_read ? 'text-gray-600' : 'text-gray-900');
+                    title.textContent = n.title || 'تنبيه';
+                    const body = document.createElement('div');
+                    body.className = 'text-xs mt-0.5';
+                    body.textContent = n.body || '';
+                    const time = document.createElement('div');
+                    time.className = 'text-[11px] text-gray-400 mt-1';
+                    time.textContent = n.created_at ? new Date(n.created_at).toLocaleString('ar-EG') : '';
+                    main.appendChild(title); main.appendChild(body); main.appendChild(time);
+                    wrap.appendChild(main);
+                    if (!n.is_read) {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'shrink-0 bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 px-2 py-1 rounded-lg text-xs font-medium self-start';
+                        btn.textContent = 'تعليم كمقروء';
+                        btn.onclick = (ev) => { ev.stopPropagation(); markPlatNotifRead(n.id); };
+                        wrap.appendChild(btn);
+                    }
+                    list.appendChild(wrap);
+                });
+            }
+            _updatePlatNotificationBadges();
+        }
+
+        async function loadPlatNotifications() {
             if (!window._isPlatformOwner) return;
             try {
                 const data = await fetchAPI('/platform/notifications');
-                const n = data.unread_count || 0;
-                ['platform-badge', 'platform-badge-m', 'platform-bell-badge'].forEach(id => {
-                    const el = document.getElementById(id);
-                    if (el) { el.textContent = n; el.classList.toggle('hidden', !n); }
-                });
-            } catch (e) { /* silent: owner endpoints only */ }
+                _platNotifications = data.notifications || [];
+                _platNotificationsUnread = data.unread_count || 0;
+                renderPlatNotifications();
+            } catch (e) {
+                console.error(e);
+                const list = document.getElementById('plat-notifications-list');
+                if (list) list.innerHTML = '<p class="px-4 py-3 text-red-600 text-xs">فشل تحميل التنبيهات</p>';
+            }
+        }
+
+        function closePlatNotifications() {
+            document.getElementById('plat-notifications-dropdown')?.classList.add('hidden');
+            document.getElementById('platform-bell')?.setAttribute('aria-expanded', 'false');
+        }
+
+        function togglePlatNotifications(ev) {
+            if (ev) ev.stopPropagation();
+            const dd = document.getElementById('plat-notifications-dropdown');
+            if (!dd) return;
+            if (dd.classList.contains('hidden')) {
+                dd.classList.remove('hidden');
+                document.getElementById('platform-bell')?.setAttribute('aria-expanded', 'true');
+                loadPlatNotifications();
+            } else {
+                closePlatNotifications();
+            }
+        }
+
+        document.addEventListener('click', (e) => {
+            const wrap = document.getElementById('platform-bell-wrap');
+            if (wrap && !wrap.contains(e.target)) closePlatNotifications();
+        });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePlatNotifications(); });
+
+        async function loadPlatformBadge() {
+            if (!window._isPlatformOwner) return;
+            await loadPlatNotifications();
         }
 
         function _platPlanBadge(c) {
@@ -4094,7 +4185,9 @@
             } else {
                 statusEl.textContent = 'محفوظ — هيفضل ثابت في كل تسجيل دخول';
                 statusEl.className = 'text-xs text-green-600 font-medium';
-                if (saveBtn) saveBtn.disabled = true;
+                // Keep Save clickable even when unchanged: re-saving the same
+                // template is harmless and the click must always do something.
+                if (saveBtn) saveBtn.disabled = false;
             }
         }
 
@@ -4299,21 +4392,7 @@
                         <td class="px-3 py-2">${actions}</td>`;
                     tb.appendChild(tr);
                 });
-                const nData = await fetchAPI('/platform/notifications');
-                const unreadEl = document.getElementById('plat-unread');
-                if (unreadEl) unreadEl.textContent = (nData.unread_count || 0) + ' غير مقروء';
-                const box = document.getElementById('plat-notifications');
-                box.innerHTML = '';
-                const notifs = nData.notifications || [];
-                if (!notifs.length) box.innerHTML = '<p class="text-gray-400">لا توجد تنبيهات بعد — أول تسجيل شركة جديدة على النظام سيظهر هنا فورًا.</p>';
-                notifs.forEach(n => {
-                    const div = document.createElement('div');
-                    div.className = 'flex flex-wrap justify-between gap-2 items-center border rounded-lg px-3 py-2 ' + (n.is_read ? 'bg-white border-gray-100 text-gray-500' : 'bg-amber-50 border-amber-200');
-                    div.innerHTML = `<div><b>${n.title || ''}</b><div class="text-xs">${n.body || ''}</div><div class="text-[11px] text-gray-400">${n.created_at ? new Date(n.created_at).toLocaleString('ar-EG') : ''}</div></div>` +
-                        (n.is_read ? '' : `<button onclick="markPlatNotifRead(${n.id})" class="bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 px-2 py-1 rounded-lg text-xs font-medium">تعليم كمقروء</button>`);
-                    box.appendChild(div);
-                });
-                loadPlatformBadge();
+                loadPlatNotifications();
                 loadPlatformUsers();
                 loadPlatWelcomeMessages();
             } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
@@ -4335,13 +4414,24 @@
         }
 
         async function markPlatNotifRead(id) {
-            await fetchAPI(`/platform/notifications/${id}/read`, {method: 'POST', body: '{}'});
-            loadPlatform();
+            try {
+                await fetchAPI(`/platform/notifications/${id}/read`, {method: 'POST', body: '{}'});
+                await loadPlatNotifications();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل تعليم التنبيه كمقروء', 'danger');
+            }
         }
 
-        async function markAllPlatRead() {
-            await fetchAPI('/platform/notifications/read-all', {method: 'POST', body: '{}'});
-            loadPlatform();
+        async function markAllPlatRead(ev) {
+            if (ev) ev.stopPropagation();
+            try {
+                await fetchAPI('/platform/notifications/read-all', {method: 'POST', body: '{}'});
+                await loadPlatNotifications();
+            } catch (e) {
+                console.error(e);
+                showToast('فشل تعليم التنبيهات كمقروءة', 'danger');
+            }
         }
 
         async function loadUsersSection() {

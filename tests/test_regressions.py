@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v8" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v9" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -532,6 +532,13 @@ check("welcome UI present", 'id="plat-welcome-panel"' in _fe_src and 'id="plat-w
       and "preparePlatWelcome" in _fe_src and "loadPlatWelcomeMessages" in _fe_src
       and 'id="plat-welcome-save-btn"' in _fe_src and "savePlatWelcomeTemplate" in _fe_src
       and "plat-welcome-template-status" in _fe_src and "فيه تعديلات غير محفوظة" in _fe_src)
+check("welcome save button is always clickable", 'id="plat-welcome-save-btn" type="button"' in _fe_src
+      and _fe_src.count('oninput="_updatePlatWelcomeTemplateStatus()"') >= 2
+      and "saveBtn.disabled = true" not in _fe_src.split("function _updatePlatWelcomeTemplateStatus")[1].split("async function savePlatWelcomeTemplate")[0])
+check("platform notifications live in the bell dropdown, not a page block", 'id="plat-notifications-dropdown"' in _fe_src
+      and 'id="plat-notifications-list"' in _fe_src and 'id="plat-notifications-unread"' in _fe_src
+      and 'onclick="togglePlatNotifications(event)"' in _fe_src and 'id="plat-notifications"' not in _fe_src
+      and "function togglePlatNotifications" in _fe_src and "function closePlatNotifications" in _fe_src)
 _r = c.get("/api/platform/welcome-messages", headers=LH)
 check("welcome log blocked for tenant admin", _r.status_code == 403, _r.status_code)
 _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "user", "user_id": _login_user}, headers=LH)
