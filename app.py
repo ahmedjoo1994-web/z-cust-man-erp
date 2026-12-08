@@ -1141,11 +1141,13 @@ def record_movement(cursor, db_type, company_id, item_id, movement_type, quantit
     """Insert an inventory movement and update global item stock.
     For 'in' movements the weighted-average cost is recomputed when update_avg."""
     p = _ph(db_type)
+    if not item_id:
+        raise ValueError('اختر الصنف أولًا — لم يتم تحديد صنف')
     item = get_item_cost_row(cursor, db_type, item_id)
     if not item:
-        raise ValueError(f"Item {item_id} not found")
+        raise ValueError(f"الصنف {item_id} غير موجود")
     if item.get('company_id') is not None and str(item.get('company_id')) != str(company_id):
-        raise ValueError("Item belongs to another company")
+        raise ValueError("الصنف تابع لشركة أخرى")
     qty = float(quantity or 0)
     cur_stock = float(item.get('current_stock') or 0)
     cur_cost = float(item.get('current_cost') or 0)
@@ -2057,6 +2059,8 @@ def get_inventory_movements(current_user):
 def add_inventory_movement(current_user):
     data = request.json
     item_id = data.get('item_id')
+    if not item_id:
+        return jsonify({'success': False, 'message': 'اختر الصنف أولًا — لا يمكن تسجيل حركة بدون صنف'}), 400
     movement_type = data.get('movement_type')  # 'in', 'out', 'adjustment'
     quantity = float(data.get('quantity', 0))
     unit_cost = float(data.get('unit_cost', 0))
@@ -2689,7 +2693,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.42'
+        'version': '3.4.43'
     })
 
 # ============================================================

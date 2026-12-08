@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v28" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v29" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,8 +824,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.42<" in _fe_src and "<!-- Z Cust Man ERP v3.4.42 -->" in _fe_src and "'version': '3.4.42'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v28" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.43<" in _fe_src and "<!-- Z Cust Man ERP v3.4.43 -->" in _fe_src and "'version': '3.4.43'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v29" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -902,6 +902,12 @@ check("failed settings fetch never reveals the dash currency", "if (!data || !da
 check("unit-less occupancy purge backs up before deleting", "INSERT INTO occupancy_records_backup" in src
       and src.index("INSERT INTO occupancy_records_backup") < src.index("DELETE FROM occupancy_records WHERE unit_id IS NULL")
       and "backed up and removed" in src)
+
+# --- Tour 24: movement without an item rejects with an Arabic message (no "Item None not found") ---
+_r = c.post("/api/inventory/movements", json={"movement_type": "in", "quantity": 1, "unit_cost": 9}, headers=Hadmin)
+check("movement without item rejected in Arabic", _r.status_code == 400 and "اختر الصنف" in (_r.get_json() or {}).get("message", "")
+      and "Item None not found" not in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+check("record_movement item errors are Arabic at the source", "Item {item_id} not found" not in src and "اختر الصنف أولًا — لم يتم تحديد صنف" in src)
 
 print()
 if fails:
