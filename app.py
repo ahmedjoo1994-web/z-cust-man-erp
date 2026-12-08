@@ -1963,27 +1963,68 @@ def delete_item(current_user, item_id):
 @app.route('/api/inventory/movements', methods=['GET'])
 @token_required
 def get_inventory_movements(current_user):
+    """Paginated, filterable movements log (v3.4.30).
+
+    Query params: page (1), per_page (50, max 200), item_id, type /
+    movement_type (in|out|adjustment), store_id, from, to (YYYY-MM-DD),
+    q (item sku/name search). Response keeps the legacy `movements` key and
+    adds total/page/per_page/pages so the UI renders one page at a time
+    instead of the whole history."""
     conn = get_db()
     db_type = get_db_type()
     cursor = conn.cursor()
-    
-    query = """
-        SELECT im.*, i.sku, i.name_ar as item_name
+    p = _ph(db_type)
+    cid = current_user['company_id']
+
+    def _int_arg(name, default):
+        try:
+            return int(request.args.get(name) or default)
+        except Exception:
+            return default
+
+    page = max(1, _int_arg('page', 1))
+    per_page = max(1, min(200, _int_arg('per_page', 50)))
+    offset = (page - 1) * per_page
+
+    where = [f"im.company_id = {p}"]
+    params = [cid]
+    _item_id = request.args.get('item_id') or ''
+    if str(_item_id).isdigit():
+        where.append(f"im.item_id = {p}"); params.append(int(_item_id))
+    _mtype = str(request.args.get('type') or request.args.get('movement_type') or '').strip().lower()
+    if _mtype in ('in', 'out', 'adjustment'):
+        where.append(f"im.movement_type = {p}"); params.append(_mtype)
+    _store_id = request.args.get('store_id') or ''
+    if str(_store_id).isdigit():
+        where.append(f"im.store_id = {p}"); params.append(int(_store_id))
+    _from_d = _parse_iso_date(request.args.get('from'))
+    if _from_d:
+        where.append(f"im.movement_date >= {p}"); params.append(_from_d.isoformat())
+    _to_d = _parse_iso_date(request.args.get('to'))
+    if _to_d:
+        where.append(f"im.movement_date < {p}"); params.append((_to_d + datetime.timedelta(days=1)).isoformat())
+    _q = str(request.args.get('q') or '').strip()
+    if _q:
+        where.append(f"(UPPER(i.sku) LIKE {p} OR UPPER(i.name_ar) LIKE {p})")
+        _like = '%' + _q.upper() + '%'
+        params += [_like, _like]
+    where_sql = " AND ".join(where)
+
+    cursor.execute(f"""SELECT COUNT(*) AS c FROM inventory_movements im
+        LEFT JOIN items i ON im.item_id = i.id WHERE {where_sql}""", tuple(params))
+    total = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+    pages = (total + per_page - 1) // per_page if total else 1
+    if page > pages:
+        page = pages
+        offset = (page - 1) * per_page
+    cursor.execute(f"""SELECT im.*, i.sku, i.name_ar as item_name
         FROM inventory_movements im
         LEFT JOIN items i ON im.item_id = i.id
-        WHERE im.company_id = %s
-    """ if db_type == 'postgres' else """
-        SELECT im.*, i.sku, i.name_ar as item_name
-        FROM inventory_movements im
-        LEFT JOIN items i ON im.item_id = i.id
-        WHERE im.company_id = ?
-    """
-    
-    params = (current_user['company_id'],) if db_type == 'postgres' else (current_user['company_id'],)
-    cursor.execute(query, params)
+        WHERE {where_sql} ORDER BY im.id DESC LIMIT {p} OFFSET {p}""", tuple(params + [per_page, offset]))
     movements = dict_fetchall(cursor, db_type)
     cursor.close()
-    return jsonify({'movements': movements})
+    return jsonify({'success': True, 'movements': movements, 'total': total,
+                    'page': page, 'per_page': per_page, 'pages': pages})
 
 @app.route('/api/inventory/movements', methods=['POST'])
 @token_required
@@ -2631,7 +2672,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.29'
+        'version': '3.4.30'
     })
 
 # ============================================================

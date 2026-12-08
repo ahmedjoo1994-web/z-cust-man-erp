@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v12" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v13" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -716,6 +716,30 @@ _r = c.post("/api/auth/login", json={"username": "MIXEDUSER", "password": "wrong
 check("wrong password returns Arabic error", _r.status_code == 401 and "غير صحيحة" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 _r = c.post("/api/auth/login", json={"username": "mixeduser"})
 check("missing password returns Arabic error", _r.status_code == 400 and "اكتب اسم المستخدم" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+
+# --- v3.4.30 movements log: server pagination + filters (no more giant page) ---
+check("movements pagination UI present", 'id="mov-filter-item"' in _fe_src and 'id="mov-filter-type"' in _fe_src
+      and 'id="mov-per-page"' in _fe_src and "function movementsPage" in _fe_src
+      and "function applyMovementsFilter" in _fe_src and "function resetMovementsFilter" in _fe_src)
+_mv_item = c.post("/api/items", json={"sku": "MV-PAGE-1", "name_ar": "صنف الترقيم", "type": "product", "uom": "piece",
+                                       "standard_cost": 10, "current_cost": 10, "current_stock": 0}, headers=Hadmin).get_json()
+_mv_item_id = _mv_item.get("id") or _mv_item.get("item_id")
+for _i in range(5):
+    _r = c.post("/api/inventory/movements", json={"item_id": _mv_item_id, "movement_type": "in", "quantity": _i + 1, "unit_cost": 10, "notes": "pagination"}, headers=Hadmin)
+    assert (_r.get_json() or {}).get("success") is True, _r.get_json()
+_r = c.post("/api/inventory/movements", json={"item_id": _mv_item_id, "movement_type": "out", "quantity": 1, "unit_cost": 10, "notes": "pagination"}, headers=Hadmin)
+assert (_r.get_json() or {}).get("success") is True, _r.get_json()
+_mv1 = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&per_page=2&page=1", headers=Hadmin).get_json() or {}
+check("movements page 1 is paginated + newest first", _mv1.get("total") == 6 and _mv1.get("pages") == 3 and len(_mv1.get("movements") or []) == 2
+      and (_mv1.get("movements") or [{}])[0].get("id", 0) > ((_mv1.get("movements") or [{}, {}])[1].get("id", 0)), _mv1.get("total"))
+_mv3 = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&per_page=2&page=3", headers=Hadmin).get_json() or {}
+check("movements last page returns remaining rows", len(_mv3.get("movements") or []) == 2 and _mv3.get("page") == 3, _mv3.get("page"))
+_mv_in = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&type=in&per_page=200", headers=Hadmin).get_json() or {}
+check("movements type filter", _mv_in.get("total") == 5 and all(m.get("movement_type") == "in" for m in (_mv_in.get("movements") or [])), _mv_in.get("total"))
+_mv_q = c.get("/api/inventory/movements?q=mv-page&per_page=200", headers=Hadmin).get_json() or {}
+check("movements sku search filter (case-insensitive)", (_mv_q.get("total") or 0) >= 6, _mv_q.get("total"))
+_mv_clamp = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&per_page=9999", headers=Hadmin).get_json() or {}
+check("movements per_page clamped to 200", _mv_clamp.get("per_page") == 200, _mv_clamp.get("per_page"))
 
 print()
 if fails:

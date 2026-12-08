@@ -579,7 +579,19 @@
 
                     <!-- Movements List -->
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-                        <h3 class="text-lg font-bold text-gray-900 mb-4">سجل حركات المخزون</h3>
+                        <h3 class="text-lg font-bold text-gray-900 mb-3">سجل حركات المخزون</h3>
+                        <div class="flex flex-wrap gap-2 mb-2">
+                            <select id="mov-filter-item" onchange="applyMovementsFilter()" class="flex-1 min-w-[160px] p-2 border border-gray-300 rounded-lg bg-white text-sm"><option value="">كل الأصناف</option></select>
+                            <select id="mov-filter-type" onchange="applyMovementsFilter()" class="p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                                <option value="">كل الأنواع</option><option value="in">إدخال</option><option value="out">إخراج</option><option value="adjustment">تعديل</option>
+                            </select>
+                            <input type="date" lang="ar-EG" id="mov-filter-from" onchange="applyMovementsFilter()" class="p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                            <input type="date" lang="ar-EG" id="mov-filter-to" onchange="applyMovementsFilter()" class="p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                            <input id="mov-filter-q" oninput="debouncedMovementsFilter()" onkeydown="if(event.key==='Enter'){event.preventDefault();applyMovementsFilter();}" placeholder="بحث برقم الصنف أو اسمه…" class="flex-1 min-w-[160px] p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                            <button type="button" onclick="applyMovementsFilter()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium">عرض</button>
+                            <button type="button" onclick="resetMovementsFilter()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 rounded-lg text-sm font-medium">إعادة تعيين</button>
+                        </div>
+                        <div id="movements-summary" class="text-xs text-gray-500 mb-2"></div>
                         <div class="table-responsive">
                             <table class="w-full text-left rtl-text">
                                 <thead class="bg-gray-50">
@@ -595,6 +607,17 @@
                                     <!-- loaded by JS -->
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 mt-3">
+                            <span id="movements-page-info" class="text-xs text-gray-500"></span>
+                            <div class="flex flex-wrap items-center gap-1">
+                                <button type="button" id="mov-prev-btn" onclick="movementsPage(-1)" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed">السابق</button>
+                                <span id="movements-page-numbers" class="flex items-center gap-1"></span>
+                                <button type="button" id="mov-next-btn" onclick="movementsPage(1)" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed">التالي</button>
+                                <select id="mov-per-page" onchange="_movState.page=1;loadMovements()" class="p-1.5 border border-gray-300 rounded-lg bg-white text-xs" title="عدد الحركات في الصفحة">
+                                    <option value="25">25 / صفحة</option><option value="50" selected>50 / صفحة</option><option value="100">100 / صفحة</option><option value="200">200 / صفحة</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -2230,9 +2253,12 @@
                 const sel1 = document.getElementById('movement-item');
                 const sel2 = document.getElementById('modal-movement-item');
                 const sel3 = document.getElementById('sc-item');
+                const sel4 = document.getElementById('mov-filter-item');
+                const _prevFilterItem = sel4 ? sel4.value : '';
                 sel1.innerHTML = '<option value="">اختر صنفاً</option>';
                 sel2.innerHTML = '<option value="">اختر صنفاً</option>';
                 if (sel3) sel3.innerHTML = '<option value="">اختر صنفاً</option>';
+                if (sel4) sel4.innerHTML = '<option value="">كل الأصناف</option>';
                 (data.items || []).forEach(item => {
                     const opt1 = document.createElement('option');
                     opt1.value = item.id;
@@ -2241,7 +2267,9 @@
                     const opt2 = opt1.cloneNode(true);
                     sel2.appendChild(opt2);
                     if (sel3) sel3.appendChild(opt1.cloneNode(true));
+                    if (sel4) sel4.appendChild(opt1.cloneNode(true));
                 });
+                if (sel4 && _prevFilterItem) sel4.value = _prevFilterItem;
             } catch (err) {
                 console.error(err);
             }
@@ -2263,12 +2291,42 @@
             } catch (e) { console.error(e); showToast('فشل تحميل كارت الصنف', 'danger'); }
         }
 
+        let _movState = { page: 1, pages: 1, total: 0, per_page: 50 };
+        let _movSearchTimer = null;
+
+        function _movementsQuery() {
+            const p = new URLSearchParams();
+            p.set('page', _movState.page);
+            p.set('per_page', _movState.per_page);
+            const itemId = document.getElementById('mov-filter-item')?.value || '';
+            const mtype = document.getElementById('mov-filter-type')?.value || '';
+            const from = document.getElementById('mov-filter-from')?.value || '';
+            const to = document.getElementById('mov-filter-to')?.value || '';
+            const q = (document.getElementById('mov-filter-q')?.value || '').trim();
+            if (itemId) p.set('item_id', itemId);
+            if (mtype) p.set('type', mtype);
+            if (from) p.set('from', from);
+            if (to) p.set('to', to);
+            if (q) p.set('q', q);
+            return p.toString();
+        }
+
         async function loadMovements() {
+            const tbody = document.getElementById('movements-table-body');
+            if (!tbody) return;
+            _movState.per_page = parseInt(document.getElementById('mov-per-page')?.value || '50', 10) || 50;
+            tbody.innerHTML = '<tr><td class="px-6 py-4 text-gray-400" colspan="5"><i class="fa-solid fa-spinner fa-spin ml-2"></i>جارٍ التحميل...</td></tr>';
             try {
-                const data = await fetchAPI('/inventory/movements');
-                const tbody = document.getElementById('movements-table-body');
+                const data = await fetchAPI(`/inventory/movements?${_movementsQuery()}`);
+                _movState.total = data.total || 0;
+                _movState.pages = data.pages || 1;
+                _movState.page = data.page || _movState.page;
+                const rows = data.movements || [];
                 tbody.innerHTML = '';
-                (data.movements || []).forEach(m => {
+                if (!rows.length) {
+                    tbody.innerHTML = '<tr><td class="px-6 py-4 text-gray-400" colspan="5">لا توجد حركات مطابقة للفلاتر الحالية</td></tr>';
+                }
+                rows.forEach(m => {
                     const typeClass = m.movement_type === 'in' ? 'badge-success' : m.movement_type === 'out' ? 'badge-danger' : 'badge-warning';
                     const typeText = m.movement_type === 'in' ? 'إدخال' : m.movement_type === 'out' ? 'إخراج' : 'تعديل';
                     const tr = document.createElement('tr');
@@ -2282,9 +2340,61 @@
                     `;
                     tbody.appendChild(tr);
                 });
+                const _fromRow = _movState.total ? ((_movState.page - 1) * _movState.per_page + 1) : 0;
+                const _toRow = Math.min(_movState.total, _movState.page * _movState.per_page);
+                const _summary = document.getElementById('movements-summary');
+                if (_summary) _summary.textContent = _movState.total ? `عرض ${_fromRow}–${_toRow} من ${_movState.total} حركة` : 'لا توجد حركات مخزون بعد';
+                const _info = document.getElementById('movements-page-info');
+                if (_info) _info.textContent = `صفحة ${_movState.page} من ${_movState.pages} • الإجمالي ${_movState.total} حركة`;
+                const _prev = document.getElementById('mov-prev-btn');
+                const _next = document.getElementById('mov-next-btn');
+                if (_prev) _prev.disabled = _movState.page <= 1;
+                if (_next) _next.disabled = _movState.page >= _movState.pages;
+                const _nums = document.getElementById('movements-page-numbers');
+                if (_nums) {
+                    _nums.innerHTML = '';
+                    let _start = Math.max(1, _movState.page - 3);
+                    let _end = Math.min(_movState.pages, _start + 6);
+                    _start = Math.max(1, _end - 6);
+                    for (let n = _start; n <= _end; n++) {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.textContent = n;
+                        b.className = n === _movState.page
+                            ? 'bg-brand-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium'
+                            : 'bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg text-xs font-medium';
+                        b.onclick = () => { _movState.page = n; loadMovements(); };
+                        _nums.appendChild(b);
+                    }
+                }
             } catch (err) {
                 console.error(err);
+                tbody.innerHTML = '<tr><td class="px-6 py-4 text-red-600" colspan="5">فشل تحميل حركات المخزون</td></tr>';
+                showToast('فشل تحميل حركات المخزون', 'danger');
             }
+        }
+
+        function movementsPage(delta) {
+            const np = Math.min(Math.max(1, _movState.page + delta), _movState.pages || 1);
+            if (np !== _movState.page) { _movState.page = np; loadMovements(); }
+        }
+
+        function applyMovementsFilter() {
+            _movState.page = 1;
+            loadMovements();
+        }
+
+        function resetMovementsFilter() {
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            setVal('mov-filter-item', ''); setVal('mov-filter-type', '');
+            setVal('mov-filter-from', ''); setVal('mov-filter-to', ''); setVal('mov-filter-q', '');
+            _movState.page = 1;
+            loadMovements();
+        }
+
+        function debouncedMovementsFilter() {
+            clearTimeout(_movSearchTimer);
+            _movSearchTimer = setTimeout(applyMovementsFilter, 450);
         }
 
         function openMovementModal() {
@@ -2307,6 +2417,7 @@
                 const res = await fetchAPI('/inventory/movements', { method: 'POST', body: JSON.stringify(payload) });
                 if (res.success) {
                     closeModal('movement-modal');
+                    _movState.page = 1;
                     loadMovements();
                     loadDashboard();
                     showToast('تم تسجيل حركة المخزون بنجاح');
@@ -3381,7 +3492,7 @@
                 store_id: document.getElementById('movement-store').value ? parseInt(document.getElementById('movement-store').value) : null,
                 cost_center_id: document.getElementById('movement-center').value ? parseInt(document.getElementById('movement-center').value) : null }) });
             showToast(res.success ? 'تم تسجيل الحركة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset(); loadMovements(); loadDashboard();
+            e.target.reset(); _movState.page = 1; loadMovements(); loadDashboard();
         });
 
         // ---- Country / Currency / VAT settings ----
