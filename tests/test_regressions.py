@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v20" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v21" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -821,6 +821,16 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
            - (float(_tb_a0["1410"]["balance_debit"]) - float(_tb_a0["1410"]["balance_credit"]))) - 500) < 0.01
       and abs(((float(_tb_a1["2110"]["balance_credit"]) - float(_tb_a1["2110"]["balance_debit"]))
            - (float(_tb_a0["2110"]["balance_credit"]) - float(_tb_a0["2110"]["balance_debit"]))) - 500) < 0.01)
+
+# --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
+check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
+check("visible build version matches server version", ">v3.4.35<" in _fe_src and "<!-- Z Cust Man ERP v3.4.35 -->" in _fe_src and "'version': '3.4.35'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v21" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
+check("POS warns before selling below cost", "تحذير: هذا البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src)
+check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
+check("first-load loading state until meta is ready", 'id="app-loading"' in _fe_src and "window._metaReady = true" in _fe_src and "جارٍ تحميل بيانات النظام" in _fe_src)
+check("trial balance scrolls into view when displayed", "tb-totals')?.closest('.bg-white')?.scrollIntoView" in _fe_src)
 
 print()
 if fails:
