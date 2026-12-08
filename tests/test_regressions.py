@@ -438,11 +438,11 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v10" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v11" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
-check("SW serves HTML network-first so new UI appears immediately", "mode === 'navigate'" in _sw_src and "text/html" in _sw_src)
+check("SW serves HTML network-first so new UI appears immediately", "mode === 'navigate'" in _sw_src and "text/html" in _sw_src and "cache.put(url.href" in _sw_src)
 
 # --- Login review regression checks (v3.4.19) ---
 check("registration email labeled required + placeholder corrected", "البريد الإلكتروني (مطلوب)" in _fe_src and "(اختياري)</label>\n                        <input id=\"reg-email\"" not in _fe_src)
@@ -533,7 +533,7 @@ check("welcome UI present", 'id="plat-welcome-panel"' in _fe_src and 'id="plat-w
       and "preparePlatWelcome" in _fe_src and "loadPlatWelcomeMessages" in _fe_src
       and 'id="plat-welcome-save-btn"' in _fe_src and "savePlatWelcomeTemplate" in _fe_src
       and "plat-welcome-template-status" in _fe_src and "فيه تعديلات غير محفوظة" in _fe_src)
-check("welcome save button sits in the visible actions row", _fe_src.index('id="plat-welcome-save-btn"') > _fe_src.index('id="plat-welcome-body"')
+check("welcome save button is the full-width edit-save button under the message text", "حفظ التعديلات" in _fe_src and _fe_src.index('id="plat-welcome-save-btn"') > _fe_src.index('id="plat-welcome-body"')
       and _fe_src.index('id="plat-welcome-save-btn"') < _fe_src.index('id="plat-welcome-days"'))
 check("welcome save button is always clickable", 'id="plat-welcome-save-btn" type="button"' in _fe_src
       and _fe_src.count('oninput="_updatePlatWelcomeTemplateStatus()"') >= 2
