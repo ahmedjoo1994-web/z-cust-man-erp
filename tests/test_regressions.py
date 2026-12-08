@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v25" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v26" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,8 +824,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.39<" in _fe_src and "<!-- Z Cust Man ERP v3.4.39 -->" in _fe_src and "'version': '3.4.39'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v25" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.40<" in _fe_src and "<!-- Z Cust Man ERP v3.4.40 -->" in _fe_src and "'version': '3.4.40'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v26" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -878,6 +878,20 @@ check("costs load starts accounts (placeholder) before meta", "const _acc = load
 check("emerald utilities compiled (send-to-user button visible)", ".bg-emerald-600{" in _fe_src and ".hover\\:bg-emerald-700:hover" in _fe_src and ".text-emerald-600{" in _fe_src)
 check("hover/border utilities compiled", ".hover\\:bg-gray-300:hover" in _fe_src and ".hover\\:bg-white\\/20:hover" in _fe_src and ".hover\\:text-amber-600:hover" in _fe_src and ".border-brand-200{" in _fe_src)
 check("movement item selects show loading placeholder", "جارٍ تحميل الأصناف..." in _fe_src)
+
+# --- Tour 21: overlapping occupancy for the same unit is rejected (checkout day allowed) ---
+_unit_r = c.post("/api/accommodation-units", json={"code": "RG-U1", "name_ar": "وحدة فحص التداخل", "unit_type": "suite",
+                                                   "cost_center_id": centers["RESTAURANT"]["id"], "capacity": 2}, headers=Hadmin)
+_unit_id = (_unit_r.get_json() or {}).get("id")
+check("unit for overlap test created", bool(_unit_id), (_unit_r.status_code, _unit_r.get_json()))
+_r = c.post("/api/occupancy", json={"unit_id": _unit_id, "record_date": "2026-12-08", "occupied_nights": 2, "guests": 1}, headers=Hadmin)
+check("first occupancy accepted", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_r = c.post("/api/occupancy", json={"unit_id": _unit_id, "record_date": "2026-12-08", "occupied_nights": 2, "guests": 1}, headers=Hadmin)
+check("double booking same unit/date rejected in Arabic", _r.status_code == 400 and "محجوزة" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/occupancy", json={"unit_id": _unit_id, "record_date": "2026-12-09", "occupied_nights": 1, "guests": 1}, headers=Hadmin)
+check("partial overlap rejected", _r.status_code == 400 and "محجوزة" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/occupancy", json={"unit_id": _unit_id, "record_date": "2026-12-10", "occupied_nights": 1, "guests": 1}, headers=Hadmin)
+check("booking on checkout day accepted", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
 
 print()
 if fails:

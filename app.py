@@ -2684,7 +2684,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.39'
+        'version': '3.4.40'
     })
 
 # ============================================================
@@ -3847,6 +3847,27 @@ def add_occupancy(current_user):
     if not cursor.fetchone():
         cursor.close()
         return jsonify({'success': False, 'message': 'الوحدة السكنية غير موجودة — اختر وحدة من القائمة'}), 400
+    _nights = float(data.get('occupied_nights', 0) or 0)
+    _rec_raw = data.get('record_date')
+    if _rec_raw and _nights > 0:
+        try:
+            _new_start = datetime.date.fromisoformat(str(_rec_raw)[:10]).toordinal()
+        except Exception:
+            _new_start = None
+        if _new_start is not None:
+            _new_end = _new_start + _nights
+            cursor.execute(f"SELECT record_date, occupied_nights FROM occupancy_records WHERE unit_id = {p} AND company_id = {p}", (data.get('unit_id'), current_user['company_id']))
+            for _ex in dict_fetchall(cursor, db_type):
+                try:
+                    _ex_start = datetime.date.fromisoformat(str(_ex.get('record_date'))[:10]).toordinal()
+                except Exception:
+                    continue
+                _ex_nights = float(_ex.get('occupied_nights') or 0)
+                if _ex_nights <= 0:
+                    continue
+                if _ex_start < _new_end and _new_start < _ex_start + _ex_nights:
+                    cursor.close()
+                    return jsonify({'success': False, 'message': 'الوحدة محجوزة في هذا التاريخ — يوجد إشغال متداخل مع الحجز المطلوب'}), 400
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO occupancy_records (unit_id,record_date,occupied_nights,guests,company_id) VALUES ({p},{p},{p},{p},{p}) RETURNING id",
