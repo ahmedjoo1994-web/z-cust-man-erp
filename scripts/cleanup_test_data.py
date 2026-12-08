@@ -116,7 +116,8 @@ def main():
     journals = _all("journal_entries")
     _ref_map = {"pos_sale": sale_ids, "pos_cogs": sale_ids, "spoilage": spoilage_ids, "petty_cash": petty_ids,
                 "asset_purchase": asset_ids, "depreciation": asset_ids, "inventory_movement": movement_ids,
-                "goods_receipt": grn_ids}
+                "goods_receipt": grn_ids, "item_writeoff": item_ids,
+                "opening_inventory": list(item_ids) + list(movement_ids)}
     journal_ids = [r["id"] for r in journals
                    if _is_test(r.get("description")) or r.get("reference_id") in _ref_map.get(r.get("reference_type"), [])]
     uncertain = []
