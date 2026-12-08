@@ -2703,7 +2703,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.32'
+        'version': '3.4.33'
     })
 
 # ============================================================

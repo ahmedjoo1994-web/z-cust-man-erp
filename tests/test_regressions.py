@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v17" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v18" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -705,6 +705,8 @@ check("reports overview returns combined payload", _r.status_code == 200 and _ov
 
 # --- v3.4.23 login: case-insensitive username + Arabic errors ---
 check("login page brand is نظام زد كوست", "تسجيل الدخول إلى نظام زد كوست" in _fe_src and "<title>نظام زد كوست" in _fe_src)
+check("login page polish present (glass card, field icons, password eye)", "login-card-custom" in _fe_src and "login-field-icon" in _fe_src
+      and "togglePasswordVisibility" in _fe_src and "login-submit" in _fe_src and "login-orb" in _fe_src)
 check("login form shows inline Arabic errors", 'id="login-error"' in _fe_src and "showLoginError" in _fe_src and "اسم المستخدم أو كلمة المرور غير صحيحة" in _fe_src)
 _r = c.post("/api/auth/register-public", json={"company_name": "شركة الأحرف", "full_name_ar": "مختبر الأحرف",
               "username": "MixedUser", "password": "mixed123", "email": "mixed@test.com", "country_code": "EG"})

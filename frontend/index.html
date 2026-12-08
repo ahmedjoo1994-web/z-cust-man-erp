@@ -181,6 +181,85 @@
             html.dark .text-gray-900, html.dark .text-gray-700, html.dark .text-gray-600, html.dark .text-gray-500 { color: #111827 !important; }
         }
     </style>
+    <style>
+        /* ==== Login page polish (v3.4.33) ==== */
+        #login-page {
+            position: relative;
+            background:
+                radial-gradient(700px 420px at 85% -10%, rgba(139,92,246,.35), transparent 60%),
+                radial-gradient(700px 480px at 8% 110%, rgba(14,165,233,.35), transparent 60%),
+                linear-gradient(135deg, #082f49 0%, #0369a1 48%, #6d28d9 130%);
+            background-size: auto, auto, 180% 180%;
+            animation: loginBgShift 18s ease-in-out infinite alternate;
+        }
+        @keyframes loginBgShift { from { background-position: 0% 0%, 0% 0%, 0% 50%; } to { background-position: 0% 0%, 0% 0%, 100% 50%; } }
+        .login-orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .5; pointer-events: none; }
+        .login-orb-a { width: 340px; height: 340px; background: #38bdf8; top: -110px; inset-inline-start: -90px; animation: loginFloat 9s ease-in-out infinite alternate; }
+        .login-orb-b { width: 280px; height: 280px; background: #a78bfa; bottom: -100px; inset-inline-end: -70px; animation: loginFloat 12s ease-in-out infinite alternate-reverse; }
+        @keyframes loginFloat { from { transform: translateY(0) scale(1); } to { transform: translateY(36px) scale(1.08); } }
+        .login-logo {
+            width: 72px; height: 72px; margin: 0 auto 16px; border-radius: 22px;
+            display: flex; align-items: center; justify-content: center;
+            background: linear-gradient(135deg, #0ea5e9, #0369a1 55%, #7c3aed);
+            box-shadow: 0 18px 36px -10px rgba(2,132,199,.65), inset 0 1px 0 rgba(255,255,255,.45);
+            color: #fff; font-size: 30px;
+        }
+        .login-title { color: #fff; text-shadow: 0 4px 24px rgba(0,0,0,.35); }
+        .login-subtitle { color: rgba(224,242,254,.85); }
+        .login-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+        .login-chip {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.22);
+            color: #e0f2fe; font-size: 12px; font-weight: 500;
+            padding: 5px 12px; border-radius: 9999px; backdrop-filter: blur(6px);
+        }
+        .login-card-custom {
+            background: rgba(255,255,255,.97);
+            border: 1px solid rgba(255,255,255,.55);
+            border-radius: 26px;
+            box-shadow: 0 30px 70px -18px rgba(2,12,27,.55), 0 4px 18px rgba(2,12,27,.18);
+            padding: 30px 30px 26px;
+            backdrop-filter: blur(14px);
+            animation: loginIn .55s cubic-bezier(.22,.9,.32,1) both;
+        }
+        @keyframes loginIn { from { opacity: 0; transform: translateY(18px) scale(.985); } to { opacity: 1; transform: none; } }
+        html.dark .login-card-custom { background: rgba(20,32,56,.97); border-color: rgba(148,163,184,.22); }
+        .login-tabs { background: #e8eff7; border-radius: 9999px; padding: 5px; }
+        html.dark .login-tabs { background: #0f1b31; }
+        .login-tab { border-radius: 9999px !important; transition: all .25s ease; }
+        .login-tab.bg-brand-600 { background: linear-gradient(135deg, #0284c7, #0369a1); box-shadow: 0 8px 18px -6px rgba(2,132,199,.6); }
+        .login-field { position: relative; }
+        .login-field > i.login-field-icon {
+            position: absolute; inset-inline-start: 15px; top: 50%; transform: translateY(-50%);
+            color: #94a3b8; font-size: 15px; pointer-events: none; z-index: 2;
+        }
+        .login-field input, .login-field select {
+            padding-inline-start: 2.7rem !important;
+            padding-inline-end: 2.7rem;
+            height: 48px;
+            border-radius: 13px !important;
+            background-color: #f8fafc;
+        }
+        .login-field select { padding-inline-end: 2.7rem; }
+        html.dark .login-field input, html.dark .login-field select { background-color: #0f1b31; }
+        .login-eye-btn {
+            position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%);
+            width: 36px; height: 36px; border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+            color: #94a3b8; background: transparent; z-index: 3;
+        }
+        .login-eye-btn:hover { color: #0284c7; background: rgba(2,132,199,.08); }
+        .login-submit {
+            background: linear-gradient(135deg, #0284c7, #0369a1 60%, #6d28d9 130%) !important;
+            border-radius: 13px !important;
+            height: 50px;
+            box-shadow: 0 12px 24px -8px rgba(2,132,199,.6) !important;
+            transition: transform .18s ease, box-shadow .18s ease !important;
+        }
+        .login-submit:hover { transform: translateY(-1px); box-shadow: 0 16px 30px -8px rgba(2,132,199,.65) !important; }
+        .login-submit:active { transform: translateY(0); }
+        .login-footer { text-align: center; color: rgba(224,242,254,.75); font-size: 12px; margin-top: 20px; }
+    </style>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚖️</text></svg>">
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
@@ -193,43 +272,53 @@
             <i class="fa-solid fa-moon theme-icon-moon text-lg"></i>
             <i class="fa-solid fa-sun theme-icon-sun text-lg hidden"></i>
         </button>
-        <div class="max-w-md w-full space-y-8">
+        <div class="login-orb login-orb-a"></div>
+        <div class="login-orb login-orb-b"></div>
+        <div class="max-w-md w-full space-y-6 relative">
             <div>
-                <div class="mx-auto flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 mb-4">
-                    <i class="fa-solid fa-balance-scale text-brand-600 text-2xl"></i>
+                <div class="login-logo">
+                    <i class="fa-solid fa-balance-scale"></i>
                 </div>
-                <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900">
+                <h2 class="login-title mt-2 text-center text-3xl font-extrabold">
                     تسجيل الدخول إلى نظام زد كوست
                 </h2>
-                <p class="mt-2 text-center text-sm text-gray-600">
+                <p class="login-subtitle mt-2 text-center text-sm">
                     نظام محاسبة التكاليف الشامل للمؤسسات
                 </p>
+                <div class="login-chips">
+                    <span class="login-chip"><i class="fa-solid fa-calculator"></i> محاسبة وتكاليف</span>
+                    <span class="login-chip"><i class="fa-solid fa-boxes-stacked"></i> مخزون ومبيعات</span>
+                    <span class="login-chip"><i class="fa-solid fa-chart-line"></i> تقارير مالية</span>
+                </div>
             </div>
 
-            <div class="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
-                <div class="flex gap-2 mb-6">
-                    <button type="button" id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-2 rounded-lg font-medium bg-brand-600 text-white">تسجيل الدخول</button>
-                    <button type="button" id="tab-register" onclick="switchAuthTab('register')" class="flex-1 py-2 rounded-lg font-medium bg-gray-100 text-gray-700">إنشاء حساب جديد</button>
+            <div class="login-card-custom">
+                <div class="login-tabs flex gap-2 mb-6">
+                    <button type="button" id="tab-login" onclick="switchAuthTab('login')" class="login-tab flex-1 py-2 font-medium bg-brand-600 text-white">تسجيل الدخول</button>
+                    <button type="button" id="tab-register" onclick="switchAuthTab('register')" class="login-tab flex-1 py-2 font-medium bg-gray-100 text-gray-700">إنشاء حساب جديد</button>
                 </div>
                 <form id="login-form" class="space-y-6">
                     <div>
-                        <label for="username" class="block text-sm font-medium text-gray-700">
+                        <label for="username" class="block text-sm font-medium text-gray-700 mb-1">
                             اسم المستخدم
                         </label>
-                        <div class="mt-1">
-                            <input id="username" name="username" type="text" required
-                                class="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md placeholder-gray-400 focus:outline-none focus:ring-brand-500 focus:border-brand-500 sm:text-base"
+                        <div class="login-field">
+                            <i class="fa-solid fa-user login-field-icon"></i>
+                            <input id="username" name="username" type="text" required autocomplete="username"
+                                class="appearance-none block w-full px-3 py-2 border border-gray-300 placeholder-gray-400 focus:outline-none focus:ring-brand-500 focus:border-brand-500 sm:text-base"
                                 placeholder="اسم المستخدم">
                         </div>
                     </div>
                     <div>
-                        <label for="password" class="block text-sm font-medium text-gray-700">
+                        <label for="password" class="block text-sm font-medium text-gray-700 mb-1">
                             كلمة المرور
                         </label>
-                        <div class="mt-1">
-                            <input id="password" name="password" type="password" required
-                                class="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md placeholder-gray-400 focus:outline-none focus:ring-brand-500 focus:border-brand-500 sm:text-base"
+                        <div class="login-field">
+                            <i class="fa-solid fa-lock login-field-icon"></i>
+                            <input id="password" name="password" type="password" required autocomplete="current-password"
+                                class="appearance-none block w-full px-3 py-2 border border-gray-300 placeholder-gray-400 focus:outline-none focus:ring-brand-500 focus:border-brand-500 sm:text-base"
                                 placeholder="كلمة المرور">
+                            <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button>
                         </div>
                     </div>
                     <div class="flex items-center justify-between">
@@ -249,8 +338,8 @@
                     <div id="login-error" class="hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert"></div>
                     <div>
                         <button type="submit"
-                            class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 sm:text-base transition">
-                            تسجيل الدخول
+                            class="login-submit w-full flex justify-center items-center py-2 px-4 border border-transparent text-sm font-medium text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 sm:text-base">
+                            <i class="fa-solid fa-right-to-bracket ml-2"></i> تسجيل الدخول
                         </button>
                     </div>
 
@@ -259,55 +348,69 @@
                     <p class="text-sm text-gray-600">أنشئ حسابك مجاناً وابدأ باستخدام النظام فوراً باسم مصنعك أو شركتك أو مؤسستك.</p>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">اسم المصنع / الشركة / المؤسسة</label>
-                        <input id="reg-company" type="text" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="مثال: مصنع النور للأغذية">
+                        <div class="login-field"><i class="fa-solid fa-building login-field-icon"></i>
+                        <input id="reg-company" type="text" required class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="مثال: مصنع النور للأغذية"></div>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">الاسم بالكامل</label>
-                        <input id="reg-fullname" type="text" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اسمك الكامل">
+                        <div class="login-field"><i class="fa-solid fa-id-card login-field-icon"></i>
+                        <input id="reg-fullname" type="text" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اسمك الكامل"></div>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">اسم المستخدم</label>
-                        <input id="reg-username" type="text" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اختر اسم مستخدم">
+                        <div class="login-field"><i class="fa-solid fa-user login-field-icon"></i>
+                        <input id="reg-username" type="text" required class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اختر اسم مستخدم"></div>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور (6 أحرف على الأقل)</label>
-                        <input id="reg-password" type="password" required minlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
+                        <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
+                        <input id="reg-password" type="password" required minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
+                        <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني (مطلوب)</label>
-                        <input id="reg-email" type="email" required class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="بريدك الإلكتروني - هو عنوان ملكية حسابك">
+                        <div class="login-field"><i class="fa-solid fa-envelope login-field-icon"></i>
+                        <input id="reg-email" type="email" required class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="بريدك الإلكتروني - هو عنوان ملكية حسابك"></div>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">الدولة (العملة والضريبة الافتراضية)</label>
-                        <select id="reg-country" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500 bg-white"></select>
+                        <div class="login-field"><i class="fa-solid fa-globe login-field-icon"></i>
+                        <select id="reg-country" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500"></select></div>
                     </div>
-                    <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 sm:text-base transition">إنشاء مؤسستي والدخول</button>
+                    <button type="submit" class="login-submit w-full flex justify-center items-center py-2 px-4 border border-transparent text-sm font-medium text-white sm:text-base"><i class="fa-solid fa-rocket ml-2"></i> إنشاء مؤسستي والدخول</button>
                 </form>
                 <form id="forgot-form" class="space-y-4 hidden">
                     <p class="text-sm text-gray-600">أدخل اسم المستخدم أو بريدك الإلكتروني وسنجهّز لك كود استعادة (صالح 30 دقيقة). لو عندك بريد مسجل هيوصلك عليه، وإلا خذ الكود من مدير النظام من شاشة «المستخدمين».</p>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">اسم المستخدم أو البريد الإلكتروني</label>
-                        <input id="fp-identifier" type="text" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اسم المستخدم أو البريد">
+                        <div class="login-field"><i class="fa-solid fa-envelope login-field-icon"></i>
+                        <input id="fp-identifier" type="text" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="اسم المستخدم أو البريد"></div>
                     </div>
-                    <button type="button" onclick="requestResetCode()" class="w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 transition">إرسال كود الاستعادة</button>
+                    <button type="button" onclick="requestResetCode()" class="login-submit w-full py-2 px-4 border border-transparent text-sm font-medium text-white">إرسال كود الاستعادة</button>
                     <div id="fp-step2" class="hidden space-y-3 pt-2 border-t border-gray-100">
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">كود الاستعادة (6 أرقام)</label>
-                            <input id="fp-code" type="text" maxlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500 text-center text-lg tracking-widest" placeholder="••••••">
+                            <div class="login-field"><i class="fa-solid fa-key login-field-icon"></i>
+                            <input id="fp-code" type="text" maxlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500 text-center text-lg tracking-widest" placeholder="••••••"></div>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الجديدة</label>
-                            <input id="fp-new" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="6 أحرف على الأقل">
+                            <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
+                            <input id="fp-new" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="6 أحرف على الأقل">
+                            <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">تأكيد كلمة المرور الجديدة</label>
-                            <input id="fp-confirm" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-brand-500 focus:border-brand-500">
+                            <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
+                            <input id="fp-confirm" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500">
+                            <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                         </div>
                         <button type="submit" class="w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 transition">تعيين كلمة مرور جديدة</button>
                     </div>
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة</p>
         </div>
     </div>
 
@@ -3917,6 +4020,18 @@
         }
 
         // ---- Auth tabs + public registration + company settings + password + backup ----
+        function togglePasswordVisibility(btn) {
+            const field = btn.closest('.login-field');
+            const input = field ? field.querySelector('input') : null;
+            const icon = btn.querySelector('i');
+            if (!input) return;
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            if (icon) { icon.classList.toggle('fa-eye', !show); icon.classList.toggle('fa-eye-slash', show); }
+            btn.setAttribute('aria-label', show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+            input.focus();
+        }
+
         function switchAuthTab(tab) {
             const loginForm = document.getElementById('login-form');
             const regForm = document.getElementById('register-form');
@@ -3927,8 +4042,8 @@
             loginForm.classList.toggle('hidden', tab !== 'login');
             regForm.classList.toggle('hidden', tab !== 'register');
             if (forgotForm) forgotForm.classList.toggle('hidden', tab !== 'forgot');
-            if (tLogin) tLogin.className = 'flex-1 py-2 rounded-lg font-medium ' + (tab === 'login' ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
-            if (tReg) tReg.className = 'flex-1 py-2 rounded-lg font-medium ' + (tab === 'register' ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
+            if (tLogin) tLogin.className = 'login-tab flex-1 py-2 font-medium ' + (tab === 'login' ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
+            if (tReg) tReg.className = 'login-tab flex-1 py-2 font-medium ' + (tab === 'register' ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700');
         }
 
         async function requestResetCode() {

@@ -2,7 +2,7 @@
    so a new UI build appears immediately instead of a stale cached shell;
    static assets use stale-while-revalidate. API data (/api/*) is NEVER
    cached - always live from the network. */
-const CACHE = 'zcm-shell-v17';
+const CACHE = 'zcm-shell-v18';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
