@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v14" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v15" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -740,6 +740,11 @@ _mv_q = c.get("/api/inventory/movements?q=mv-page&per_page=200", headers=Hadmin)
 check("movements sku search filter (case-insensitive)", (_mv_q.get("total") or 0) >= 6, _mv_q.get("total"))
 _mv_clamp = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&per_page=9999", headers=Hadmin).get_json() or {}
 check("movements per_page clamped to 200", _mv_clamp.get("per_page") == 200, _mv_clamp.get("per_page"))
+
+# --- v3.4.32 dark/light theme ---
+check("theme toggle + persistence + early apply present", 'id="theme-toggle-btn"' in _fe_src and "function toggleTheme" in _fe_src
+      and "erp_theme" in _fe_src and "prefers-color-scheme: dark" in _fe_src and "html.dark .bg-white" in _fe_src
+      and "html.dark body" in _fe_src and "_applyChartTheme" in _fe_src)
 
 # --- v3.4.31 financial integrity: manual movements post GL, GRN/spoilage idempotent ---
 _gi = c.post("/api/items", json={"sku": "IDEM-GRN", "name_ar": "صنف تأكيد الاستلام", "type": "product", "uom": "piece",
