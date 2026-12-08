@@ -1464,6 +1464,16 @@ def init_tourism_db(cursor, db_type, conn):
                 pass
     conn.commit()
 
+    # Tour 18: occupancy rows saved without a unit are invalid data — purge them.
+    try:
+        cursor.execute("DELETE FROM occupancy_records WHERE unit_id IS NULL")
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
     _ensure_per_company_uniques(cursor, db_type, conn)
 
     # --- Seed cost centers, stores, role users, sample accommodation ---
@@ -2674,7 +2684,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.36'
+        'version': '3.4.37'
     })
 
 # ============================================================
@@ -3830,6 +3840,13 @@ def get_occupancy(current_user):
 def add_occupancy(current_user):
     data = request.json or {}
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if not data.get('unit_id'):
+        cursor.close()
+        return jsonify({'success': False, 'message': 'اختر الوحدة السكنية أولًا — لا يمكن تسجيل إشغال بدون وحدة'}), 400
+    cursor.execute(f"SELECT id FROM accommodation_units WHERE id = {p} AND company_id = {p} LIMIT 1", (data.get('unit_id'), current_user['company_id']))
+    if not cursor.fetchone():
+        cursor.close()
+        return jsonify({'success': False, 'message': 'الوحدة السكنية غير موجودة — اختر وحدة من القائمة'}), 400
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO occupancy_records (unit_id,record_date,occupied_nights,guests,company_id) VALUES ({p},{p},{p},{p},{p}) RETURNING id",
@@ -5068,11 +5085,11 @@ def add_journal_entry(current_user):
     entry_date = data.get('entry_date') or datetime.date.today().isoformat()
     lines = data.get('lines', []) or []
     if len(lines) < 2:
-        return jsonify({'success': False, 'message': 'At least two journal lines are required'}), 400
+        return jsonify({'success': False, 'message': 'أضف سطرين على الأقل للقيد'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     if is_period_closed(cursor, db_type, entry_date):
         cursor.close()
-        return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
+        return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة'}), 400
     try:
         journal_id = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
                                   entry_date, data.get('description', ''), data.get('reference_type', 'manual'),
@@ -5082,7 +5099,12 @@ def add_journal_entry(current_user):
         return jsonify({'success': True, 'id': journal_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        _msg = str(e)
+        if 'not balanced' in _msg:
+            _td = round(sum(float(l.get('debit', 0) or 0) for l in lines if isinstance(l, dict)), 2)
+            _tc = round(sum(float(l.get('credit', 0) or 0) for l in lines if isinstance(l, dict)), 2)
+            _msg = f'القيد غير متوازن — المدين {_td} والدائن {_tc}، يجب تساويهما'
+        return jsonify({'success': False, 'message': _msg}), 400
 
 def _account_balances(cursor, db_type, company_id, from_date='', to_date=''):
     p = _ph(db_type)

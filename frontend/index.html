@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.36 -->
+    <!-- Z Cust Man ERP v3.4.37 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -412,7 +412,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.36</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.37</span></p>
         </div>
     </div>
 
@@ -1727,7 +1727,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.36</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.37</span></p>
             </div>
         </footer>
 
@@ -1870,6 +1870,27 @@
     </div>
 
     <!-- Cost Entry Modal -->
+    <div id="below-cost-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+                <div class="relative transform overflow-hidden rounded-lg bg-white shadow-xl sm:my-8 sm:w-full sm:max-w-md">
+                    <div class="px-4 py-5 bg-white sm:p-6 sm:rounded-b-lg text-center">
+                        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 mb-3">
+                            <i class="fa-solid fa-triangle-exclamation text-amber-600 text-xl"></i>
+                        </div>
+                        <h3 class="text-base font-semibold text-gray-900 mb-2">البيع أقل من التكلفة</h3>
+                        <p id="bc-detail" class="text-sm text-gray-600 mb-5"></p>
+                        <div class="flex gap-2 justify-center">
+                            <button id="bc-cancel" type="button" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg font-medium">إلغاء البيع</button>
+                            <button id="bc-proceed" type="button" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium">متابعة البيع</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="cost-modal" class="fixed inset-0 z-50 hidden" aria-labelledby="modal-title" role="dialog" aria-modal="true">
         <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="closeModal('cost-modal')"></div>
         <div class="fixed inset-0 z-50 overflow-y-auto">
@@ -2476,6 +2497,8 @@
                 const res = await fetchAPI('/items', { method: 'POST', body: JSON.stringify(payload) });
                 if (res.success) {
                     closeModal('item-modal');
+                    await loadMeta();
+                    loadInventory();
                     loadItems();
                     loadDashboard();
                     showToast('تم إضافة الصنف بنجاح');
@@ -2688,10 +2711,12 @@
         }
 
         async function loadCostAccounts() {
+            const sel1 = document.getElementById('ce-account');
+            const sel2 = document.getElementById('modal-ce-account');
+            if (sel1) sel1.innerHTML = '<option value="">جارٍ تحميل حسابات التكلفة...</option>';
+            if (sel2) sel2.innerHTML = '<option value="">جارٍ تحميل حسابات التكلفة...</option>';
             try {
                 const data = await _fetchRetry('/cost-accounts');
-                const sel1 = document.getElementById('ce-account');
-                const sel2 = document.getElementById('modal-ce-account');
                 sel1.innerHTML = '';
                 sel2.innerHTML = '';
                 (data.accounts || []).forEach(a => {
@@ -3630,6 +3655,15 @@
             }
         });
 
+        document.getElementById('bc-proceed')?.addEventListener('click', () => {
+            document.getElementById('below-cost-modal')?.classList.add('hidden');
+            if (window._bcResolve) window._bcResolve(true);
+        });
+        document.getElementById('bc-cancel')?.addEventListener('click', () => {
+            document.getElementById('below-cost-modal')?.classList.add('hidden');
+            if (window._bcResolve) window._bcResolve(false);
+        });
+
         document.getElementById('pos-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
@@ -3664,7 +3698,13 @@
                 const _net = (payload.vat_treatment === 'inclusive' && payload.vat_rate > 0) ? _gross / (1 + payload.vat_rate / 100) : _gross;
                 const _costTotal = _unitCost * line.quantity;
                 if (_net < _costTotal) {
-                    if (!confirm(`تحذير: هذا البيع أقل من التكلفة — الإيراد الصافي ${ _net.toFixed(2) } والتكلفة ${ _costTotal.toFixed(2) }. متابعة البيع؟`)) { showToast('تم إلغاء البيع — السعر أقل من التكلفة', 'danger'); return; }
+                    const _bcDetail = document.getElementById('bc-detail');
+                    if (_bcDetail) _bcDetail.textContent = `الإيراد الصافي ${_net.toFixed(2)} — التكلفة ${_costTotal.toFixed(2)}`;
+                    const _proceed = await new Promise(resolve => {
+                        window._bcResolve = resolve;
+                        document.getElementById('below-cost-modal')?.classList.remove('hidden');
+                    });
+                    if (!_proceed) { showToast('تم إلغاء البيع — السعر أقل من التكلفة', 'danger'); return; }
                 }
             }
             const payloadKey = JSON.stringify(payload);
@@ -3700,7 +3740,7 @@
                 } else if (res.success && (res.margin || 0) < 0) {
                     showToast(`تنبيه: البيع تم بهامش سالب (${(res.margin || 0).toFixed(2)}) — راجع سعر البيع والتكلفة`, 'danger');
                 } else {
-                    showToast(res.success ? `تم البيع — الهامش: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
+                    showToast(res.success ? `تم البيع — الهامش الصافي بعد الضريبة: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
                 }
                 if (res.success) { loadSalesSection(); loadMeta(); }
             } catch (err) {
@@ -3763,11 +3803,17 @@
                 unit_type: document.getElementById('unit-type').value,
                 cost_center_id: document.getElementById('unit-center').value ? parseInt(document.getElementById('unit-center').value) : null }) });
             showToast(res.success ? 'تم حفظ الوحدة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset(); loadHousing();
+            e.target.reset();
+            if (res.success) { await loadMeta(); loadHousing(); }
         });
 
         document.getElementById('occ-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (!document.getElementById('occ-unit').value) {
+                showToast('اختر الوحدة السكنية أولًا — لا يمكن تسجيل إشغال بدون وحدة', 'danger');
+                loadMeta();
+                return;
+            }
             const res = await fetchAPI('/occupancy', { method: 'POST', body: JSON.stringify({
                 unit_id: parseInt(document.getElementById('occ-unit').value),
                 record_date: document.getElementById('occ-date').value,

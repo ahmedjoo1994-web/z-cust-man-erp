@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v22" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v23" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,10 +824,10 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.36<" in _fe_src and "<!-- Z Cust Man ERP v3.4.36 -->" in _fe_src and "'version': '3.4.36'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v22" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.37<" in _fe_src and "<!-- Z Cust Man ERP v3.4.37 -->" in _fe_src and "'version': '3.4.37'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v23" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
-check("POS warns before selling below cost", "تحذير: هذا البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src)
+check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
 check("first-load loading state until meta is ready", 'id="app-loading"' in _fe_src and "window._metaReady = true" in _fe_src and "جارٍ تحميل بيانات النظام" in _fe_src)
 check("trial balance scrolls into view when displayed", "tb-totals')?.closest('.bg-white')?.scrollIntoView" in _fe_src)
@@ -857,6 +857,17 @@ _r = c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "
 check("sale within stock succeeds", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
 _stock_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _stock_id), {})
 check("sale within stock decrements actual stock (4 left)", float(_stock_now.get("current_stock") or 0) == 4, _stock_now.get("current_stock"))
+
+# --- Tour 18: occupancy requires a unit, cross-section list refresh, styled below-cost modal ---
+_r = c.post("/api/occupancy", json={"record_date": "2026-12-08", "occupied_nights": 1, "guests": 1}, headers=Hadmin)
+check("occupancy without unit is rejected in Arabic", _r.status_code == 400 and "اختر الوحدة السكنية" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+check("startup purges unit-less occupancy rows", "DELETE FROM occupancy_records WHERE unit_id IS NULL" in src)
+check("unit create refreshes meta before housing reload", "await loadMeta(); loadHousing();" in _fe_src)
+check("occupancy form guards empty unit in UI", "اختر الوحدة السكنية أولًا — لا يمكن تسجيل إشغال بدون وحدة" in _fe_src)
+check("below-cost uses styled modal not native confirm", 'id="below-cost-modal"' in _fe_src and "window._bcResolve = resolve" in _fe_src and "confirm(`تحذير" not in _fe_src)
+check("unbalanced journal rejection is Arabic", "القيد غير متوازن" in src)
+check("margin toast labels net after tax", "الهامش الصافي بعد الضريبة" in _fe_src)
+check("cost account selects show loading placeholder", "جارٍ تحميل حسابات التكلفة" in _fe_src)
 
 print()
 if fails:
