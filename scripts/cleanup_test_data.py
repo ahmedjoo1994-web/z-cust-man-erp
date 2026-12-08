@@ -104,6 +104,8 @@ def main():
     pr_ids += [r["id"] for r in prs_all if _is_test(r.get("pr_number")) and r["id"] not in pr_ids]
     deposits = _all("customer_deposits")
     deposit_ids = [r["id"] for r in deposits if r.get("customer_name") in customer_names]
+    settlements = _all("customer_settlements")
+    settlement_ids = [r["id"] for r in settlements if r.get("customer_id") in set(customer_ids)]
     goods_all = _all("goods_receipts")
     pr_approvals_all = _all("pr_approvals")
     bom_items_all = _all("production_bom_items")
@@ -161,6 +163,8 @@ def main():
     _purge("recipes", _by_ids(recipes, recipe_ids), "DELETE FROM recipes WHERE id = %s", [(i,) for i in recipe_ids])
     _purge("work_orders", _by_ids(work_orders_all, work_order_ids), "DELETE FROM work_orders WHERE id = %s", [(i,) for i in work_order_ids])
     _purge("production_bom_items", [r for r in bom_items_all if r.get("bom_id") in set(bom_ids)], "DELETE FROM production_bom_items WHERE bom_id = %s", [(i,) for i in bom_ids])
+    _bom_item_rows = [r for r in bom_items_all if r.get("bom_id") not in set(bom_ids) and r.get("item_id") in set(item_ids)]
+    _purge("production_bom_items_by_item", _bom_item_rows, "DELETE FROM production_bom_items WHERE id = %s", [(r["id"],) for r in _bom_item_rows])
     _purge("production_boms", _by_ids(boms, bom_ids), "DELETE FROM production_boms WHERE id = %s", [(i,) for i in bom_ids])
     _purge("occupancy_records", _by_ids(occupancy, occupancy_ids), "DELETE FROM occupancy_records WHERE id = %s", [(i,) for i in occupancy_ids])
     _purge("accommodation_units", _by_ids(units, unit_ids), "DELETE FROM accommodation_units WHERE id = %s", [(i,) for i in unit_ids])
@@ -170,6 +174,7 @@ def main():
     _purge("maintenance_orders", _by_ids(maintenance, maintenance_ids), "DELETE FROM maintenance_orders WHERE id = %s", [(i,) for i in maintenance_ids])
     _purge("assets", _by_ids(assets, asset_ids), "DELETE FROM assets WHERE id = %s", [(i,) for i in asset_ids])
     _purge("customer_deposits", _by_ids(deposits, deposit_ids), "DELETE FROM customer_deposits WHERE id = %s", [(i,) for i in deposit_ids])
+    _purge("customer_settlements", _by_ids(settlements, settlement_ids), "DELETE FROM customer_settlements WHERE id = %s", [(i,) for i in settlement_ids])
     _purge("customers", _by_ids(customers, customer_ids), "DELETE FROM customers WHERE id = %s", [(i,) for i in customer_ids])
     _purge("items", _by_ids(items, item_ids), "DELETE FROM items WHERE id = %s", [(i,) for i in item_ids])
 
