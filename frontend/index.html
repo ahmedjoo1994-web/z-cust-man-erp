@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.40 -->
+    <!-- Z Cust Man ERP v3.4.41 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -133,6 +133,7 @@
         .hover\:bg-white\/20:hover{background-color:rgb(255 255 255/0.2)}
         .hover\:text-amber-600:hover{--tw-text-opacity:1;color:rgb(217 119 6/var(--tw-text-opacity,1))}
         .border-brand-200{--tw-border-opacity:1;border-color:rgb(186 230 253/var(--tw-border-opacity,1))}
+        .curr-symbol,.curr-name{visibility:hidden}
         html.dark body { background: #0b1220 !important; color: #e2e8f0; }
         html.dark nav { background: rgba(13, 22, 41, .94) !important; box-shadow: 0 4px 24px rgba(0,0,0,.45); }
         html.dark .bg-white:not(.stat-card) { background-color: #16233d !important; }
@@ -420,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.40</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.41</span></p>
         </div>
     </div>
 
@@ -438,8 +439,8 @@
                             <i class="fa-solid fa-balance-scale text-white text-xl"></i>
                         </div>
                         <div>
-                            <h1 class="text-lg font-bold text-gray-900 tracking-tight">نظام <span class="curr-company">Z Cust Man ERP</span></h1>
-                            <p class="text-xs text-gray-500"><span class="curr-company">Z Cust Man ERP</span> — محاسبة التكاليف والمخزون المتكاملة</p>
+                            <h1 class="text-lg font-bold text-gray-900 tracking-tight">نظام <span class="curr-company">زد كوست</span></h1>
+                            <p class="text-xs text-gray-500"><span class="curr-company">زد كوست</span> — محاسبة التكاليف والمخزون المتكاملة</p>
                         </div>
                     </div>
 
@@ -582,7 +583,7 @@
             <div class="rounded-2xl overflow-hidden shadow-lg" style="background: linear-gradient(120deg,#075985 0%,#0284c7 55%,#7c3aed 130%);">
                 <div class="px-6 py-6 sm:px-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                        <h3 class="text-white text-xl sm:text-2xl font-bold">مرحباً بك في نظام <span class="curr-company">Z Cust Man ERP</span></h3>
+                        <h3 class="text-white text-xl sm:text-2xl font-bold">مرحباً بك في نظام <span class="curr-company">زد كوست</span></h3>
                         <p class="text-brand-100 text-sm mt-1">منصة التكاليف المتكاملة — مراكز ربحية وتكلفة، مخازن، F&B، غوص، إسكان ومحاسبة عامة</p>
                     </div>
                     <div class="text-white/90 text-sm bg-white/10 rounded-xl px-4 py-3 backdrop-blur">
@@ -1735,7 +1736,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.40</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.41</span></p>
             </div>
         </footer>
 
@@ -2077,8 +2078,8 @@
         const API = window.location.origin + '/api';
         let CURR = { symbol: '', code: '', name: '—' };
         function applyCurrency() {
-            document.querySelectorAll('.curr-name').forEach(el => el.textContent = CURR.name);
-            document.querySelectorAll('.curr-symbol').forEach(el => el.textContent = CURR.symbol);
+            document.querySelectorAll('.curr-name').forEach(el => { el.textContent = CURR.name; el.style.visibility = ''; });
+            document.querySelectorAll('.curr-symbol').forEach(el => { el.textContent = CURR.symbol; el.style.visibility = ''; });
             if (window._companyName) document.querySelectorAll('.curr-company').forEach(el => el.textContent = window._companyName);
         }
         let charts = {};
@@ -2522,6 +2523,10 @@
         // INVENTORY
         // ============================================
         async function loadInventory() {
+            ['movement-item', 'modal-movement-item'].forEach(id => {
+                const _el = document.getElementById(id);
+                if (_el && !_el.options.length) _el.innerHTML = '<option value="">جارٍ تحميل الأصناف...</option>';
+            });
             await loadMeta();
             await loadInventoryItems();
             await loadMovements();
@@ -3502,7 +3507,7 @@
             const w = window.open('', '_blank');
             if (!w) { showToast('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى', 'danger'); return; }
             const curr = (typeof CURR !== 'undefined' && CURR) ? ((CURR.name || '') + ' ' + (CURR.symbol || '')).trim() : '';
-            const company = window._companyName || 'Z Cust Man ERP';
+            const company = window._companyName || 'نظام زد كوست';
             w.document.write(
                 '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + title + '</title>' +
                 '<style>body{font-family:Tahoma,Arial,sans-serif;margin:18px;color:#111}' +
