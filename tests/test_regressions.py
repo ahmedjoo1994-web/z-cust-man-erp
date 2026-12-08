@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v6" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v7" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -582,10 +582,10 @@ finally:
 
 # --- v3.4.21 duplicate-sale protection + Riyadh business dates + speed guards ---
 check("POS submit button disables while saving", 'id="pos-submit-btn" type="submit"' in _fe_src and "submitBtn.disabled = true" in _fe_src and "جاري تنفيذ البيع..." in _fe_src)
-check("POS sends idempotency key and reuses it only for exact retry", "idempotency_key: window._posPendingSale.key" in _fe_src and "_posPendingSale.payloadKey !== payloadKey" in _fe_src)
+check("POS sends idempotency key and reuses it only for exact retry", "idempotency_key: window._posPendingSale.key" in _fe_src and "_pending.payloadKey !== payloadKey" in _fe_src and "expiresAt = Date.now() + 30000" in _fe_src)
 check("POS idempotency enforced server-side", "def _pos_idem_existing" in src and "idempotency_keys" in src and "Idempotency-Key" in src)
 check("flash defaults to Riyadh date in UI", "_riyadhToday()" in _fe_src and "Asia/Riyadh" in _fe_src and "fd.value = _riyadhToday()" in _fe_src)
-check("spoilage + flash default to Riyadh date server-side", "_entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())" in src and "date_q = request.args.get('date') or _today_riyadh().isoformat()" in src)
+check("spoilage + flash default to Riyadh date server-side", "_entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())" in src and "_day = _parse_iso_date(request.args.get('date')) or _today_riyadh()" in src)
 check("hot-path indexes created at startup", "idx_pos_sales_company_date" in src and "idx_pos_items_sale" in src and "idx_spoilage_company_date" in src)
 
 _idem_item = c.post("/api/items", json={"sku": "RG-IDEM", "name_ar": "صنف منع التكرار", "type": "product", "uom": "piece",
@@ -605,8 +605,16 @@ check("idempotent POS retry does not decrement stock twice", float(_idem_item_no
 _payload3 = dict(_idem_payload); _payload3["idempotency_key"] = "rg-pos-idem-002"
 _r3 = c.post("/api/pos-sales", json=_payload3, headers=Hadmin)
 _j3 = _r3.get_json() or {}
-check("different idempotency key creates a new sale", _j3.get("success") is True and bool(_j3.get("id")) and _j3.get("id") != _j1.get("id"), (_r3.status_code, _j3))
+check("identical sale with a fresh key inside the window is still a duplicate", _j3.get("success") is True and _j3.get("duplicate") is True and _j3.get("id") == _j1.get("id"), (_r3.status_code, _j3))
 _idem_item_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _idem_item_id), {})
+check("fingerprint duplicate does not decrement stock", float(_idem_item_now.get("current_stock") or 0) == 4, _idem_item_now.get("current_stock"))
+# After the protection window expires, the same payload is a legitimate new sale.
+_login_sql("UPDATE pos_sale_fingerprints SET created_at = datetime('now','-1 minute')")
+_r4 = c.post("/api/pos-sales", json=_payload3, headers=Hadmin)
+_j4 = _r4.get_json() or {}
+check("identical sale creates a new sale after the window expires", _j4.get("success") is True and bool(_j4.get("id")) and _j4.get("id") != _j1.get("id") and not _j4.get("duplicate"), (_r4.status_code, _j4))
+_idem_item_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _idem_item_id), {})
+check("post-window sale decrements stock once more", float(_idem_item_now.get("current_stock") or 0) == 3, _idem_item_now.get("current_stock"))
 
 _r = c.post("/api/spoilage", json={"item_id": _idem_item_id, "quantity": 1, "reason": "فحص تاريخ الرياض",
              "cost_center_id": centers["RESTAURANT"]["id"], "entry_date": "2026-12-08"}, headers=Hadmin)
@@ -614,6 +622,32 @@ _sp_id = (_r.get_json() or {}).get("id")
 _sp_rows = c.get("/api/spoilage", headers=Hadmin).get_json().get("spoilage", [])
 _sp_row = next((x for x in _sp_rows if x.get("id") == _sp_id), {})
 check("spoilage stores explicit Riyadh business date", _r.get_json().get("success") is True and str(_sp_row.get("entry_date") or "").startswith("2026-12-08"), (_r.status_code, _sp_row.get("entry_date")))
+
+# --- v3.4.23 speed (overview endpoint, parallel/cached frontend loads, indexes) ---
+check("reports overview endpoint replaces the call chain in UI", _fe_src.count("/reports/overview") >= 3 and "/reports/monthly-costs" not in _fe_src and "/reports/cost-summary" not in _fe_src)
+check("settings load is cached/shared instead of duplicated on login", "_settingsLoaded" in _fe_src and "loadSettings(true)" in _fe_src and "_loadSettingsFresh" in _fe_src)
+check("gunicorn serves requests on 4 threads in one process", "--worker-class gthread" in (ROOT / "Procfile").read_text(encoding="utf-8") and "--threads 4" in (ROOT / "render.yaml").read_text(encoding="utf-8"))
+check("date indexes for sales/journals/cost entries exist in init", "idx_journals_company_date_ref" in src and "idx_cost_entries_company_date_center" in src and "idx_pos_fp_lookup" in src)
+_r = c.get("/api/reports/overview", headers=Hadmin)
+_ov = _r.get_json() or {}
+_items_active = c.get("/api/items", headers=Hadmin).get_json().get("items", [])
+check("reports overview returns combined payload", _r.status_code == 200 and _ov.get("success") is True and isinstance(_ov.get("summary"), list)
+      and isinstance(_ov.get("monthly"), list) and isinstance(_ov.get("inventory"), list)
+      and _ov.get("items_count") == len(_items_active), (_r.status_code, _ov.get("items_count"), len(_items_active)))
+
+# --- v3.4.23 login: case-insensitive username + Arabic errors ---
+check("login page brand is نظام زد كوست", "تسجيل الدخول إلى نظام زد كوست" in _fe_src and "<title>نظام زد كوست" in _fe_src)
+check("login form shows inline Arabic errors", 'id="login-error"' in _fe_src and "showLoginError" in _fe_src and "اسم المستخدم أو كلمة المرور غير صحيحة" in _fe_src)
+_r = c.post("/api/auth/register-public", json={"company_name": "شركة الأحرف", "full_name_ar": "مختبر الأحرف",
+              "username": "MixedUser", "password": "mixed123", "email": "mixed@test.com", "country_code": "EG"})
+check("mixed-case user registers", _r.get_json().get("success") is True, _r.status_code)
+for _variant in ("mixeduser", "MIXEDUSER", "  MixedUser  "):
+    _t, _lr = login(_variant, "mixed123")
+    check(f"login accepts username variant {_variant!r}", _lr.status_code == 200 and bool(_t), _lr.status_code)
+_r = c.post("/api/auth/login", json={"username": "MIXEDUSER", "password": "wrong-password"})
+check("wrong password returns Arabic error", _r.status_code == 401 and "غير صحيحة" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/auth/login", json={"username": "mixeduser"})
+check("missing password returns Arabic error", _r.status_code == 400 and "اكتب اسم المستخدم" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 
 print()
 if fails:

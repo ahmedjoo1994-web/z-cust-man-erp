@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>نظام Z Cust Man ERP - محاسبة التكاليف الشامل</title>
+    <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
     <!-- Tailwind CSS (precompiled static build - no runtime JIT) -->
@@ -128,7 +128,7 @@
                     <i class="fa-solid fa-balance-scale text-brand-600 text-2xl"></i>
                 </div>
                 <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900">
-                    تسجيل الدخول إلى نظام Z Cust Man
+                    تسجيل الدخول إلى نظام زد كوست
                 </h2>
                 <p class="mt-2 text-center text-sm text-gray-600">
                     نظام محاسبة التكاليف الشامل للمؤسسات
@@ -175,6 +175,7 @@
                             </a>
                         </div>
                     </div>
+                    <div id="login-error" class="hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert"></div>
                     <div>
                         <button type="submit"
                             class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 sm:text-base transition">
@@ -1873,10 +1874,23 @@
             }
         }
 
+        function showLoginError(message, withToast = true) {
+            const errBox = document.getElementById('login-error');
+            if (errBox) { errBox.textContent = message; errBox.classList.remove('hidden'); }
+            if (withToast) showToast(message, 'danger');
+        }
+        function hideLoginError() {
+            const errBox = document.getElementById('login-error');
+            if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+        }
+        ['username', 'password'].forEach(id => document.getElementById(id)?.addEventListener('input', hideLoginError));
+
         document.getElementById('login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const username = document.getElementById('username').value;
+            hideLoginError();
+            const username = document.getElementById('username').value.trim();
             const password = document.getElementById('password').value;
+            if (!username || !password) { showLoginError('اكتب اسم المستخدم وكلمة المرور'); return; }
 
             try {
                 const res = await fetchAPI('/auth/login', {
@@ -1890,10 +1904,14 @@
                     checkAuth();
                     showToast('تم تسجيل الدخول بنجاح');
                 } else {
-                    showToast(res.message || 'فشل تسجيل الدخول', 'danger');
+                    showLoginError(res.message || 'اسم المستخدم أو كلمة المرور غير صحيحة — تأكد من البيانات وحاول مرة أخرى');
                 }
             } catch (err) {
-                showToast('خطأ في الاتصال بالخادم', 'danger');
+                if (err && err.serverMessage) {
+                    showLoginError(err.serverMessage, false);
+                } else {
+                    showLoginError('تعذّر الاتصال بالخادم — تأكد من الإنترنت وحاول مرة أخرى');
+                }
             }
         });
 
@@ -1941,7 +1959,9 @@
                 const blockedMessage = data.message || 'اشتراك شركتك غير مفعّل حاليًا';
                 logout(true);
                 showToast(blockedMessage, 'danger');
-                throw new Error('Subscription blocked');
+                const _blockedErr = new Error('Subscription blocked');
+                _blockedErr.serverMessage = blockedMessage;
+                throw _blockedErr;
             }
 
             return data;
@@ -1972,7 +1992,7 @@
             if (id === 'kitchen') { loadKitchen(); try { loadFlash(true); } catch (e2) {} }
             if (id === 'housing') loadHousing();
             if (id === 'controls') loadControls();
-            if (id === 'settings') loadSettings();
+            if (id === 'settings') loadSettings(true);
             if (id === 'accounting') loadAccounting();
             if (id === 'users') loadUsersSection();
             if (id === 'platform') loadPlatform();
@@ -2053,10 +2073,9 @@
 
         async function loadCostCharts() {
             try {
-                const [costData, monthlyData] = await Promise.all([
-                    fetchAPI('/reports/cost-summary'),
-                    fetchAPI('/reports/monthly-costs')
-                ]);
+                const _overview = await fetchAPI('/reports/overview');
+                const costData = { summary: _overview.summary || [], grand_total: _overview.grand_total || 0 };
+                const monthlyData = { monthly: _overview.monthly || [] };
                 let _ct = 0;
                 while (typeof Chart === 'undefined' && _ct < 30) { await new Promise(r => setTimeout(r, 150)); _ct++; }
                 if (typeof Chart === 'undefined') return;
@@ -2461,15 +2480,16 @@
         // ============================================
         async function loadReports() {
             try {
-                const [costSummary, inventory, items] = await Promise.all([
-                    fetchAPI('/reports/cost-summary'),
-                    fetchAPI('/reports/inventory-value'),
-                    fetchAPI('/items')
-                ]);
+                // One combined call (v3.4.23) instead of cost-summary +
+                // inventory-value + a full /items download + a later monthly call.
+                const _ov = await fetchAPI('/reports/overview');
+                const costSummary = { summary: _ov.summary || [], grand_total: _ov.grand_total || 0 };
+                const inventory = { inventory: _ov.inventory || [], total_value: _ov.total_value || 0 };
+                const monthlyData = { monthly: _ov.monthly || [] };
 
                 document.getElementById('report-total-cost').textContent = (costSummary.grand_total || 0).toFixed(2);
                 document.getElementById('report-inventory-value').textContent = (inventory.total_value || 0).toFixed(2);
-                document.getElementById('report-item-count').textContent = items.items?.length || 0;
+                document.getElementById('report-item-count').textContent = _ov.items_count ?? inventory.inventory.length;
 
                 // Report Cost Chart
                 let _ct2 = 0;
@@ -2496,8 +2516,7 @@
                     }
                 });
 
-                // Report Monthly Chart
-                const monthlyData = await fetchAPI('/reports/monthly-costs');
+                // Report Monthly Chart (already fetched with the overview call)
                 const ctx2 = document.getElementById('report-monthly-chart');
                 if (charts.reportMonthlyChart) charts.reportMonthlyChart.destroy();
                 charts.reportMonthlyChart = new Chart(ctx2, {
@@ -2556,16 +2575,14 @@
         // The old client-side jsPDF/helvetica path rendered Arabic garbled, so it was replaced.
         async function exportPDF() {
             try {
-                const [costSummary, inventory, items] = await Promise.all([
-                    fetchAPI('/reports/cost-summary'),
-                    fetchAPI('/reports/inventory-value'),
-                    fetchAPI('/items')
-                ]);
+                const _ov = await fetchAPI('/reports/overview');
+                const costSummary = { summary: _ov.summary || [], grand_total: _ov.grand_total || 0 };
+                const inventory = { inventory: _ov.inventory || [], total_value: _ov.total_value || 0 };
                 const sym = (typeof CURR !== 'undefined' && CURR) ? (CURR.symbol || CURR.code || '') : '';
                 let html = '<table><tbody>' +
                     '<tr><th>إجمالي التكاليف</th><td><b>' + Number(costSummary.grand_total || 0).toFixed(2) + ' ' + sym + '</b></td></tr>' +
                     '<tr><th>قيمة المخزون</th><td><b>' + Number(inventory.total_value || 0).toFixed(2) + ' ' + sym + '</b></td></tr>' +
-                    '<tr><th>عدد الأصناف</th><td>' + ((items.items || []).length) + '</td></tr></tbody></table>';
+                    '<tr><th>عدد الأصناف</th><td>' + (_ov.items_count ?? inventory.inventory.length) + '</td></tr></tbody></table>';
                 html += '<h3>تفصيل التكاليف حسب الحساب</h3><table><thead><tr><th>الحساب</th><th>النوع</th><th>الإجمالي (' + sym + ')</th><th>عدد القيود</th></tr></thead><tbody>';
                 (costSummary.summary || []).forEach(s => { html += '<tr><td>' + (s.account_name || '-') + '</td><td>' + (s.account_type || '-') + '</td><td>' + Number(s.total_amount || 0).toFixed(2) + '</td><td>' + (s.entry_count ?? '-') + '</td></tr>'; });
                 html += '</tbody></table>';
@@ -3195,12 +3212,15 @@
                 items: [line], allocations
             };
             const payloadKey = JSON.stringify(payload);
-            // Reuse the same key only when retrying the exact same sale after a network failure.
-            if (!window._posPendingSale || window._posPendingSale.payloadKey !== payloadKey) {
+            // Reuse the same key for the exact same sale: while it is in flight,
+            // after a network failure, and for 30s after a successful response
+            // (a second click a moment later must not become a second sale).
+            const _pending = window._posPendingSale;
+            if (!_pending || _pending.payloadKey !== payloadKey || (_pending.expiresAt && Date.now() > _pending.expiresAt)) {
                 const generatedKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
                     ? window.crypto.randomUUID()
                     : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-                window._posPendingSale = { key: generatedKey, payloadKey, payload };
+                window._posPendingSale = { key: generatedKey, payloadKey, payload, expiresAt: 0 };
             }
             const pendingPayload = { ...window._posPendingSale.payload, idempotency_key: window._posPendingSale.key };
             const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
@@ -3211,8 +3231,14 @@
             }
             try {
                 const res = await fetchAPI('/pos-sales', { method: 'POST', body: JSON.stringify(pendingPayload) });
-                // Any HTTP response is definitive: clear the pending key so the next click is a new sale.
-                window._posPendingSale = null;
+                // Success: keep the same key briefly so an accidental second
+                // click on the identical sale replays instead of duplicating.
+                // A definitive failure clears it so a corrected sale is new.
+                if (res.success && window._posPendingSale) {
+                    window._posPendingSale.expiresAt = Date.now() + 30000;
+                } else {
+                    window._posPendingSale = null;
+                }
                 if (res.success && res.duplicate) {
                     showToast('تم تسجيل هذا البيع بالفعل — لم يتم تكراره', 'success');
                 } else {
@@ -3350,7 +3376,20 @@
         });
 
         // ---- Country / Currency / VAT settings ----
-        async function loadSettings() {
+        let _settingsLoadPromise = null;
+        async function loadSettings(force = false) {
+            // checkAuth() and loadDashboard() both need settings on login;
+            // share one in-flight/cached load instead of calling /settings twice.
+            if (!force && window._settingsLoaded) return;
+            if (!force && _settingsLoadPromise) return _settingsLoadPromise;
+            _settingsLoadPromise = _loadSettingsFresh()
+                .then(() => { window._settingsLoaded = true; })
+                .catch(() => {})
+                .finally(() => { _settingsLoadPromise = null; });
+            return _settingsLoadPromise;
+        }
+
+        async function _loadSettingsFresh() {
             try {
                 const data = await fetchAPI('/settings');
                 const presets = data.presets || [];
@@ -3412,7 +3451,7 @@
                 vat_rate: parseFloat(document.getElementById('set-vat').value || 0)
             }) });
             showToast(res.success ? 'تم حفظ إعدادات الدولة والعملة' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
-            if (res.success) { loadSettings(); loadDashboard(); }
+            if (res.success) { loadSettings(true); loadDashboard(); }
         });
 
         // ---- Accounting: GL, statements, VAT, depreciation ----
@@ -3690,7 +3729,7 @@
                 company_name_en: document.getElementById('company-name-en').value
             }) });
             showToast(res.success ? 'تم حفظ اسم المنشأة' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
-            if (res.success) loadSettings();
+            if (res.success) loadSettings(true);
         });
 
         document.getElementById('password-form')?.addEventListener('submit', async (e) => {
