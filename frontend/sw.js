@@ -1,6 +1,8 @@
-/* Z Cust Man ERP shell cache (v3.4.16): instant repeat loads via stale-while-revalidate.
-   API data (/api/*) is NEVER cached - always live from the network. */
-const CACHE = 'zcm-shell-v9';
+/* Z Cust Man ERP shell cache: HTML navigations are network-first (v3.4.26)
+   so a new UI build appears immediately instead of a stale cached shell;
+   static assets use stale-while-revalidate. API data (/api/*) is NEVER
+   cached - always live from the network. */
+const CACHE = 'zcm-shell-v10';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -21,6 +23,19 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return; // live data only
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const isNavigate = event.request.mode === 'navigate'
+      || (event.request.headers.get('accept') || '').includes('text/html');
+    if (isNavigate) {
+      try {
+        const res = await fetch(event.request);
+        if (res && res.status === 200) await cache.put(event.request, res.clone());
+        return res;
+      } catch (e) {
+        const cachedNav = await cache.match(event.request);
+        if (cachedNav) return cachedNav;
+        throw e;
+      }
+    }
     const cached = await cache.match(event.request);
     const network = fetch(event.request).then((res) => {
       if (res && res.status === 200 && url.origin === self.location.origin) {
