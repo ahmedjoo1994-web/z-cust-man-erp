@@ -2703,7 +2703,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.33'
+        'version': '3.4.34'
     })
 
 # ============================================================
@@ -2812,6 +2812,15 @@ def add_asset(current_user):
             cursor.execute(f"INSERT INTO assets (asset_code,serial_no,name_ar,category,purchase_date,purchase_cost,useful_life_months,status,cost_center_id,next_service_date,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (data.get('asset_code'), data.get('serial_no'), data.get('name_ar'), data.get('category',''), data.get('purchase_date'), float(data.get('purchase_cost',0)), int(data.get('useful_life_months',60)), data.get('status','available'), data.get('cost_center_id'), data.get('next_service_date'), data.get('notes',''), current_user['company_id']))
             new_id = cursor.lastrowid
+        # GL follow-through: capitalize the purchase Dr 1410 / Cr 2110 so the
+        # fixed-asset register always ties to the general ledger.
+        _purchase_cost = float(data.get('purchase_cost', 0) or 0)
+        if _purchase_cost > 0.005:
+            _pur_date = str(data.get('purchase_date') or _today_riyadh().isoformat())[:10]
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _pur_date,
+                              f"Asset purchase {data.get('asset_code','')}", 'asset_purchase', new_id,
+                              [{'account_code': '1410', 'debit': round(_purchase_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                               {'account_code': '2110', 'debit': 0, 'credit': round(_purchase_cost, 2)}])
         audit_insert(cursor, db_type, current_user, 'create', 'asset', new_id, None, data)
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
@@ -3131,16 +3140,29 @@ def get_petty_cash(current_user):
 @token_required
 def add_petty_cash(current_user):
     data = request.json or {}
+    _amount = float(data.get('amount', 0) or 0)
+    _exp_date = str(data.get('expense_date') or _today_riyadh().isoformat())[:10]
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    if is_period_closed(cursor, db_type, _exp_date):
+        cursor.close()
+        return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO petty_cash_expenses (employee_name,description,amount,currency,cost_center_id,expense_date,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
+                           (data.get('employee_name'), data.get('description'), _amount, (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), _exp_date, current_user['company_id']))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO petty_cash_expenses (employee_name,description,amount,currency,cost_center_id,expense_date,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p})",
-                           (data.get('employee_name'), data.get('description'), float(data.get('amount',0)), (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), data.get('expense_date'), current_user['company_id']))
+                           (data.get('employee_name'), data.get('description'), _amount, (data.get('currency') or get_default_currency(current_user['company_id'])), data.get('cost_center_id'), _exp_date, current_user['company_id']))
             new_id = cursor.lastrowid
+        # GL follow-through: petty cash is a cash operating expense
+        # Dr 5130 (by cost center) / Cr 1110 treasury (or 1120 bank).
+        if _amount > 0.005:
+            _cash_code = '1120' if str(data.get('payment_method') or 'cash').strip().lower() == 'bank' else '1110'
+            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _exp_date,
+                              f"Petty cash: {data.get('description','')}", 'petty_cash', new_id,
+                              [{'account_code': '5130', 'debit': round(_amount, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                               {'account_code': _cash_code, 'debit': 0, 'credit': round(_amount, 2)}])
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:

@@ -1083,6 +1083,9 @@
                             <select id="asset-center" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
                             <select id="asset-status" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="available">متاح</option><option value="rented">مؤجر</option><option value="maintenance">تحت الصيانة</option><option value="scrapped">تالف/مكهّن</option></select>
                             <input id="asset-next-service" type="date" lang="ar-EG" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="asset-cost" type="number" step="0.01" min="0" placeholder="تكلفة الشراء" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="asset-life" type="number" min="1" value="60" placeholder="العمر الإنتاجي (شهور)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="asset-purchase-date" type="date" lang="ar-EG" placeholder="تاريخ الشراء" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2">
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2">حفظ المعدة</button>
                         </form>
                         <div class="table-responsive mt-4"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">المعدة</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجمالي الصيانة</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="assets-table-body" class="divide-y divide-gray-200"></tbody></table></div>
@@ -1264,6 +1267,7 @@
                         <div id="je-lines" class="mt-3 text-sm text-gray-700 space-y-1"></div>
                         <div id="je-totals" class="text-sm font-medium text-gray-700 mt-2"></div>
                         <button onclick="jeSubmit()" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium mt-3">ترحيل القيد</button>
+                        <button type="button" onclick="jeClearLines()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 py-2 rounded-lg font-medium mt-2 text-sm">مسح السطور والبدء من جديد</button>
                         <p class="text-xs text-gray-500 mt-2">قيود المشتريات (GRN) والمبيعات (POS) والإهلاك بتترحّل تلقائياً — ده للدفتر اليدوي وأرصدة الافتتاح.</p>
                     </div>
 
@@ -2661,7 +2665,7 @@
 
         async function loadCostAccounts() {
             try {
-                const data = await fetchAPI('/cost-accounts');
+                const data = await _fetchRetry('/cost-accounts');
                 const sel1 = document.getElementById('ce-account');
                 const sel2 = document.getElementById('modal-ce-account');
                 sel1.innerHTML = '';
@@ -2681,7 +2685,7 @@
 
         async function loadCostEntries() {
             try {
-                const data = await fetchAPI('/cost-entries');
+                const data = await _fetchRetry('/cost-entries');
                 const tbody = document.getElementById('cost-entries-body');
                 tbody.innerHTML = '';
                 (data.entries || []).forEach(e => {
@@ -2769,6 +2773,22 @@
                     `;
                     tbody.appendChild(tr);
                 });
+                // Preload BOMs so the work-order form dropdown is never empty.
+                try {
+                    const _bdata = await _fetchRetry('/boms');
+                    const _bsel = document.getElementById('wo-bom');
+                    if (_bsel) {
+                        const _prevBom = _bsel.value;
+                        _bsel.innerHTML = '<option value="">اختر قائمة الإنتاج</option>';
+                        (_bdata.boms || []).forEach(b => {
+                            const _bopt = document.createElement('option');
+                            _bopt.value = b.id;
+                            _bopt.textContent = b.name_ar || b.code;
+                            _bsel.appendChild(_bopt);
+                        });
+                        if (_prevBom) _bsel.value = _prevBom;
+                    }
+                } catch (e) { console.error('preload boms', e); }
             } catch (err) {
                 console.error(err);
             }
@@ -2777,7 +2797,7 @@
         function openWorkOrderModal() {
             document.getElementById('add-wo-form').reset();
             try {
-                fetchAPI('/boms').then(data => {
+                _fetchRetry('/boms').then(data => {
                     const sel = document.getElementById('wo-bom');
                     sel.innerHTML = '<option value="">اختر قائمة الإنتاج</option>';
                     (data.boms || []).forEach(b => {
@@ -2786,8 +2806,11 @@
                         opt.textContent = b.name_ar || b.code;
                         sel.appendChild(opt);
                     });
-                });
-            } catch (e) {}
+                }).catch(err => { console.error(err); showToast('فشل تحميل قوائم الإنتاج — حاول مرة أخرى', 'danger'); });
+            } catch (e) {
+                console.error(e);
+                showToast('فشل تحميل قوائم الإنتاج — حاول مرة أخرى', 'danger');
+            }
             document.getElementById('wo-modal').classList.remove('hidden');
         }
 
@@ -2963,13 +2986,25 @@
             if (prev) el.value = prev;
         }
 
+        async function _fetchRetry(endpoint) {
+            let _lastErr = null;
+            for (let _attempt = 0; _attempt < 2; _attempt++) {
+                try {
+                    const _d = await fetchAPI(endpoint);
+                    if (_d && _d.success !== false) return _d;
+                    _lastErr = new Error((_d && _d.message) || 'fetch failed');
+                } catch (e) { _lastErr = e; }
+                if (_attempt === 0) await new Promise(r => setTimeout(r, 700));
+            }
+            throw _lastErr || new Error('fetch failed');
+        }
+
         async function loadMeta() {
             let _metaOk = false;
             try {
-                const [c1, c2, c3, c4, c5, c6] = await Promise.all([
-                    fetchAPI('/cost-centers'), fetchAPI('/stores'), fetchAPI('/items'),
-                    fetchAPI('/recipes'), fetchAPI('/accommodation-units'), fetchAPI('/customers')
-                ]);
+                const _eps = ['/cost-centers', '/stores', '/items', '/recipes', '/accommodation-units', '/customers'];
+                const _results = await Promise.allSettled(_eps.map(e => _fetchRetry(e)));
+                const [c1, c2, c3, c4, c5, c6] = _results.map(r => r.status === 'fulfilled' ? r.value : {});
                 T.centers = c1.centers || []; T.stores = c2.stores || [];
                 T.items = c3.items || []; T.recipes = c4.recipes || []; T.units = c5.units || []; T.customers = c6.customers || [];
                 const cl = r => `${r.code} - ${r.name_ar}`;
@@ -2986,7 +3021,7 @@
                 setOptions('pos-customer', T.customers, cul, 'اختر العميل (إلزامي لحساب الغرفة/الآجل)');
                 setOptions('settle-customer', T.customers, cul, 'اختر العميل');
                 setOptions('mo-asset', [], r => r.name_ar, 'اختر المعدة بعد تحميل الأصول');
-                _metaOk = true;
+                _metaOk = _results.every(r => r.status === 'fulfilled');
             } catch (e) { console.error('loadMeta', e); }
             finally {
                 const _saveBtn = document.getElementById('cust-save-btn');
@@ -3175,7 +3210,7 @@
         async function loadKitchen() {
             await loadMeta();
             try {
-                const data = await fetchAPI('/recipes');
+                const data = await _fetchRetry('/recipes');
                 T.recipes = data.recipes || [];
                 setOptions('pos-recipe', T.recipes, r => `${r.code} - ${r.name_ar}`, 'اختر وصفة');
                 setOptions('ing-recipe', T.recipes, r => `${r.code} - ${r.name_ar}`, 'اختر الوصفة');
@@ -3201,10 +3236,23 @@
             const qty = parseFloat(document.getElementById('ing-qty').value || 0);
             if (!recipeId || !qty) { showToast('اختر الوصفة والكمية', 'danger'); return; }
             const payload = { component_type: type, quantity: qty };
-            if (type === 'sub_recipe') payload.sub_recipe_id = parseInt(document.getElementById('ing-sub').value);
-            else payload.item_id = parseInt(document.getElementById('ing-item').value);
-            const res = await fetchAPI(`/recipes/${recipeId}/ingredients`, { method: 'POST', body: JSON.stringify(payload) });
-            showToast(res.success ? 'تمت إضافة المكوّن وتحديث التكلفة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (type === 'sub_recipe') {
+                const _subId = document.getElementById('ing-sub').value;
+                if (!_subId) { showToast('اختر الوصفة الفرعية أولًا — القوائم قد تحتاج إعادة تحميل', 'danger'); loadMeta(); return; }
+                payload.sub_recipe_id = parseInt(_subId);
+            } else {
+                const _itemId = document.getElementById('ing-item').value;
+                if (!_itemId) { showToast('اختر الصنف أولًا — القوائم قد تحتاج إعادة تحميل', 'danger'); loadMeta(); return; }
+                payload.item_id = parseInt(_itemId);
+            }
+            try {
+                const res = await fetchAPI(`/recipes/${recipeId}/ingredients`, { method: 'POST', body: JSON.stringify(payload) });
+                showToast(res.success ? 'تمت إضافة المكوّن وتحديث التكلفة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            } catch (e) {
+                console.error(e);
+                showToast('تعذّر الاتصال بالخادم — لم يُضف المكوّن، حاول مرة أخرى', 'danger');
+                return;
+            }
             loadKitchen();
         }
 
@@ -3628,6 +3676,9 @@
                 name_ar: document.getElementById('asset-name').value, category: document.getElementById('asset-category').value,
                 status: document.getElementById('asset-status').value,
                 cost_center_id: document.getElementById('asset-center').value ? parseInt(document.getElementById('asset-center').value) : null,
+                purchase_cost: parseFloat(document.getElementById('asset-cost')?.value || 0),
+                useful_life_months: parseInt(document.getElementById('asset-life')?.value || 60, 10) || 60,
+                purchase_date: document.getElementById('asset-purchase-date')?.value || null,
                 next_service_date: document.getElementById('asset-next-service').value || null }) });
             showToast(res.success ? 'تم حفظ المعدة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
             e.target.reset(); loadDiving();
@@ -3823,7 +3874,7 @@
                         `<div>العملة الأساسية: <b>${CURR.code} — ${CURR.name} (${CURR.symbol})</b></div>` +
                         `<div>ضريبة القيمة المضافة الافتراضية: <b>${st.vat_rate ?? '-'}%</b></div>`;
                 }
-            } catch (e) { console.error('loadSettings', e); }
+            } catch (e) { console.error('loadSettings', e); throw e; }
         }
 
         document.getElementById('set-country')?.addEventListener('change', (e) => {
@@ -3898,11 +3949,16 @@
             document.getElementById('je-credit').value = '';
         }
 
+        function jeRemoveLine(i) {
+            window._jeLines.splice(i, 1);
+            jeRenderLines();
+        }
+
         function jeRenderLines() {
             const box = document.getElementById('je-lines');
             box.innerHTML = window._jeLines.map((l, i) => {
                 const acc = window._accounts.find(a => a.id === l.account_id);
-                return `<div>${i + 1}. ${acc ? acc.code + ' - ' + acc.name_ar : l.account_id} — مدين: ${l.debit.toFixed(2)} × دائن: ${l.credit.toFixed(2)}</div>`;
+                return `<div>${i + 1}. ${acc ? acc.code + ' - ' + acc.name_ar : l.account_id} — مدين: ${l.debit.toFixed(2)} × دائن: ${l.credit.toFixed(2)} <button type="button" class="text-red-500 hover:text-red-700 font-bold" onclick="jeRemoveLine(${i})" title="حذف السطر">✕</button></div>`;
             }).join('');
             const td = window._jeLines.reduce((s, l) => s + l.debit, 0);
             const tc = window._jeLines.reduce((s, l) => s + l.credit, 0);
@@ -3911,12 +3967,27 @@
                 (Math.abs(td - tc) > 0.01 ? ' <span class="text-red-600 font-bold">(غير متوازن)</span>' : ' <span class="text-green-600 font-bold">(متوازن ✓)</span>');
         }
 
+        function jeClearLines() {
+            window._jeLines = [];
+            jeRenderLines();
+            document.getElementById('je-desc').value = '';
+            document.getElementById('je-debit').value = '';
+            document.getElementById('je-credit').value = '';
+        }
+
         async function jeSubmit() {
             if (window._jeLines.length < 2) { showToast('أضف سطرين على الأقل', 'danger'); return; }
-            const res = await fetchAPI('/journal-entries', { method: 'POST', body: JSON.stringify({
-                entry_date: document.getElementById('je-date').value || undefined,
-                description: document.getElementById('je-desc').value,
-                lines: window._jeLines }) });
+            let res;
+            try {
+                res = await fetchAPI('/journal-entries', { method: 'POST', body: JSON.stringify({
+                    entry_date: document.getElementById('je-date').value || undefined,
+                    description: document.getElementById('je-desc').value,
+                    lines: window._jeLines }) });
+            } catch (e) {
+                console.error(e);
+                showToast('تعذر الاتصال بالخادم — لم يُرحَّل القيد، والسطور محفوظة لتصحيحها أو مسحها', 'danger');
+                return;
+            }
             showToast(res.success ? 'تم ترحيل القيد بنجاح' : (res.message || 'فشل الترحيل'), res.success ? 'success' : 'danger');
             if (res.success) {
                 window._jeLines = [];

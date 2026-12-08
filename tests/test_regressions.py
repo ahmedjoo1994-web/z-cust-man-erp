@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v19" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v20" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -790,6 +790,37 @@ _inv_c = float(c.get("/api/reports/inventory-value", headers=Hadmin).get_json().
 _gl_c = float(_tb_c["1310"]["balance_debit"]) - float(_tb_c["1310"]["balance_credit"])
 check("manual OUT posts GL1310 tied to stock value (-50)", abs((_gl_c - _gl_a) + 50) < 0.01 and abs((_inv_c - _inv_a) + 50) < 0.01, (_gl_c - _gl_a, _inv_c - _inv_a))
 check("manual OUT expensed via 5130 (+50)", abs((float(_tb_c["5130"]["balance_debit"]) - float(_tb_c["5130"]["balance_credit"])) - (float(_tb_a["5130"]["balance_debit"]) - float(_tb_a["5130"]["balance_credit"])) - 50) < 0.01)
+
+# --- Tour 15 follow-ups: petty-cash + asset-purchase GL, resilient first loads ---
+check("meta/costs/boms loads retry once and settle independently", "_fetchRetry" in _fe_src and "Promise.allSettled" in _fe_src
+      and "_fetchRetry('/cost-entries')" in _fe_src and "_fetchRetry('/boms')" in _fe_src)
+check("asset form captures purchase cost, life and date", 'id="asset-cost"' in _fe_src and 'id="asset-life"' in _fe_src
+      and 'id="asset-purchase-date"' in _fe_src and "purchase_cost: parseFloat(document.getElementById('asset-cost')" in _fe_src)
+check("recipe ingredient add validates selection and surfaces failures", "اختر الصنف أولًا" in _fe_src and "لم يُضف المكوّن، حاول مرة أخرى" in _fe_src)
+check("manual journal lines can be removed individually", "function jeRemoveLine" in _fe_src and 'onclick="jeRemoveLine(${i})"' in _fe_src)
+
+_tb_p0, _ = tb_by_code()
+_r = c.post("/api/petty-cash", json={"employee_name": "RG-PETTY", "description": "فحص ترحيل", "amount": 9,
+             "cost_center_id": centers["BAZAAR"]["id"], "expense_date": "2026-12-08"}, headers=Hadmin)
+check("petty cash recorded", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_tb_p1, _ = tb_by_code()
+check("petty cash posts GL Dr5130 / Cr1110 (+9)",
+      abs(((float(_tb_p1["5130"]["balance_debit"]) - float(_tb_p1["5130"]["balance_credit"]))
+           - (float(_tb_p0["5130"]["balance_debit"]) - float(_tb_p0["5130"]["balance_credit"]))) - 9) < 0.01
+      and abs(((float(_tb_p1["1110"]["balance_debit"]) - float(_tb_p1["1110"]["balance_credit"]))
+           - (float(_tb_p0["1110"]["balance_debit"]) - float(_tb_p0["1110"]["balance_credit"]))) + 9) < 0.01)
+
+_tb_a0, _ = tb_by_code()
+_r = c.post("/api/assets", json={"asset_code": "RG-ASSET-1", "name_ar": "أصل فحص الترحيل", "category": "أخرى",
+             "purchase_cost": 500, "purchase_date": "2026-12-08", "useful_life_months": 60,
+             "status": "available", "cost_center_id": centers["BAZAAR"]["id"]}, headers=Hadmin)
+check("asset with purchase cost recorded", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_tb_a1, _ = tb_by_code()
+check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
+      abs(((float(_tb_a1["1410"]["balance_debit"]) - float(_tb_a1["1410"]["balance_credit"]))
+           - (float(_tb_a0["1410"]["balance_debit"]) - float(_tb_a0["1410"]["balance_credit"]))) - 500) < 0.01
+      and abs(((float(_tb_a1["2110"]["balance_credit"]) - float(_tb_a1["2110"]["balance_debit"]))
+           - (float(_tb_a0["2110"]["balance_credit"]) - float(_tb_a0["2110"]["balance_debit"]))) - 500) < 0.01)
 
 print()
 if fails:
