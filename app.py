@@ -1378,6 +1378,19 @@ def init_tourism_db(cursor, db_type, conn):
         except Exception:
             pass
 
+    # v3.4.24: saved platform welcome template (one singleton row, id=1)
+    try:
+        if db_type == 'postgres':
+            cursor.execute("CREATE TABLE IF NOT EXISTS welcome_template_settings (id INTEGER PRIMARY KEY, subject VARCHAR(300) NOT NULL, body TEXT NOT NULL, updated_by VARCHAR(100), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        else:
+            cursor.execute("CREATE TABLE IF NOT EXISTS welcome_template_settings (id INTEGER PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, updated_by TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
     # v3.4.21: POS sale idempotency keys (double-click / retry protection)
     try:
         if db_type == 'postgres':
@@ -2618,7 +2631,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.23'
+        'version': '3.4.24'
     })
 
 # ============================================================
@@ -5385,6 +5398,39 @@ def _render_welcome_template(text, values):
         out = out.replace('{' + key + '}', str(value))
     return out
 
+def _get_welcome_template(cursor, db_type):
+    """Saved welcome template (singleton row id=1), falling back to the
+    built-in defaults when the owner has never pressed Save."""
+    fallback = {'subject': _WELCOME_DEFAULT_SUBJECT, 'body': _WELCOME_DEFAULT_BODY,
+                'is_custom': False, 'updated_by': None, 'updated_at': None}
+    try:
+        cursor.execute("SELECT subject, body, updated_by, updated_at FROM welcome_template_settings WHERE id = 1 LIMIT 1")
+        row = dict_fetchone(cursor, db_type)
+    except Exception:
+        try:
+            cursor.execute("ROLLBACK")
+        except Exception:
+            pass
+        return fallback
+    if row and str(row.get('subject') or '').strip() and str(row.get('body') or '').strip():
+        return {'subject': row.get('subject'), 'body': row.get('body'), 'is_custom': True,
+                'updated_by': row.get('updated_by'), 'updated_at': str(row.get('updated_at') or '')[:19] or None}
+    return fallback
+
+def _save_welcome_template(cursor, db_type, current_user, subject, body):
+    """Persist the singleton welcome template (insert once, then update)."""
+    p = _ph(db_type)
+    updated_by = (current_user or {}).get('username')
+    cursor.execute("SELECT id FROM welcome_template_settings WHERE id = 1 LIMIT 1")
+    exists = cursor.fetchone()
+    if exists:
+        cursor.execute(f"UPDATE welcome_template_settings SET subject = {p}, body = {p}, updated_by = {p}, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
+                       (subject, body, updated_by))
+    else:
+        cursor.execute(f"INSERT INTO welcome_template_settings (id, subject, body, updated_by) VALUES (1, {p}, {p}, {p})",
+                       (subject, body, updated_by))
+    return True
+
 def _welcome_email_valid(email):
     email = str(email or '').strip()
     return bool(email and '@' in email and ' ' not in email and email.count('@') == 1 and '.' in email.split('@')[-1])
@@ -5580,11 +5626,12 @@ def platform_generate_user_reset_code(current_user, user_id):
 @app.route('/api/platform/welcome-messages', methods=['GET'])
 @token_required
 def platform_list_welcome_messages(current_user):
-    """Platform-owner welcome-message log + default template (v3.4.22)."""
+    """Platform-owner welcome-message log + saved template (v3.4.22/v3.4.24)."""
     ctx, err, code = _platform_guard(current_user)
     if err:
         return err, code
     conn, db_type, cursor, p, main_id = ctx
+    _tpl = _get_welcome_template(cursor, db_type)
     try:
         cursor.execute("SELECT * FROM welcome_messages ORDER BY id DESC LIMIT 100")
         rows = dict_fetchall(cursor, db_type)
@@ -5598,7 +5645,48 @@ def platform_list_welcome_messages(current_user):
     for r in rows:
         r['created_at'] = str(r.get('created_at') or '')[:19]
     return jsonify({'success': True, 'messages': rows, 'smtp_configured': _mail_configured(),
-                    'default_subject': _WELCOME_DEFAULT_SUBJECT, 'default_body': _WELCOME_DEFAULT_BODY})
+                    'default_subject': _WELCOME_DEFAULT_SUBJECT, 'default_body': _WELCOME_DEFAULT_BODY,
+                    'template_subject': _tpl.get('subject'), 'template_body': _tpl.get('body'),
+                    'template_is_custom': bool(_tpl.get('is_custom')),
+                    'template_updated_by': _tpl.get('updated_by'), 'template_updated_at': _tpl.get('updated_at')})
+
+@app.route('/api/platform/welcome-messages/template', methods=['POST'])
+@token_required
+def platform_save_welcome_template(current_user):
+    """Save the platform welcome template so it survives every login (v3.4.24)."""
+    ctx, err, code = _platform_guard(current_user)
+    if err:
+        return err, code
+    conn, db_type, cursor, p, main_id = ctx
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        cursor.close(); return jsonify({'success': False, 'message': 'بيانات القالب غير صالحة'}), 400
+    subject = data.get('subject')
+    body = data.get('body')
+    if not isinstance(subject, str) or not isinstance(body, str) or not subject.strip() or not body.strip():
+        cursor.close(); return jsonify({'success': False, 'message': 'اكتب عنوان الرسالة ونصها قبل الحفظ'}), 400
+    subject = subject.strip(); body = body.strip()
+    if len(subject) > 300 or len(body) > 8000:
+        cursor.close(); return jsonify({'success': False, 'message': 'عنوان الرسالة أو نصها أطول من الحد المسموح'}), 400
+    try:
+        _save_welcome_template(cursor, db_type, current_user, subject, body)
+        audit_insert(cursor, db_type, current_user, 'platform_save_welcome_template', 'welcome_template', 1, None,
+                     {'subject': subject, 'body_length': len(body)})
+        conn.commit()
+        _tpl = _get_welcome_template(cursor, db_type)
+        cursor.close()
+        return jsonify({'success': True, 'message': 'تم حفظ قالب رسالة الترحيب — هيفضل ثابت في كل تسجيل دخول',
+                        'subject': _tpl.get('subject'), 'body': _tpl.get('body'),
+                        'template_subject': _tpl.get('subject'), 'template_body': _tpl.get('body'),
+                        'is_custom': True, 'template_is_custom': True,
+                        'updated_by': _tpl.get('updated_by'), 'updated_at': _tpl.get('updated_at')})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        cursor.close()
+        return jsonify({'success': False, 'message': 'تعذر حفظ قالب الترحيب: ' + str(e)[:300]}), 400
 
 @app.route('/api/platform/welcome-messages/send', methods=['POST'])
 @token_required
@@ -5624,8 +5712,9 @@ def platform_send_welcome_messages(current_user):
             return value.strip()[:limit]
         return default
 
-    subject_template = _template('subject', 300, _WELCOME_DEFAULT_SUBJECT)
-    body_template = _template('body', 8000, _WELCOME_DEFAULT_BODY)
+    _saved_tpl = _get_welcome_template(cursor, db_type)
+    subject_template = _template('subject', 300, _saved_tpl.get('subject') or _WELCOME_DEFAULT_SUBJECT)
+    body_template = _template('body', 8000, _saved_tpl.get('body') or _WELCOME_DEFAULT_BODY)
     raw_login_url = data.get('login_url') if isinstance(data.get('login_url'), str) else ''
     login_url = raw_login_url.strip() if raw_login_url.strip().startswith(('http://', 'https://')) else request.host_url
     target_type = str(data.get('target_type') or ('user' if data.get('user_id') else 'new_users')).strip().lower()

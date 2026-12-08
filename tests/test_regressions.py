@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v7" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v8" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -529,11 +529,15 @@ check("login after platform reset code", _r.status_code == 200, _r.status_code)
 # --- v3.4.22 Platform-owner welcome messages to new users ---
 check("welcome UI present", 'id="plat-welcome-panel"' in _fe_src and 'id="plat-welcome-user"' in _fe_src
       and "sendPlatWelcomeToUser" in _fe_src and "sendPlatWelcomeToNewUsers" in _fe_src
-      and "preparePlatWelcome" in _fe_src and "loadPlatWelcomeMessages" in _fe_src)
+      and "preparePlatWelcome" in _fe_src and "loadPlatWelcomeMessages" in _fe_src
+      and 'id="plat-welcome-save-btn"' in _fe_src and "savePlatWelcomeTemplate" in _fe_src
+      and "plat-welcome-template-status" in _fe_src and "فيه تعديلات غير محفوظة" in _fe_src)
 _r = c.get("/api/platform/welcome-messages", headers=LH)
 check("welcome log blocked for tenant admin", _r.status_code == 403, _r.status_code)
 _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "user", "user_id": _login_user}, headers=LH)
 check("welcome send blocked for tenant admin", _r.status_code == 403, _r.status_code)
+_r = c.post("/api/platform/welcome-messages/template", json={"subject": "محاولة", "body": "محاولة"}, headers=LH)
+check("welcome template save blocked for tenant admin", _r.status_code == 403, _r.status_code)
 _r = c.get("/api/platform/welcome-messages", headers=Hadmin)
 check("welcome log owner path + default template", _r.status_code == 200 and "smtp_configured" in (_r.get_json() or {})
       and "{name}" in (_r.get_json().get("default_body") or "") and "{company}" in (_r.get_json().get("default_body") or ""), _r.get_json())
@@ -561,6 +565,23 @@ try:
     _logs = _r.get_json().get("messages", [])
     check("welcome send recorded without secrets", any(x.get("recipient_email") == "loginsec@test.com" and x.get("status") == "sent" for x in _logs)
           and "password_hash" not in str(_logs) and "newsecret123" not in str(_logs), _logs[:2])
+
+    _r = c.post("/api/platform/welcome-messages/template", json={"subject": "  ", "body": "نص"}, headers=Hadmin)
+    check("welcome template save validates non-empty fields", _r.status_code == 400, (_r.status_code, _r.get_json()))
+    _r = c.post("/api/platform/welcome-messages/template", json={
+        "subject": "قالب محفوظ — {company}", "body": "نص محفوظ للمستخدم {username} في شركة {company}"}, headers=Hadmin)
+    _tj = _r.get_json() or {}
+    check("owner saves welcome template", _r.status_code == 200 and _tj.get("success") is True and _tj.get("template_is_custom") is True
+          and _tj.get("template_subject") == "قالب محفوظ — {company}", (_r.status_code, _tj))
+    _r = c.get("/api/platform/welcome-messages", headers=Hadmin)
+    _tj = _r.get_json() or {}
+    check("saved welcome template survives reload (next login)", _tj.get("template_is_custom") is True
+          and _tj.get("template_subject") == "قالب محفوظ — {company}"
+          and _tj.get("template_body") == "نص محفوظ للمستخدم {username} في شركة {company}", (_r.status_code, _tj.get("template_subject")))
+    _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "user", "user_id": _login_user}, headers=Hadmin)
+    _cap = _sent_capture[-1] if _sent_capture else {}
+    check("send without fields uses saved template", (_r.get_json() or {}).get("sent") is True
+          and "نص محفوظ للمستخدم loginsec" in _cap.get("body", "") and "شركة فحص الدخول" in _cap.get("subject", ""), (_r.status_code, _cap))
 
     _r = c.post("/api/platform/welcome-messages/send", json={"target_type": "new_users", "days": 30, "only_without_welcome": True}, headers=Hadmin)
     _wj = _r.get_json() or {}

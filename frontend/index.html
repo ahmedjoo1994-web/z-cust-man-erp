@@ -1214,7 +1214,7 @@
                         <h3 class="font-bold text-gray-900"><i class="fa-solid fa-envelope-open-text text-emerald-600 ml-1"></i> رسائل الترحيب للمستخدمين الجدد</h3>
                         <span id="plat-welcome-smtp" class="badge bg-gray-100 text-gray-700 px-2 py-0.5 text-xs">حالة البريد: جارٍ التحقق…</span>
                     </div>
-                    <p class="text-xs text-gray-500 mb-3">اختر مستخدمًا محددًا أو أرسل دفعة واحدة للمستخدمين الجدد. كل محاولة إرسال بتتسجل تحت في السجل. المتغيرات الجاهزة: <span dir="ltr">{name}</span>، <span dir="ltr">{company}</span>، <span dir="ltr">{username}</span>، <span dir="ltr">{trial_ends_at}</span>، <span dir="ltr">{subscription_line}</span>، <span dir="ltr">{login_url}</span>.</p>
+                    <p class="text-xs text-gray-500 mb-3">اختر مستخدمًا محددًا أو أرسل دفعة واحدة للمستخدمين الجدد. عدّل العنوان أو النص ثم اضغط «حفظ القالب» عشان يفضل ثابت في كل مرة تسجل دخول. كل محاولة إرسال بتتسجل تحت في السجل. المتغيرات الجاهزة: <span dir="ltr">{name}</span>، <span dir="ltr">{company}</span>، <span dir="ltr">{username}</span>، <span dir="ltr">{trial_ends_at}</span>، <span dir="ltr">{subscription_line}</span>، <span dir="ltr">{login_url}</span>.</p>
                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
                         <div class="space-y-2">
                             <label class="block text-sm font-medium text-gray-700">المستلم المحدد</label>
@@ -1238,6 +1238,10 @@
 احتفظ بهذا البريد لأن عنوانه هو عنوان استعادة كلمة المرور إذا نسيتها. لو واجهتك أي مشكلة، رد على هذه الرسالة وهنساعدك.
 
 أهلًا بك في Z Cust Man ERP</textarea>
+                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                <button id="plat-welcome-save-btn" onclick="savePlatWelcomeTemplate()" class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ القالب</button>
+                                <span id="plat-welcome-template-status" class="text-xs text-gray-500">جارٍ تحميل القالب المحفوظ…</span>
+                            </div>
                         </div>
                     </div>
                     <div class="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-3">
@@ -4062,20 +4066,84 @@
             return payload;
         }
 
+        let _platWelcomeSavedTemplate = null;
+
+        function _platWelcomeCurrentTemplate() {
+            return {
+                subject: (document.getElementById('plat-welcome-subject')?.value || '').trim(),
+                body: (document.getElementById('plat-welcome-body')?.value || '').trim()
+            };
+        }
+
+        function _updatePlatWelcomeTemplateStatus() {
+            const statusEl = document.getElementById('plat-welcome-template-status');
+            const saveBtn = document.getElementById('plat-welcome-save-btn');
+            if (!statusEl) return;
+            if (!_platWelcomeSavedTemplate) {
+                statusEl.textContent = 'القالب الافتراضي — عدّل النص ثم اضغط «حفظ القالب» عشان يبقى ثابت';
+                statusEl.className = 'text-xs text-gray-500';
+                if (saveBtn) saveBtn.disabled = false;
+                return;
+            }
+            const cur = _platWelcomeCurrentTemplate();
+            const dirty = cur.subject !== _platWelcomeSavedTemplate.subject || cur.body !== _platWelcomeSavedTemplate.body;
+            if (dirty) {
+                statusEl.textContent = 'فيه تعديلات غير محفوظة — اضغط «حفظ القالب»';
+                statusEl.className = 'text-xs text-amber-600 font-medium';
+                if (saveBtn) saveBtn.disabled = false;
+            } else {
+                statusEl.textContent = 'محفوظ — هيفضل ثابت في كل تسجيل دخول';
+                statusEl.className = 'text-xs text-green-600 font-medium';
+                if (saveBtn) saveBtn.disabled = true;
+            }
+        }
+
+        ['plat-welcome-subject', 'plat-welcome-body'].forEach(id => document.getElementById(id)?.addEventListener('input', _updatePlatWelcomeTemplateStatus));
+
+        async function savePlatWelcomeTemplate() {
+            const cur = _platWelcomeCurrentTemplate();
+            if (!cur.subject || !cur.body) { showToast('اكتب عنوان الرسالة ونصها قبل الحفظ', 'danger'); return; }
+            _setPlatWelcomeBusy(true);
+            try {
+                const res = await fetchAPI('/platform/welcome-messages/template', { method: 'POST', body: JSON.stringify(cur) });
+                if (res.success) {
+                    _platWelcomeSavedTemplate = {
+                        subject: (res.subject || res.template_subject || cur.subject).trim(),
+                        body: (res.body || res.template_body || cur.body).trim(),
+                        isCustom: true
+                    };
+                    const subjectEl = document.getElementById('plat-welcome-subject');
+                    const bodyEl = document.getElementById('plat-welcome-body');
+                    if (subjectEl) subjectEl.value = _platWelcomeSavedTemplate.subject;
+                    if (bodyEl) bodyEl.value = _platWelcomeSavedTemplate.body;
+                    _updatePlatWelcomeTemplateStatus();
+                    showToast(res.message || 'تم حفظ قالب رسالة الترحيب', 'success');
+                } else {
+                    showToast(res.message || 'تعذر حفظ القالب', 'danger');
+                }
+            } catch (e) {
+                console.error(e);
+                showToast('فشل الاتصال أثناء حفظ قالب الترحيب', 'danger');
+            } finally {
+                _setPlatWelcomeBusy(false);
+            }
+        }
+
         function _setPlatWelcomeBusy(busy) {
-            ['plat-welcome-send-user-btn', 'plat-welcome-send-bulk-btn'].forEach(id => {
+            ['plat-welcome-send-user-btn', 'plat-welcome-send-bulk-btn', 'plat-welcome-save-btn'].forEach(id => {
                 const b = document.getElementById(id);
                 if (!b) return;
                 if (busy) {
                     if (!b.dataset.originalHtml) b.dataset.originalHtml = b.innerHTML;
                     b.disabled = true;
-                    b.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-1"></i> جاري الإرسال…';
+                    b.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-1"></i> جاري التنفيذ…';
                 } else {
                     b.disabled = false;
                     if (b.dataset.originalHtml) b.innerHTML = b.dataset.originalHtml;
                     delete b.dataset.originalHtml;
                 }
             });
+            if (!busy) _updatePlatWelcomeTemplateStatus();
         }
 
         function renderPlatWelcomeLog(messages) {
@@ -4117,8 +4185,21 @@
                 const data = await fetchAPI('/platform/welcome-messages');
                 const subjectEl = document.getElementById('plat-welcome-subject');
                 const bodyEl = document.getElementById('plat-welcome-body');
-                if (subjectEl && !subjectEl.value.trim()) subjectEl.value = data.default_subject || subjectEl.value;
-                if (bodyEl && !bodyEl.value.trim()) bodyEl.value = data.default_body || bodyEl.value;
+                const _savedSubject = (data.template_subject || data.default_subject || '').trim();
+                const _savedBody = (data.template_body || data.default_body || '').trim();
+                // Never overwrite edits the owner has not saved yet when the
+                // log refreshes; otherwise always show the persisted template.
+                const _cur = _platWelcomeCurrentTemplate();
+                const _hasUnsavedEdits = !!_platWelcomeSavedTemplate
+                    && (_cur.subject !== _platWelcomeSavedTemplate.subject || _cur.body !== _platWelcomeSavedTemplate.body);
+                if (!_hasUnsavedEdits) {
+                    if (subjectEl && _savedSubject) subjectEl.value = _savedSubject;
+                    if (bodyEl && _savedBody) bodyEl.value = _savedBody;
+                }
+                _platWelcomeSavedTemplate = (_savedSubject || _savedBody)
+                    ? { subject: _savedSubject, body: _savedBody, isCustom: !!data.template_is_custom }
+                    : null;
+                _updatePlatWelcomeTemplateStatus();
                 const smtpEl = document.getElementById('plat-welcome-smtp');
                 if (smtpEl) {
                     smtpEl.textContent = data.smtp_configured ? 'البريد مفعّل' : 'البريد غير مفعّل — ستُسجَّل المحاولات كفشل';
