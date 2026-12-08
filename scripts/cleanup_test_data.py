@@ -284,6 +284,27 @@ def apply_cleanup(conn, report, backup_out):
     return {"deleted_by_table": deleted_counts, "deactivated": deactivated, "backup_out": backup_out}
 
 
+def classify_with_retry(conn, attempts=6):
+    """classify() with deadlock retries: the live app may hold schema locks
+    briefly while creating indexes at startup, which can deadlock a reader."""
+    import time
+    last = None
+    for attempt in range(attempts):
+        try:
+            return classify(conn)
+        except Exception as e:
+            last = e
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            msg = str(e).lower()
+            if "deadlock" not in msg and "could not serialize" not in msg and "lock" not in msg:
+                raise
+            time.sleep(2 * (attempt + 1))
+    raise last
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["inventory", "apply"], default="inventory")
@@ -292,7 +313,7 @@ def main():
     args = ap.parse_args()
 
     conn = connect()
-    report = classify(conn)
+    report = classify_with_retry(conn)
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=1)
     print(json.dumps({"mode": "inventory", "counts": report["counts"],
@@ -304,7 +325,7 @@ def main():
             sys.exit(3)
         result = apply_cleanup(conn, report, args.backup_out)
         print(json.dumps({"mode": "apply", "result": result}, ensure_ascii=False, default=str), flush=True)
-        after = classify(conn)
+        after = classify_with_retry(conn)
         print(json.dumps({"mode": "after", "counts": after["counts"],
                           "test_company_ids": after["test_company_ids"]}, ensure_ascii=False), flush=True)
     conn.close()
