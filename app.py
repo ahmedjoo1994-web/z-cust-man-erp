@@ -2062,47 +2062,18 @@ def add_inventory_movement(current_user):
         _pre_item = get_item_cost_row(cursor, db_type, item_id) or {}
         _pre_stock = float(_pre_item.get('current_stock') or 0)
         _pre_cost = float(_pre_item.get('current_cost') or 0)
-        # Insert movement
-        if db_type == 'postgres':
-            cursor.execute("""
-                INSERT INTO inventory_movements
-                (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-            """, (item_id, movement_type, _mv_date, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
-            movement_id = cursor.fetchone()['id']
-        else:
-            cursor.execute("""
-                INSERT INTO inventory_movements
-                (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (item_id, movement_type, _mv_date, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
-            movement_id = cursor.lastrowid
-        
-        # Update item stock
+        # Single source of truth: record_movement updates item stock/cost,
+        # FIFO layers and the movement row in one place.
+        movement_id = record_movement(cursor, db_type, current_user['company_id'], item_id, movement_type, quantity, unit_cost,
+                                      store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
+                                      reference_type=reference_type, reference_id=reference_id, notes=notes,
+                                      batch_no=data.get('batch_no'), expiry_date=data.get('expiry_date'), movement_date=_mv_date)
         if movement_type == 'in':
             stock_change = quantity
         elif movement_type == 'out':
             stock_change = -quantity
         else:  # adjustment
             stock_change = quantity
-        
-        if db_type == 'postgres':
-            cursor.execute("""
-                UPDATE items SET current_stock = current_stock + %s WHERE id = %s
-            """, (stock_change, item_id))
-        else:
-            cursor.execute("""
-                UPDATE items SET current_stock = current_stock + ? WHERE id = ?
-            """, (stock_change, item_id))
-
-        # Weighted-average cost recomputation on receipts
-        if movement_type == 'in' and quantity:
-            _new_stock = _pre_stock + quantity
-            _new_cost = ((_pre_stock * _pre_cost) + (quantity * unit_cost)) / _new_stock if _new_stock else unit_cost
-            _p = _ph(db_type)
-            cursor.execute(f"UPDATE items SET current_cost = {_p} WHERE id = {_p}", (_new_cost, item_id))
-            cursor.execute(f"UPDATE inventory_movements SET unit_cost = {_p}, total_cost = {_p} WHERE id = {_p}",
-                           (_new_cost, quantity * _new_cost, movement_id))
 
         # GL follow-through (v3.4.31): manual movements must keep GL 1310 tied
         # to the physical stock value — receipts accrue AP (2110), issues and
@@ -2703,7 +2674,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.35'
+        'version': '3.4.36'
     })
 
 # ============================================================
@@ -3655,6 +3626,22 @@ def add_pos_sale(current_user):
             plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty,
                           'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item,
                           'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
+    # Insufficient-stock guard: aggregate every ingredient requirement first.
+    _stock_req = {}
+    for pl in plans:
+        if pl['line_type'] == 'item':
+            _stock_req[pl['item_id']] = _stock_req.get(pl['item_id'], 0) + float(pl.get('gross_qty', pl['qty']) or 0)
+        else:
+            for _iid, _gq in (pl.get('explosion') or {}).items():
+                _stock_req[_iid] = _stock_req.get(_iid, 0) + float(_gq or 0) * float(pl['qty'] or 0)
+    for _iid, _need in _stock_req.items():
+        _irow = get_item_cost_row(cursor, db_type, _iid)
+        if not _irow:
+            continue
+        _avail = float(_irow.get('current_stock') or 0)
+        if _avail + 1e-9 < _need:
+            cursor.close()
+            return jsonify({'success': False, 'message': f"المخزون غير كافٍ للصنف {_irow.get('name_ar') or _iid} — المتاح {_avail:g} والمطلوب {_need:g}"}), 400
     total_amount = round(sum(pl.get('gross_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     net_amount = round(sum(pl.get('net_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)

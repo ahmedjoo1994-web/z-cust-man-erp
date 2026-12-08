@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.35 -->
+    <!-- Z Cust Man ERP v3.4.36 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -412,7 +412,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.35</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.36</span></p>
         </div>
     </div>
 
@@ -1649,6 +1649,17 @@
                     <div id="import-preview-summary" class="text-sm text-gray-700 mt-3"></div>
                 </div>
 
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <h3 class="font-bold text-gray-900 mb-3">ميزان المراجعة</h3>
+                    <div class="flex flex-wrap gap-2 mb-3">
+                        <input type="date" lang="ar-EG" id="rtb-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="rtb-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <button onclick="loadReportsTB()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                        <span id="rtb-totals" class="text-sm font-medium text-gray-700 self-center"></span>
+                    </div>
+                    <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th></tr></thead><tbody id="rtb-table-body"></tbody></table></div>
+                </div>
+
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <!-- Summary Cards -->
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-1">
@@ -1716,7 +1727,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.35</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام Z Cust Man ERP</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.36</span></p>
             </div>
         </footer>
 
@@ -2720,8 +2731,9 @@
             }
         }
 
-        function openCostEntryModal() {
+        async function openCostEntryModal() {
             document.getElementById('cost-entry-modal-form').reset();
+            await Promise.allSettled([loadMeta(), loadCostAccounts()]);
             document.getElementById('cost-modal').classList.remove('hidden');
         }
 
@@ -2807,19 +2819,18 @@
             }
         }
 
-        function openWorkOrderModal() {
+        async function openWorkOrderModal() {
             document.getElementById('add-wo-form').reset();
             try {
-                _fetchRetry('/boms').then(data => {
-                    const sel = document.getElementById('wo-bom');
-                    sel.innerHTML = '<option value="">اختر قائمة الإنتاج</option>';
-                    (data.boms || []).forEach(b => {
-                        const opt = document.createElement('option');
-                        opt.value = b.id;
-                        opt.textContent = b.name_ar || b.code;
-                        sel.appendChild(opt);
-                    });
-                }).catch(err => { console.error(err); showToast('فشل تحميل قوائم الإنتاج — حاول مرة أخرى', 'danger'); });
+                const data = await _fetchRetry('/boms');
+                const sel = document.getElementById('wo-bom');
+                sel.innerHTML = '<option value="">اختر قائمة الإنتاج</option>';
+                (data.boms || []).forEach(b => {
+                    const opt = document.createElement('option');
+                    opt.value = b.id;
+                    opt.textContent = b.name_ar || b.code;
+                    sel.appendChild(opt);
+                });
             } catch (e) {
                 console.error(e);
                 showToast('فشل تحميل قوائم الإنتاج — حاول مرة أخرى', 'danger');
@@ -2867,6 +2878,7 @@
                 document.getElementById('report-total-cost').textContent = (costSummary.grand_total || 0).toFixed(2);
                 document.getElementById('report-inventory-value').textContent = (inventory.total_value || 0).toFixed(2);
                 document.getElementById('report-item-count').textContent = _ov.items_count ?? inventory.inventory.length;
+                loadReportsTB();
 
                 // Report Cost Chart
                 let _ct2 = 0;
@@ -3652,7 +3664,7 @@
                 const _net = (payload.vat_treatment === 'inclusive' && payload.vat_rate > 0) ? _gross / (1 + payload.vat_rate / 100) : _gross;
                 const _costTotal = _unitCost * line.quantity;
                 if (_net < _costTotal) {
-                    if (!confirm(`تحذير: هذا البيع أقل من التكلفة — الإيراد الصافي ${ _net.toFixed(2) } والتكلفة ${ _costTotal.toFixed(2) }. متابعة البيع؟`)) return;
+                    if (!confirm(`تحذير: هذا البيع أقل من التكلفة — الإيراد الصافي ${ _net.toFixed(2) } والتكلفة ${ _costTotal.toFixed(2) }. متابعة البيع؟`)) { showToast('تم إلغاء البيع — السعر أقل من التكلفة', 'danger'); return; }
                 }
             }
             const payloadKey = JSON.stringify(payload);
@@ -4053,6 +4065,24 @@
                     document.getElementById('tb-totals')?.closest('.bg-white')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
             } catch (e) { console.error(e); }
+        }
+
+        async function loadReportsTB() {
+            try {
+                const from = document.getElementById('rtb-from')?.value || '';
+                const to = document.getElementById('rtb-to')?.value || '';
+                const data = await fetchAPI(`/reports/trial-balance?from=${from}&to=${to}`);
+                document.getElementById('rtb-totals').textContent =
+                    `مدين: ${(data.total_debit || 0).toFixed(2)} | دائن: ${(data.total_credit || 0).toFixed(2)}` + (data.balanced ? ' ✓ متوازن' : ' ✗ غير متوازن');
+                const tb = document.getElementById('rtb-table-body');
+                tb.innerHTML = '';
+                (data.trial_balance || []).filter(r => parseFloat(r.total_debit || 0) || parseFloat(r.total_credit || 0)).forEach(r => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${r.code}</td><td class="px-3 py-2">${r.name_ar}</td><td class="px-3 py-2">${(r.balance_debit || 0).toFixed(2)}</td><td class="px-3 py-2">${(r.balance_credit || 0).toFixed(2)}</td>`;
+                    tb.appendChild(tr);
+                });
+                document.getElementById('rtb-table-body')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch (e) { console.error(e); showToast('فشل تحميل ميزان المراجعة', 'danger'); }
         }
 
         async function loadBalanceSheet() {

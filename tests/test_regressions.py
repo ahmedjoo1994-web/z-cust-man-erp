@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v21" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v22" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,13 +824,39 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.35<" in _fe_src and "<!-- Z Cust Man ERP v3.4.35 -->" in _fe_src and "'version': '3.4.35'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v21" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.36<" in _fe_src and "<!-- Z Cust Man ERP v3.4.36 -->" in _fe_src and "'version': '3.4.36'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v22" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "تحذير: هذا البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
 check("first-load loading state until meta is ready", 'id="app-loading"' in _fe_src and "window._metaReady = true" in _fe_src and "جارٍ تحميل بيانات النظام" in _fe_src)
 check("trial balance scrolls into view when displayed", "tb-totals')?.closest('.bg-white')?.scrollIntoView" in _fe_src)
+
+# --- Tour 17: manual movement single source, insufficient-stock guard, modal/report wiring ---
+check("manual movements go through record_movement (stock+layers)", "movement_id = record_movement(cursor, db_type, current_user['company_id'], item_id, movement_type, quantity, unit_cost" in src)
+check("modals load their dropdown data before showing", "await Promise.allSettled([loadMeta(), loadCostAccounts()])" in _fe_src and "const data = await _fetchRetry('/boms');" in _fe_src)
+check("reports center has its own trial-balance viewer", 'id="rtb-table-body"' in _fe_src and "async function loadReportsTB" in _fe_src and "loadReportsTB();" in _fe_src)
+check("below-cost cancel is not silent", "تم إلغاء البيع — السعر أقل من التكلفة" in _fe_src)
+
+_stock_item = c.post("/api/items", json={"sku": "RG-STOCK1", "name_ar": "صنف فحص المخزون", "type": "product", "uom": "piece",
+                                        "standard_cost": 9, "current_cost": 9, "current_stock": 0}, headers=Hadmin).get_json()
+_stock_id = _stock_item.get("id") or _stock_item.get("item_id")
+_r = c.post("/api/inventory/movements", json={"item_id": _stock_id, "movement_type": "in", "quantity": 5, "unit_cost": 9, "store_id": MAIN}, headers=Hadmin)
+check("manual IN recorded (tour17 stock)", (_r.get_json() or {}).get("success") is True, _r.get_json())
+_stock_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _stock_id), {})
+check("manual IN updates actual item stock (+5)", float(_stock_now.get("current_stock") or 0) == 5, _stock_now.get("current_stock"))
+_conn = sqlite3.connect(_db_file); _layer_qty = _conn.execute("SELECT COALESCE(SUM(qty_remaining),0) FROM inventory_layers WHERE item_id = ?", (_stock_id,)).fetchone()[0]; _conn.close()
+check("manual IN creates FIFO layer (+5)", float(_layer_qty) == 5, _layer_qty)
+_r = c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "cash",
+             "vat_treatment": "exempt", "items": [{"line_type": "item", "item_id": _stock_id, "quantity": 6, "unit_price": 12}],
+             "idempotency_key": "rg-stock-oob-1"}, headers=Hadmin)
+check("sale beyond stock is rejected", _r.status_code == 400 and "المخزون غير كافٍ" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/pos-sales", json={"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": "cash",
+             "vat_treatment": "exempt", "items": [{"line_type": "item", "item_id": _stock_id, "quantity": 1, "unit_price": 12}],
+             "idempotency_key": "rg-stock-ok-1"}, headers=Hadmin)
+check("sale within stock succeeds", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_stock_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _stock_id), {})
+check("sale within stock decrements actual stock (4 left)", float(_stock_now.get("current_stock") or 0) == 4, _stock_now.get("current_stock"))
 
 print()
 if fails:
