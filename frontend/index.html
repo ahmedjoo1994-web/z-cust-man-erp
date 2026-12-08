@@ -188,6 +188,10 @@
          LOGIN PAGE (shown when not authenticated)
          ============================================ -->
     <div id="login-page" class="hidden min-h-screen flex items-center justify-center bg-gray-100 py-12 px-4 sm:px-6 lg:px-8">
+        <button id="theme-toggle-login-btn" type="button" onclick="toggleTheme()" class="fixed top-4 left-4 z-50 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur transition shadow-lg" title="تبديل الوضع الداكن / الفاتح" aria-label="تبديل الوضع الداكن والفاتح">
+            <i class="fa-solid fa-moon theme-icon-moon text-lg"></i>
+            <i class="fa-solid fa-sun theme-icon-sun text-lg hidden"></i>
+        </button>
         <div class="max-w-md w-full space-y-8">
             <div>
                 <div class="mx-auto flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 mb-4">
@@ -372,8 +376,8 @@
 
                         <div class="flex items-center gap-3 ml-4">
                             <button id="theme-toggle-btn" type="button" onclick="toggleTheme()" class="p-2 text-gray-600 hover:bg-amber-50 hover:text-amber-600 rounded-lg transition" title="تبديل الوضع الداكن / الفاتح" aria-label="تبديل الوضع الداكن والفاتح">
-                                <i id="theme-icon-moon" class="fa-solid fa-moon text-lg"></i>
-                                <i id="theme-icon-sun" class="fa-solid fa-sun text-lg hidden"></i>
+                                <i id="theme-icon-moon" class="fa-solid fa-moon theme-icon-moon text-lg"></i>
+                                <i id="theme-icon-sun" class="fa-solid fa-sun theme-icon-sun text-lg hidden"></i>
                             </button>
                             <div id="platform-bell-wrap" data-platform-owner style="display:none" class="relative">
                                 <button id="platform-bell" onclick="togglePlatNotifications(event)" aria-haspopup="true" aria-expanded="false" class="relative p-2 text-gray-600 hover:bg-amber-50 rounded-lg transition" title="تنبيهات المنصة — تسجيلات واشتراكات">
@@ -2110,10 +2114,8 @@
 
         function _syncThemeIcon() {
             const dark = document.documentElement.classList.contains('dark');
-            const moon = document.getElementById('theme-icon-moon');
-            const sun = document.getElementById('theme-icon-sun');
-            if (moon) moon.classList.toggle('hidden', dark);
-            if (sun) sun.classList.toggle('hidden', !dark);
+            document.querySelectorAll('.theme-icon-moon').forEach(el => el.classList.toggle('hidden', dark));
+            document.querySelectorAll('.theme-icon-sun').forEach(el => el.classList.toggle('hidden', !dark));
         }
 
         function _applyChartTheme() {
