@@ -2693,7 +2693,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.43'
+        'version': '3.4.44'
     })
 
 # ============================================================
@@ -5172,6 +5172,162 @@ def trial_balance(current_user):
     return jsonify({'from': from_date, 'to': to_date, 'trial_balance': out,
                     'total_debit': round(total_debit, 2), 'total_credit': round(total_credit, 2),
                     'balanced': abs(total_debit - total_credit) <= 0.01})
+
+@app.route('/api/admin/cleanup-test-data', methods=['POST'])
+@require_roles('admin')
+def cleanup_test_data(current_user):
+    """Owner-authorized cleanup (Tour 25 decision): archive every row it
+    deletes into test_data_archive (JSON + timestamp), then delete TEST tour
+    records and their GL journals. dry_run=true reports scope only."""
+    data = request.json or {}
+    dry_run = bool(data.get('dry_run'))
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+
+    def _is_test(v):
+        return isinstance(v, str) and v.strip().upper().startswith('TEST')
+
+    def _all(table):
+        cursor.execute(f"SELECT * FROM {table}")
+        return dict_fetchall(cursor, db_type)
+
+    def _all_opt(table):
+        try:
+            return _all(table)
+        except Exception:
+            conn.rollback()
+            return []
+
+    def _ids(rows, fields):
+        return [r['id'] for r in rows if any(_is_test(r.get(f)) for f in fields)]
+
+    def _uncertain(table, rows, fields):
+        out = []
+        for r in rows:
+            vals = [str(r.get(f) or '') for f in fields]
+            if any('TEST' in v.upper() for v in vals) and not any(_is_test(r.get(f)) for f in fields):
+                out.append({'table': table, 'id': r.get('id'), 'label': ' / '.join(v for v in vals if v)[:120]})
+        return out
+
+    counts = {}
+    try:
+        items = _all('items'); item_ids = _ids(items, ('sku', 'name_ar', 'name_en'))
+        recipes = _all('recipes'); recipe_ids = _ids(recipes, ('code', 'name_ar', 'name_en'))
+        assets = _all('assets'); asset_ids = _ids(assets, ('asset_code', 'name_ar'))
+        units = _all('accommodation_units'); unit_ids = _ids(units, ('code', 'name_ar'))
+        customers = _all('customers'); customer_ids = _ids(customers, ('code', 'name_ar', 'name_en'))
+        customer_names = {r.get('name_ar') for r in customers if r.get('id') in customer_ids}
+        custody = _all('staff_custody')
+        custody_ids = [r['id'] for r in custody if _is_test(r.get('employee_name')) or r.get('asset_id') in asset_ids]
+        petty = _all('petty_cash_expenses'); petty_ids = _ids(petty, ('employee_name', 'description'))
+        cost_entries = _all('cost_entries'); cost_entry_ids = _ids(cost_entries, ('description',))
+        boms = _all_opt('production_boms'); bom_ids = _ids(boms, ('code', 'name_ar'))
+        work_orders_all = _all('work_orders')
+        work_order_ids = [r['id'] for r in work_orders_all
+                          if any(_is_test(r.get(f)) for f in ('wo_number', 'product_name_ar', 'product_sku')) or r.get('bom_id') in bom_ids]
+        sale_items = _all('pos_sale_items')
+        sale_ids = sorted({r['sale_id'] for r in sale_items if r.get('item_id') in item_ids or r.get('recipe_id') in recipe_ids})
+        sales_all = _all('pos_sales')
+        sale_ids += [r['id'] for r in sales_all if (_is_test(r.get('sale_number')) or r.get('customer_id') in customer_ids) and r['id'] not in sale_ids]
+        spoilage = _all('spoilage_log')
+        spoilage_ids = [r['id'] for r in spoilage if r.get('item_id') in item_ids or _is_test(r.get('reason'))]
+        movements = _all('inventory_movements')
+        movement_ids = [r['id'] for r in movements if r.get('item_id') in item_ids]
+        layers = _all_opt('inventory_layers')
+        occupancy = _all('occupancy_records'); occupancy_ids = [r['id'] for r in occupancy if r.get('unit_id') in unit_ids]
+        maintenance = _all('maintenance_orders'); maintenance_ids = [r['id'] for r in maintenance if r.get('asset_id') in asset_ids]
+        grn_items = _all_opt('grn_items'); grn_ids = sorted({r['grn_id'] for r in grn_items if r.get('item_id') in item_ids and r.get('grn_id') is not None})
+        pr_items_all = _all_opt('pr_items')
+        pr_ids = sorted({r['pr_id'] for r in pr_items_all if r.get('item_id') in item_ids and r.get('pr_id') is not None})
+        prs_all = _all_opt('purchase_requisitions')
+        pr_ids += [r['id'] for r in prs_all if _is_test(r.get('pr_number')) and r['id'] not in pr_ids]
+        deposits = _all_opt('customer_deposits')
+        deposit_ids = [r['id'] for r in deposits if r.get('customer_name') in customer_names]
+        goods_all = _all_opt('goods_receipts')
+        pr_approvals_all = _all_opt('pr_approvals')
+        bom_items_all = _all_opt('production_bom_items')
+        journal_lines_all = _all('journal_lines')
+        ing_all = _all('recipe_ingredients')
+        journals = _all('journal_entries')
+        _ref_map = {'pos_sale': sale_ids, 'pos_cogs': sale_ids, 'spoilage': spoilage_ids, 'petty_cash': petty_ids,
+                    'asset_purchase': asset_ids, 'depreciation': asset_ids, 'inventory_movement': movement_ids,
+                    'goods_receipt': grn_ids}
+        journal_ids = [r['id'] for r in journals
+                       if _is_test(r.get('description')) or r.get('reference_id') in _ref_map.get(r.get('reference_type'), [])]
+        uncertain = []
+        uncertain += _uncertain('items', items, ('sku', 'name_ar', 'name_en'))
+        uncertain += _uncertain('recipes', recipes, ('code', 'name_ar', 'name_en'))
+        uncertain += _uncertain('assets', assets, ('asset_code', 'name_ar'))
+        uncertain += _uncertain('accommodation_units', units, ('code', 'name_ar'))
+        uncertain += _uncertain('customers', customers, ('code', 'name_ar', 'name_en'))
+
+        if not dry_run:
+            if db_type == 'postgres':
+                cursor.execute("CREATE TABLE IF NOT EXISTS test_data_archive (id SERIAL PRIMARY KEY, source_table VARCHAR(100) NOT NULL, row_json TEXT NOT NULL, archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            else:
+                cursor.execute("CREATE TABLE IF NOT EXISTS test_data_archive (id INTEGER PRIMARY KEY AUTOINCREMENT, source_table TEXT NOT NULL, row_json TEXT NOT NULL, archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+
+        def _purge(label, rows, sql, params_list):
+            counts[label] = len(rows)
+            if dry_run or not rows:
+                return
+            for _r in rows:
+                cursor.execute(f"INSERT INTO test_data_archive (source_table, row_json) VALUES ({p},{p})", (label, json.dumps(_r, default=str)))
+            for _pr in params_list:
+                cursor.execute(sql, _pr)
+            print(f"cleanup-test-data [{label}]: {len(rows)} row(s) archived and deleted")
+
+        def _by_ids(rows, ids):
+            idset = set(ids)
+            return [r for r in rows if r.get('id') in idset]
+
+        journal_lines = [r for r in journal_lines_all if r.get('journal_id') in set(journal_ids)]
+        _purge('journal_lines', journal_lines, f"DELETE FROM journal_lines WHERE journal_id = {p}", [(j,) for j in journal_ids])
+        _purge('journal_entries', _by_ids(journals, journal_ids), f"DELETE FROM journal_entries WHERE id = {p}", [(i,) for i in journal_ids])
+        _purge('pos_sale_items', [r for r in sale_items if r.get('sale_id') in set(sale_ids)], f"DELETE FROM pos_sale_items WHERE sale_id = {p}", [(i,) for i in sale_ids])
+        _purge('pos_sales', _by_ids(sales_all, sale_ids), f"DELETE FROM pos_sales WHERE id = {p}", [(i,) for i in sale_ids])
+        _purge('spoilage_log', _by_ids(spoilage, spoilage_ids), f"DELETE FROM spoilage_log WHERE id = {p}", [(i,) for i in spoilage_ids])
+        _purge('inventory_layers', [r for r in layers if r.get('item_id') in set(item_ids)], f"DELETE FROM inventory_layers WHERE item_id = {p}", [(i,) for i in item_ids])
+        _purge('inventory_movements', _by_ids(movements, movement_ids), f"DELETE FROM inventory_movements WHERE id = {p}", [(i,) for i in movement_ids])
+        _purge('grn_items', [r for r in grn_items if r.get('item_id') in set(item_ids)], f"DELETE FROM grn_items WHERE item_id = {p}", [(i,) for i in item_ids])
+        _purge('goods_receipts', _by_ids(goods_all, grn_ids), f"DELETE FROM goods_receipts WHERE id = {p}", [(i,) for i in grn_ids])
+        _purge('pr_items', [r for r in pr_items_all if r.get('item_id') in set(item_ids) or r.get('pr_id') in set(pr_ids)], f"DELETE FROM pr_items WHERE id = {p}", [(r['id'],) for r in pr_items_all if r.get('item_id') in set(item_ids) or r.get('pr_id') in set(pr_ids)])
+        _purge('pr_approvals', [r for r in pr_approvals_all if r.get('pr_id') in set(pr_ids)], f"DELETE FROM pr_approvals WHERE pr_id = {p}", [(i,) for i in pr_ids])
+        _purge('purchase_requisitions', _by_ids(prs_all, pr_ids), f"DELETE FROM purchase_requisitions WHERE id = {p}", [(i,) for i in pr_ids])
+        ing_recipe_rows = [r for r in ing_all if r.get('recipe_id') in set(recipe_ids)]
+        ing_sub_rows = [r for r in ing_all if r.get('recipe_id') not in set(recipe_ids) and r.get('sub_recipe_id') in set(recipe_ids)]
+        _purge('recipe_ingredients', ing_recipe_rows, f"DELETE FROM recipe_ingredients WHERE recipe_id = {p}", [(i,) for i in recipe_ids])
+        _purge('recipe_ingredients_sub', ing_sub_rows, f"DELETE FROM recipe_ingredients WHERE sub_recipe_id = {p}", [(i,) for i in recipe_ids])
+        _purge('recipes', _by_ids(recipes, recipe_ids), f"DELETE FROM recipes WHERE id = {p}", [(i,) for i in recipe_ids])
+        _purge('work_orders', _by_ids(work_orders_all, work_order_ids), f"DELETE FROM work_orders WHERE id = {p}", [(i,) for i in work_order_ids])
+        _purge('production_bom_items', [r for r in bom_items_all if r.get('bom_id') in set(bom_ids)], f"DELETE FROM production_bom_items WHERE bom_id = {p}", [(i,) for i in bom_ids])
+        _purge('production_boms', _by_ids(boms, bom_ids), f"DELETE FROM production_boms WHERE id = {p}", [(i,) for i in bom_ids])
+        _purge('occupancy_records', _by_ids(occupancy, occupancy_ids), f"DELETE FROM occupancy_records WHERE id = {p}", [(i,) for i in occupancy_ids])
+        _purge('accommodation_units', _by_ids(units, unit_ids), f"DELETE FROM accommodation_units WHERE id = {p}", [(i,) for i in unit_ids])
+        _purge('staff_custody', _by_ids(custody, custody_ids), f"DELETE FROM staff_custody WHERE id = {p}", [(i,) for i in custody_ids])
+        _purge('petty_cash_expenses', _by_ids(petty, petty_ids), f"DELETE FROM petty_cash_expenses WHERE id = {p}", [(i,) for i in petty_ids])
+        _purge('cost_entries', _by_ids(cost_entries, cost_entry_ids), f"DELETE FROM cost_entries WHERE id = {p}", [(i,) for i in cost_entry_ids])
+        _purge('maintenance_orders', _by_ids(maintenance, maintenance_ids), f"DELETE FROM maintenance_orders WHERE id = {p}", [(i,) for i in maintenance_ids])
+        _purge('assets', _by_ids(assets, asset_ids), f"DELETE FROM assets WHERE id = {p}", [(i,) for i in asset_ids])
+        _purge('customer_deposits', _by_ids(deposits, deposit_ids), f"DELETE FROM customer_deposits WHERE id = {p}", [(i,) for i in deposit_ids])
+        _purge('customers', _by_ids(customers, customer_ids), f"DELETE FROM customers WHERE id = {p}", [(i,) for i in customer_ids])
+        _purge('items', _by_ids(items, item_ids), f"DELETE FROM items WHERE id = {p}", [(i,) for i in item_ids])
+
+        cursor.execute("SELECT COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c FROM journal_lines")
+        _gltot = dict_fetchone(cursor, db_type) or {}
+        _gl_d = float(_gltot.get('d') or 0); _gl_c = float(_gltot.get('c') or 0)
+        archived_total = sum(counts.values())
+        print(f"cleanup-test-data {'(dry run)' if dry_run else 'done'}: archived={archived_total} counts={counts} gl_debit={_gl_d} gl_credit={_gl_c}")
+        if dry_run:
+            conn.rollback()
+        else:
+            conn.commit()
+        cursor.close()
+        return jsonify({'success': True, 'dry_run': dry_run, 'counts': counts, 'archived_total': archived_total,
+                        'uncertain': uncertain,
+                        'gl': {'total_debit': round(_gl_d, 2), 'total_credit': round(_gl_c, 2), 'balanced': abs(_gl_d - _gl_c) <= 0.01}})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
 
 @app.route('/api/reports/balance-sheet', methods=['GET'])
 @token_required

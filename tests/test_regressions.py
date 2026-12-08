@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v29" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v30" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,8 +824,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.43<" in _fe_src and "<!-- Z Cust Man ERP v3.4.43 -->" in _fe_src and "'version': '3.4.43'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v29" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.44<" in _fe_src and "<!-- Z Cust Man ERP v3.4.44 -->" in _fe_src and "'version': '3.4.44'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v30" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -908,6 +908,27 @@ _r = c.post("/api/inventory/movements", json={"movement_type": "in", "quantity":
 check("movement without item rejected in Arabic", _r.status_code == 400 and "اختر الصنف" in (_r.get_json() or {}).get("message", "")
       and "Item None not found" not in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 check("record_movement item errors are Arabic at the source", "Item {item_id} not found" not in src and "اختر الصنف أولًا — لم يتم تحديد صنف" in src)
+
+# --- Owner-authorized test-data cleanup: dry run reports, real run archives + deletes TEST only ---
+_cln_item = c.post("/api/items", json={"sku": "TEST-CLN-1", "name_ar": "صنف تنظيف", "type": "product", "uom": "piece",
+                                       "standard_cost": 5, "current_cost": 5, "current_stock": 0}, headers=Hadmin).get_json()
+_cln_id = _cln_item.get("id") or _cln_item.get("item_id")
+_r = c.post("/api/inventory/movements", json={"item_id": _cln_id, "movement_type": "in", "quantity": 2, "unit_cost": 5, "store_id": MAIN}, headers=Hadmin)
+check("cleanup fixture movement recorded", (_r.get_json() or {}).get("success") is True, _r.get_json())
+_r = c.post("/api/admin/cleanup-test-data", json={"dry_run": True}, headers=Hadmin)
+check("cleanup dry run reports TEST scope without deleting", (_r.get_json() or {}).get("success") is True and (_r.get_json() or {}).get("dry_run") is True
+      and ((_r.get_json() or {}).get("counts") or {}).get("items", 0) >= 1
+      and any(i.get("sku") == "TEST-CLN-1" for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])), (_r.status_code, (_r.get_json() or {}).get("counts")))
+_r = c.post("/api/admin/cleanup-test-data", json={}, headers=Hadmin)
+_cl = _r.get_json() or {}
+check("cleanup archives and deletes TEST item + movement + GL", _cl.get("success") is True and _cl.get("archived_total", 0) >= 1
+      and not any(i.get("sku") == "TEST-CLN-1" for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])), (_r.status_code, _cl.get("counts")))
+check("cleanup keeps GL balanced and real items intact", _cl.get("gl", {}).get("balanced") is True
+      and any(i.get("sku") == "RG-STOCK1" for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])), _cl.get("gl"))
+_conn = sqlite3.connect(_db_file); _arch = _conn.execute("SELECT COUNT(*) FROM test_data_archive").fetchone()[0]; _conn.close()
+check("cleanup archive rows persisted", _arch >= 1 and _arch == _cl.get("archived_total"), (_arch, _cl.get("archived_total")))
+_r = c.post("/api/admin/cleanup-test-data", json={"dry_run": True}, headers=Hadmin)
+check("second cleanup dry run finds no TEST items", ((_r.get_json() or {}).get("counts") or {}).get("items", 0) == 0, (_r.status_code, (_r.get_json() or {}).get("counts")))
 
 print()
 if fails:
