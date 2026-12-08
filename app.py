@@ -792,9 +792,20 @@ def post_journal(cursor, db_type, company_id, created_by, entry_date, descriptio
     return journal_id
 
 def safe_post_journal(cursor, db_type, company_id, created_by, entry_date, description, reference_type, reference_id, lines):
-    """Auto-posting that never breaks the parent document: rolls back to a savepoint on failure."""
+    """Auto-posting that never breaks the parent document: rolls back to a savepoint on failure.
+    Idempotent per (company, reference_type, reference_id): a retry/backfill of the
+    same document returns the already-posted journal instead of double-posting."""
     try:
         cursor.execute("SAVEPOINT auto_journal")
+        if reference_id is not None:
+            _p = _ph(db_type)
+            cursor.execute(f"SELECT id FROM journal_entries WHERE company_id = {_p} AND reference_type = {_p} AND reference_id = {_p} ORDER BY id LIMIT 1",
+                           (company_id, reference_type, reference_id))
+            _existing = cursor.fetchone()
+            if _existing:
+                _eid = _existing['id'] if isinstance(_existing, dict) else _existing[0]
+                cursor.execute("RELEASE SAVEPOINT auto_journal")
+                return _eid
         jid = post_journal(cursor, db_type, company_id, created_by, entry_date, description, reference_type, reference_id, lines)
         cursor.execute("RELEASE SAVEPOINT auto_journal")
         return jid
@@ -2044,7 +2055,8 @@ def add_inventory_movement(current_user):
     cursor = conn.cursor()
     
     try:
-        if is_period_closed(cursor, db_type, data.get('movement_date') or datetime.date.today().isoformat()):
+        _mv_date = str(data.get('movement_date') or _today_riyadh().isoformat())[:10]
+        if is_period_closed(cursor, db_type, _mv_date):
             cursor.close()
             return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
         _pre_item = get_item_cost_row(cursor, db_type, item_id) or {}
@@ -2054,16 +2066,16 @@ def add_inventory_movement(current_user):
         if db_type == 'postgres':
             cursor.execute("""
                 INSERT INTO inventory_movements
-                (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-            """, (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
+                (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            """, (item_id, movement_type, _mv_date, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
             movement_id = cursor.fetchone()['id']
         else:
             cursor.execute("""
                 INSERT INTO inventory_movements
-                (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
+                (item_id, movement_type, movement_date, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (item_id, movement_type, _mv_date, quantity, unit_cost, total_cost, reference_type, reference_id, notes, data.get('store_id'), data.get('cost_center_id'), data.get('batch_no'), data.get('expiry_date'), current_user['company_id']))
             movement_id = cursor.lastrowid
         
         # Update item stock
@@ -2091,6 +2103,25 @@ def add_inventory_movement(current_user):
             cursor.execute(f"UPDATE items SET current_cost = {_p} WHERE id = {_p}", (_new_cost, item_id))
             cursor.execute(f"UPDATE inventory_movements SET unit_cost = {_p}, total_cost = {_p} WHERE id = {_p}",
                            (_new_cost, quantity * _new_cost, movement_id))
+
+        # GL follow-through (v3.4.31): manual movements must keep GL 1310 tied
+        # to the physical stock value — receipts accrue AP (2110), issues and
+        # negative adjustments are expensed (5130 at current average cost).
+        _mv_delta = stock_change
+        if _mv_delta > 0:
+            _mv_amount = round(abs(_mv_delta) * float(unit_cost or 0), 2)
+            if _mv_amount > 0.005:
+                safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _mv_date,
+                                  f"Manual inventory {movement_type} #{movement_id}", 'inventory_movement', movement_id,
+                                  [{'account_code': '1310', 'debit': _mv_amount, 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                                   {'account_code': '2110', 'debit': 0, 'credit': _mv_amount}])
+        elif _mv_delta < 0:
+            _mv_amount = round(abs(_mv_delta) * _pre_cost, 2)
+            if _mv_amount > 0.005:
+                safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _mv_date,
+                                  f"Manual inventory {movement_type} #{movement_id}", 'inventory_movement', movement_id,
+                                  [{'account_code': '5130', 'debit': _mv_amount, 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                                   {'account_code': '1310', 'debit': 0, 'credit': _mv_amount}])
 
         audit_insert(cursor, db_type, current_user, 'inventory_' + str(movement_type), 'inventory_movement', movement_id, None, data)
         conn.commit()
@@ -2672,7 +2703,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.30'
+        'version': '3.4.31'
     })
 
 # ============================================================
@@ -2972,6 +3003,18 @@ def get_spoilage(current_user):
 def add_spoilage(current_user):
     data = request.json or {}
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
+    _idem_reserved = False
+    if _idem_key:
+        try:
+            _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'spoilage')
+        except Exception:
+            conn.rollback(); _found, _eid = False, None
+        if _found:
+            cursor.close()
+            if _eid:
+                return jsonify({'success': True, 'id': _eid, 'duplicate': True})
+            return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الهالك الآن — انتظر إتمام العملية'}), 409
     try:
         item = get_item_cost_row(cursor, db_type, data.get('item_id'))
         if not item:
@@ -2979,6 +3022,22 @@ def add_spoilage(current_user):
         qty = float(data.get('quantity', 0))
         unit_cost = float(item.get('current_cost') or 0)
         _entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())[:10]
+        if _idem_key:
+            try:
+                cursor.execute(f"INSERT INTO idempotency_keys (company_id,idem_key,entity_type,entity_id) VALUES ({p},{p},'spoilage',NULL)", (current_user['company_id'], _idem_key))
+                _idem_reserved = True
+            except Exception:
+                conn.rollback()
+                try:
+                    _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'spoilage')
+                except Exception:
+                    _found, _eid = False, None
+                if _found:
+                    cursor.close()
+                    if _eid:
+                        return jsonify({'success': True, 'id': _eid, 'duplicate': True})
+                    return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الهالك الآن — انتظر إتمام العملية'}), 409
+                _idem_reserved = False
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
                            (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
@@ -2987,6 +3046,8 @@ def add_spoilage(current_user):
             cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
                            (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
             new_id = cursor.lastrowid
+        if _idem_reserved:
+            cursor.execute(f"UPDATE idempotency_keys SET entity_id = {p} WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'spoilage'", (new_id, current_user['company_id'], _idem_key))
         if qty > 0:
             record_movement(cursor, db_type, current_user['company_id'], data['item_id'], 'out', qty, unit_cost,
                             store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
@@ -3266,6 +3327,21 @@ def add_goods_receipt(current_user):
     data = request.json or {}
     receipt_date = data.get('receipt_date') or datetime.date.today().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
+    _idem_reserved = False
+    if _idem_key:
+        try:
+            _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'goods_receipt')
+        except Exception:
+            conn.rollback(); _found, _eid = False, None
+        if _found:
+            if _eid:
+                cursor.execute(f"SELECT grn_number FROM goods_receipts WHERE id = {p} AND company_id = {p} LIMIT 1", (_eid, current_user['company_id']))
+                _grow = dict_fetchone(cursor, db_type) or {}
+                cursor.close()
+                return jsonify({'success': True, 'id': _eid, 'grn_number': _grow.get('grn_number'), 'duplicate': True, 'price_variance_warnings': []})
+            cursor.close()
+            return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الاستلام الآن — انتظر إتمام العملية'}), 409
     if is_period_closed(cursor, db_type, receipt_date):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
@@ -3304,6 +3380,25 @@ def add_goods_receipt(current_user):
                 'store_id': line.get('store_id') or data.get('store_id'),
                 'vat_rate': line_rate, 'treatment': line_treatment,
             })
+        if _idem_key:
+            try:
+                cursor.execute(f"INSERT INTO idempotency_keys (company_id,idem_key,entity_type,entity_id) VALUES ({p},{p},'goods_receipt',NULL)", (current_user['company_id'], _idem_key))
+                _idem_reserved = True
+            except Exception:
+                conn.rollback()
+                try:
+                    _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'goods_receipt')
+                except Exception:
+                    _found, _eid = False, None
+                if _found and _eid:
+                    cursor.execute(f"SELECT grn_number FROM goods_receipts WHERE id = {p} AND company_id = {p} LIMIT 1", (_eid, current_user['company_id']))
+                    _grow = dict_fetchone(cursor, db_type) or {}
+                    cursor.close()
+                    return jsonify({'success': True, 'id': _eid, 'grn_number': _grow.get('grn_number'), 'duplicate': True, 'price_variance_warnings': []})
+                if _found:
+                    cursor.close()
+                    return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الاستلام الآن — انتظر إتمام العملية'}), 409
+                _idem_reserved = False
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,vat_treatment,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
                            (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, _header_treatment, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
@@ -3312,6 +3407,8 @@ def add_goods_receipt(current_user):
             cursor.execute(f"INSERT INTO goods_receipts (grn_number,supplier_name,pr_id,store_id,currency,exchange_rate,vat_rate,vat_treatment,status,notes,company_id,receipt_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (grn_number, data.get('supplier_name',''), data.get('pr_id'), data.get('store_id'), (data.get('currency') or get_default_currency(current_user['company_id'])), float(data.get('exchange_rate',1) or 1), vat_rate, _header_treatment, 'received', data.get('notes',''), current_user['company_id'], receipt_date))
             grn_id = cursor.lastrowid
+        if _idem_reserved:
+            cursor.execute(f"UPDATE idempotency_keys SET entity_id = {p} WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'goods_receipt'", (grn_id, current_user['company_id'], _idem_key))
         for plan in plans:
             item = plan['item']
             cursor.execute(f"INSERT INTO grn_items (grn_id,item_id,quantity_purchase,unit_cost_purchase,quantity_issue,unit_cost_issue,batch_no,expiry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
@@ -3392,6 +3489,17 @@ def _pos_idem_existing(cursor, db_type, company_id, idem_key):
     if not sale_id:
         return 409, {'success': False, 'message': 'جارٍ تنفيذ نفس البيع الآن — انتظر إتمام العملية وحدّث المبيعات'}
     return _pos_duplicate_response(cursor, db_type, company_id, sale_id)
+
+def _doc_idem_lookup(cursor, db_type, company_id, idem_key, entity_type):
+    """(found, entity_id) for a document idempotency key; found with a null
+    entity means the same document is currently being created."""
+    p = _ph(db_type)
+    cursor.execute(f"SELECT entity_id FROM idempotency_keys WHERE company_id = {p} AND idem_key = {p} AND entity_type = {p} LIMIT 1",
+                   (company_id, idem_key, entity_type))
+    row = dict_fetchone(cursor, db_type)
+    if not row:
+        return False, None
+    return True, row.get('entity_id')
 
 _POS_FP_WINDOW_SECONDS = 15
 
@@ -6290,11 +6398,23 @@ def payables_report(current_user):
     purchases = {r['supplier_name'] or '': float(r['purchases'] or 0) for r in dict_fetchall(cursor, db_type)}
     cursor.execute(f"SELECT supplier_name, COALESCE(SUM(amount),0) AS paid FROM supplier_payments WHERE company_id = {p} GROUP BY supplier_name", (current_user['company_id'],))
     paid = {r['supplier_name'] or '': float(r['paid'] or 0) for r in dict_fetchall(cursor, db_type)}
+    # Reconcile to GL 2110: non-GRN accruals (e.g. manual inventory receipts)
+    # are shown as an explicit adjustments row so the report always ties.
+    cursor.execute(f"""SELECT COALESCE(SUM(jl.credit),0) - COALESCE(SUM(jl.debit),0) AS bal
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
+        JOIN chart_of_accounts a ON a.id = jl.account_id
+        WHERE je.company_id = {p} AND a.code = '2110'""", (current_user['company_id'],))
+    _gl_ap = float((dict_fetchone(cursor, db_type) or {}).get('bal') or 0)
     cursor.close()
     keys = set(purchases) | set(paid)
     rows = [{'supplier': k, 'purchases_gross': round(purchases.get(k, 0), 2), 'paid': round(paid.get(k, 0), 2),
              'outstanding': round(purchases.get(k, 0) - paid.get(k, 0), 2)} for k in sorted(keys)]
-    return jsonify({'payables': rows, 'total_outstanding': round(sum(r['outstanding'] for r in rows), 2)})
+    _report_total = round(sum(r['outstanding'] for r in rows), 2)
+    _residual = round(_gl_ap - _report_total, 2)
+    if abs(_residual) > 0.005:
+        rows.append({'supplier': 'تسويات أخرى (حركات مخزون يدوية)', 'purchases_gross': 0, 'paid': 0, 'outstanding': _residual})
+        _report_total = round(_gl_ap, 2)
+    return jsonify({'payables': rows, 'total_outstanding': _report_total, 'gl_2110_balance': round(_gl_ap, 2)})
 
 @app.route('/api/customer-deposits', methods=['GET'])
 @token_required

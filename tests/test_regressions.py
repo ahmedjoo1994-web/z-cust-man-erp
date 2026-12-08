@@ -438,7 +438,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v13" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v14" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -740,6 +740,49 @@ _mv_q = c.get("/api/inventory/movements?q=mv-page&per_page=200", headers=Hadmin)
 check("movements sku search filter (case-insensitive)", (_mv_q.get("total") or 0) >= 6, _mv_q.get("total"))
 _mv_clamp = c.get(f"/api/inventory/movements?item_id={_mv_item_id}&per_page=9999", headers=Hadmin).get_json() or {}
 check("movements per_page clamped to 200", _mv_clamp.get("per_page") == 200, _mv_clamp.get("per_page"))
+
+# --- v3.4.31 financial integrity: manual movements post GL, GRN/spoilage idempotent ---
+_gi = c.post("/api/items", json={"sku": "IDEM-GRN", "name_ar": "صنف تأكيد الاستلام", "type": "product", "uom": "piece",
+                                  "standard_cost": 50, "current_cost": 50, "current_stock": 0}, headers=Hadmin).get_json()
+_gi_id = _gi.get("id") or _gi.get("item_id")
+_grn_payload = {"supplier_name": "AUDIDEM", "store_id": MAIN, "vat_treatment": "exempt", "vat_rate": 0,
+                "idempotency_key": "rg-grn-idem-1",
+                "items": [{"item_id": _gi_id, "quantity_purchase": 2, "unit_cost_purchase": 50, "price_includes_vat": True, "vat_rate": 0}]}
+_r1 = c.post("/api/goods-receipts", json=_grn_payload, headers=H("storekeeper"))
+_j1 = _r1.get_json() or {}
+check("GRN first post ok", _r1.status_code == 200 and _j1.get("success") is True and bool(_j1.get("id")), (_r1.status_code, _j1))
+_r2 = c.post("/api/goods-receipts", json=_grn_payload, headers=H("storekeeper"))
+_j2 = _r2.get_json() or {}
+check("GRN retry with same key returns same document", _j2.get("success") is True and _j2.get("duplicate") is True and _j2.get("id") == _j1.get("id"), (_r2.status_code, _j2))
+_gi_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _gi_id), {})
+check("GRN retry does not double stock", float(_gi_now.get("current_stock") or 0) == 2, _gi_now.get("current_stock"))
+
+_sp_payload = {"item_id": _gi_id, "quantity": 1, "reason": "فحص تكرار", "store_id": MAIN, "idempotency_key": "rg-sp-idem-1"}
+_s1 = c.post("/api/spoilage", json=_sp_payload, headers=H("chef"))
+_sj1 = _s1.get_json() or {}
+_s2 = c.post("/api/spoilage", json=_sp_payload, headers=H("chef"))
+_sj2 = _s2.get_json() or {}
+check("spoilage retry with same key returns same document", _sj1.get("success") is True and _sj2.get("duplicate") is True and _sj2.get("id") == _sj1.get("id"), (_sj1, _sj2))
+_gi_now = next((i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", []) if i.get("id") == _gi_id), {})
+check("spoilage retry does not double-decrement stock", float(_gi_now.get("current_stock") or 0) == 1, _gi_now.get("current_stock"))
+
+_tb_b, _ = tb_by_code()
+_inv_b = float(c.get("/api/reports/inventory-value", headers=Hadmin).get_json().get("total_value") or 0)
+_gl_b = float(_tb_b["1310"]["balance_debit"]) - float(_tb_b["1310"]["balance_credit"])
+_r = c.post("/api/inventory/movements", json={"item_id": _gi_id, "movement_type": "in", "quantity": 2, "unit_cost": 50, "store_id": MAIN}, headers=Hadmin)
+check("manual movement IN recorded", (_r.get_json() or {}).get("success") is True, _r.get_json())
+_tb_a, _ = tb_by_code()
+_inv_a = float(c.get("/api/reports/inventory-value", headers=Hadmin).get_json().get("total_value") or 0)
+_gl_a = float(_tb_a["1310"]["balance_debit"]) - float(_tb_a["1310"]["balance_credit"])
+check("manual IN posts GL1310 tied to stock value (+100)", abs((_gl_a - _gl_b) - 100) < 0.01 and abs((_inv_a - _inv_b) - 100) < 0.01, (_gl_a - _gl_b, _inv_a - _inv_b))
+check("manual IN counterpart is AP 2110 (+100 credit)", abs((float(_tb_a["2110"]["balance_credit"]) - float(_tb_a["2110"]["balance_debit"])) - (float(_tb_b["2110"]["balance_credit"]) - float(_tb_b["2110"]["balance_debit"])) - 100) < 0.01)
+_r = c.post("/api/inventory/movements", json={"item_id": _gi_id, "movement_type": "out", "quantity": 1, "unit_cost": 50, "store_id": MAIN, "cost_center_id": centers["BAZAAR"]["id"]}, headers=Hadmin)
+check("manual movement OUT recorded", (_r.get_json() or {}).get("success") is True, _r.get_json())
+_tb_c, _ = tb_by_code()
+_inv_c = float(c.get("/api/reports/inventory-value", headers=Hadmin).get_json().get("total_value") or 0)
+_gl_c = float(_tb_c["1310"]["balance_debit"]) - float(_tb_c["1310"]["balance_credit"])
+check("manual OUT posts GL1310 tied to stock value (-50)", abs((_gl_c - _gl_a) + 50) < 0.01 and abs((_inv_c - _inv_a) + 50) < 0.01, (_gl_c - _gl_a, _inv_c - _inv_a))
+check("manual OUT expensed via 5130 (+50)", abs((float(_tb_c["5130"]["balance_debit"]) - float(_tb_c["5130"]["balance_credit"])) - (float(_tb_a["5130"]["balance_debit"]) - float(_tb_a["5130"]["balance_credit"])) - 50) < 0.01)
 
 print()
 if fails:

@@ -3290,7 +3290,10 @@
 
         document.getElementById('grn-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const res = await fetchAPI('/goods-receipts', { method: 'POST', body: JSON.stringify({
+            const _form = e.currentTarget;
+            const _btn = _form.querySelector('button[type="submit"]');
+            if (_form.dataset.submitting === '1') return;
+            const _payload = {
                 supplier_name: document.getElementById('grn-supplier').value,
                 store_id: document.getElementById('grn-store').value ? parseInt(document.getElementById('grn-store').value) : null,
                 vat_treatment: document.getElementById('grn-treatment')?.value || 'inclusive',
@@ -3299,11 +3302,34 @@
                           unit_cost_purchase: parseFloat(document.getElementById('grn-cost').value || 0),
                           price_includes_vat: document.getElementById('grn-treatment')?.value !== 'exclusive',
                           vat_rate: document.getElementById('grn-treatment')?.value === 'exempt' ? 0 : parseFloat(document.getElementById('grn-vat')?.value || 0),
-                          batch_no: document.getElementById('grn-batch').value, expiry_date: document.getElementById('grn-expiry').value || null }] }) });
-            const w = res.price_variance_warnings || [];
-            document.getElementById('grn-warnings').innerHTML = w.length ? 'تنبيه انحراف سعر مورد: ' + w.map(x => `${x.item_name} +${x.variance_pct}%`).join('، ') : '';
-            showToast(res.success ? 'تم تسجيل الاستلام' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            loadMeta();
+                          batch_no: document.getElementById('grn-batch').value, expiry_date: document.getElementById('grn-expiry').value || null }] };
+            const _payloadKey = JSON.stringify(_payload);
+            let _pend = window._grnPending;
+            if (!_pend || _pend.payloadKey !== _payloadKey || (_pend.expiresAt && Date.now() > _pend.expiresAt)) {
+                const _generatedKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                    ? window.crypto.randomUUID()
+                    : `grn-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+                _pend = { key: _generatedKey, payloadKey: _payloadKey, expiresAt: 0 };
+                window._grnPending = _pend;
+            }
+            _payload.idempotency_key = _pend.key;
+            const _origBtn = _btn ? _btn.innerHTML : '';
+            _form.dataset.submitting = '1';
+            if (_btn) { _btn.disabled = true; _btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-2"></i>جاري تسجيل الاستلام...'; }
+            try {
+                const res = await fetchAPI('/goods-receipts', { method: 'POST', body: JSON.stringify(_payload) });
+                if (res.success) { _pend.expiresAt = Date.now() + 30000; } else { window._grnPending = null; }
+                const w = res.price_variance_warnings || [];
+                document.getElementById('grn-warnings').innerHTML = w.length ? 'تنبيه انحراف سعر مورد: ' + w.map(x => `${x.item_name} +${x.variance_pct}%`).join('، ') : '';
+                showToast(res.success ? (res.duplicate ? 'تم تسجيل هذا الاستلام بالفعل — لم يتم تكراره' : 'تم تسجيل الاستلام') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+                loadMeta();
+            } catch (err) {
+                console.error(err);
+                showToast('تعذر إتمام الاتصال بالخادم — تحقق من الاستلامات قبل الضغط مرة أخرى', 'danger');
+            } finally {
+                _form.dataset.submitting = '';
+                if (_btn) { _btn.disabled = false; _btn.innerHTML = _origBtn; }
+            }
         });
 
         document.getElementById('pos-form')?.addEventListener('submit', async (e) => {
@@ -3432,13 +3458,40 @@
 
         document.getElementById('sp-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const res = await fetchAPI('/spoilage', { method: 'POST', body: JSON.stringify({
+            const _form = e.currentTarget;
+            const _btn = _form.querySelector('button[type="submit"]');
+            if (_form.dataset.submitting === '1') return;
+            const _payload = {
                 item_id: parseInt(document.getElementById('sp-item').value), quantity: parseFloat(document.getElementById('sp-qty').value || 0),
                 reason: document.getElementById('sp-reason').value,
                 cost_center_id: document.getElementById('sp-center').value ? parseInt(document.getElementById('sp-center').value) : null,
-                store_id: document.getElementById('sp-store').value ? parseInt(document.getElementById('sp-store').value) : null }) });
-            showToast(res.success ? 'تم تسجيل الهالك (بانتظار الاعتماد)' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset(); loadControls(); loadMeta();
+                store_id: document.getElementById('sp-store').value ? parseInt(document.getElementById('sp-store').value) : null };
+            const _payloadKey = JSON.stringify(_payload);
+            let _pend = window._spPending;
+            if (!_pend || _pend.payloadKey !== _payloadKey || (_pend.expiresAt && Date.now() > _pend.expiresAt)) {
+                const _generatedKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                    ? window.crypto.randomUUID()
+                    : `sp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+                _pend = { key: _generatedKey, payloadKey: _payloadKey, expiresAt: 0 };
+                window._spPending = _pend;
+            }
+            _payload.idempotency_key = _pend.key;
+            const _origBtn = _btn ? _btn.innerHTML : '';
+            _form.dataset.submitting = '1';
+            if (_btn) { _btn.disabled = true; _btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin ml-2"></i>جاري التسجيل...'; }
+            try {
+                const res = await fetchAPI('/spoilage', { method: 'POST', body: JSON.stringify(_payload) });
+                if (res.success) { _pend.expiresAt = Date.now() + 30000; } else { window._spPending = null; }
+                showToast(res.success ? (res.duplicate ? 'تم تسجيل هذا الهالك بالفعل — لم يتم تكراره' : 'تم تسجيل الهالك (بانتظار الاعتماد)') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+                if (res.success) { e.target.reset(); }
+                loadControls(); loadMeta();
+            } catch (err) {
+                console.error(err);
+                showToast('تعذر إتمام الاتصال بالخادم — تحقق من الهالك قبل الضغط مرة أخرى', 'danger');
+            } finally {
+                _form.dataset.submitting = '';
+                if (_btn) { _btn.disabled = false; _btn.innerHTML = _origBtn; }
+            }
         });
 
         document.getElementById('cu-form')?.addEventListener('submit', async (e) => {
