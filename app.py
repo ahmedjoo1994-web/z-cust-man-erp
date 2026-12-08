@@ -8,6 +8,9 @@ import uuid
 import json
 import io
 import csv
+import math
+import re
+import calendar
 from functools import wraps
 from flask import Flask, request, jsonify, g, send_from_directory, send_file
 from flask_cors import CORS
@@ -34,14 +37,146 @@ class AppJSONProvider(DefaultJSONProvider):
 
 app.json = AppJSONProvider(app)
 
+
+def _safe_user_error(exc, fallback='تعذر إتمام العملية. راجع البيانات وحاول مرة أخرى.'):
+    """Return a useful user message without exposing database/internal details.
+
+    Technical details are scrubbed and logged server-side; application validation
+    messages (especially Arabic messages) are preserved.
+    """
+    raw = str(exc) or type(exc).__name__
+    raw_lower = raw.lower()
+    module = type(exc).__module__
+    type_name = type(exc).__name__
+    db_type = module.startswith(('sqlite3', 'psycopg2', 'psycopg', 'pg8000'))
+    db_names = {
+        'IntegrityError', 'UniqueViolation', 'ForeignKeyViolation', 'NotNullViolation',
+        'CheckViolation', 'DataError', 'UndefinedColumn', 'UndefinedTable', 'DatabaseError',
+        'OperationalError', 'ProgrammingError', 'InternalError', 'InFailedSqlTransaction',
+    }
+    scrubbed = re.sub(r'(?i)(password|api[_-]?key|token|secret)\s*[=:]\s*\S+', r'\1=***', raw)
+    try:
+        app.logger.error('Operation failed: %s', scrubbed[:1200])
+    except Exception:
+        pass
+
+    if isinstance(exc, KeyError):
+        field = str(exc.args[0]) if exc.args else ''
+        labels = {
+            'sku': 'رقم الصنف (SKU)', 'name_ar': 'الاسم', 'item_id': 'الصنف',
+            'quantity': 'الكمية', 'quantity_purchase': 'الكمية', 'recipe_id': 'الوصفة',
+            'cost_account_id': 'الحساب', 'amount': 'المبلغ', 'product_item_id': 'المنتج',
+            'component_item_id': 'المكوّن', 'bom_id': 'قائمة الإنتاج',
+        }
+        label = labels.get(field, 'حقل مطلوب')
+        return f'الحقل المطلوب مفقود: {label}.'
+
+    duplicate = ('duplicate key value violates unique constraint' in raw_lower
+                 or 'unique constraint failed' in raw_lower
+                 or type_name == 'UniqueViolation')
+    if duplicate:
+        if 'sku' in raw_lower:
+            return 'رقم الصنف (SKU) مستخدم بالفعل في هذه الشركة. اختر رقمًا آخر.'
+        if 'recipes' in raw_lower and 'code' in raw_lower:
+            return 'كود الوصفة مستخدم بالفعل. اختر كودًا آخر.'
+        if 'name' in raw_lower:
+            return 'هذا الاسم مستخدم بالفعل. اختر اسمًا آخر.'
+        return 'هذا السجل موجود بالفعل. راجع البيانات واختر قيمة أخرى.'
+
+    if ('violates foreign key constraint' in raw_lower or 'foreign key constraint failed' in raw_lower
+            or type_name == 'ForeignKeyViolation'):
+        return 'العملية مرتبطة بسجل غير موجود أو غير صحيح. تحقق من البيانات المختارة.'
+    if ('null value in column' in raw_lower or 'not null constraint failed' in raw_lower
+            or type_name == 'NotNullViolation'):
+        return 'هناك حقل مطلوب ناقص. أكمل البيانات وحاول مرة أخرى.'
+    if ('violates check constraint' in raw_lower or 'check constraint failed' in raw_lower
+            or type_name == 'CheckViolation'):
+        return 'بيانات غير مقبولة. تحقق من الكميات والقيم وحاول مرة أخرى.'
+    if 'current transaction is aborted' in raw_lower or type_name == 'InFailedSqlTransaction':
+        return fallback
+    if 'value too long' in raw_lower or 'string data, right truncation' in raw_lower:
+        return 'أحد الحقول أطول من المسموح. اختصر النص وحاول مرة أخرى.'
+
+    if db_type or type_name in db_names or 'postgres' in raw_lower or 'sqlite' in raw_lower:
+        return fallback
+    if re.search(r'[\u0600-\u06FF]', raw):
+        return raw[:500]
+    if isinstance(exc, ValueError):
+        return raw[:500] if raw.isascii() is False else fallback
+    return raw[:500] if re.search(r'[\u0600-\u06FF]', raw) else fallback
+
+
+def _finite_float(value, label):
+    if value is None or value == '' or isinstance(value, bool):
+        raise ValueError(f'{label} يجب أن يكون رقمًا صحيحًا.')
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'{label} يجب أن يكون رقمًا صحيحًا.') from None
+    if not math.isfinite(result):
+        raise ValueError(f'{label} يجب أن يكون رقمًا صحيحًا.')
+    return result
+
+
+def _positive_float(value, label):
+    result = _finite_float(value, label)
+    if result <= 0:
+        raise ValueError(f'{label} يجب أن تكون أكبر من صفر.')
+    return result
+
+
+def _nonnegative_float(value, label):
+    result = _finite_float(value, label)
+    if result < 0:
+        raise ValueError(f'{label} لا يمكن أن تكون سالبة.')
+    return result
+
+
+def _month_period_bounds(period):
+    """Validate YYYY-MM and return inclusive first/last days."""
+    value = (period or '').strip() if isinstance(period, str) else ''
+    if not re.fullmatch(r'\d{4}-\d{2}', value):
+        raise ValueError('فترة الضريبة غير صحيحة. استخدم صيغة YYYY-MM.')
+    year, month = (int(part) for part in value.split('-'))
+    if year < 1 or month < 1 or month > 12:
+        raise ValueError('فترة الضريبة غير صحيحة. اختر شهرًا وسنة صحيحين.')
+    try:
+        datetime.date(year, month, 1)
+    except ValueError:
+        raise ValueError('فترة الضريبة غير صحيحة. اختر شهرًا وسنة صحيحين.') from None
+    last_day = calendar.monthrange(year, month)[1]
+    return f'{value}-01', f'{value}-{last_day:02d}'
+
+
+def _required_iso_day(value, label):
+    raw = str(value or '').strip()
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+        raise ValueError(f'{label} غير صحيح. استخدم صيغة YYYY-MM-DD.')
+    try:
+        return datetime.date.fromisoformat(raw)
+    except ValueError:
+        raise ValueError(f'{label} غير صحيح. اختر تاريخًا حقيقيًا.') from None
+
+
 @app.errorhandler(500)
 def handle_500(error):
     import traceback
     traceback.print_exc()
     # Do not leak internal error details to unauthenticated callers
     if request.headers.get('Authorization'):
-        return jsonify({'success': False, 'message': 'Internal server error', 'error': str(error)}), 500
+        return jsonify({'success': False, 'message': 'Internal server error',
+                        'error': _safe_user_error(error, 'Internal server error')}), 500
     return jsonify({'success': False, 'message': 'Internal server error'}), 500
+
+
+@app.errorhandler(400)
+def handle_bad_request(error):
+    return jsonify({'success': False, 'message': 'الطلب غير صحيح أو بيانات JSON غير صالحة.'}), 400
+
+
+@app.errorhandler(415)
+def handle_unsupported_media_type(error):
+    return jsonify({'success': False, 'message': 'نوع الطلب غير صحيح. يلزم إرسال JSON صالح.'}), 400
 
 @app.after_request
 def set_security_headers(response):
@@ -1759,7 +1894,7 @@ def register(current_user):
         return jsonify({'success': True, 'message': 'User registered', 'user_id': user_id})
     except Exception as e:
         conn.rollback()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # COMPANIES
@@ -1803,12 +1938,20 @@ def get_items(current_user):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return jsonify({'items': [], 'error': str(e)}), 500
+        return jsonify({'items': [], 'error': _safe_user_error(e)}), 500
 
 @app.route('/api/items', methods=['POST'])
 @token_required
 def add_item(current_user):
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب فارغ أو غير صالح.'}), 400
+    sku = str(data.get('sku') or '').strip()
+    name_ar = str(data.get('name_ar') or '').strip()
+    if not sku:
+        return jsonify({'success': False, 'message': 'الحقل المطلوب مفقود: رقم الصنف (SKU).'}), 400
+    if not name_ar:
+        return jsonify({'success': False, 'message': 'الحقل المطلوب مفقود: اسم الصنف.'}), 400
     conn = get_db()
     db_type = get_db_type()
     cursor = conn.cursor()
@@ -1826,7 +1969,7 @@ def add_item(current_user):
                 INSERT INTO items (sku, name_ar, name_en, type, uom, standard_cost, current_cost, current_stock, category, purchase_uom, issue_uom, conversion_factor, yield_percent, execution_type, reorder_point, max_stock, last_purchase_price, company_id)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (
-                data['sku'], data['name_ar'], data.get('name_en', ''),
+                sku, name_ar, data.get('name_en', ''),
                 data.get('type', 'product'), data.get('uom', 'piece'),
                 data.get('standard_cost', 0), data.get('current_cost', 0),
                 0, *_extra, current_user['company_id']
@@ -1837,7 +1980,7 @@ def add_item(current_user):
                 INSERT INTO items (sku, name_ar, name_en, type, uom, standard_cost, current_cost, current_stock, category, purchase_uom, issue_uom, conversion_factor, yield_percent, execution_type, reorder_point, max_stock, last_purchase_price, company_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                data['sku'], data['name_ar'], data.get('name_en', ''),
+                sku, name_ar, data.get('name_en', ''),
                 data.get('type', 'product'), data.get('uom', 'piece'),
                 data.get('standard_cost', 0), data.get('current_cost', 0),
                 0, *_extra, current_user['company_id']
@@ -1871,7 +2014,7 @@ def add_item(current_user):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/items/<int:item_id>', methods=['PUT'])
 @require_roles('admin', 'store_keeper', 'cost_controller')
@@ -1948,7 +2091,7 @@ def update_item(current_user, item_id):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/items/<int:item_id>', methods=['DELETE'])
 @require_roles('admin', 'store_keeper', 'cost_controller')
@@ -1983,7 +2126,7 @@ def delete_item(current_user, item_id):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # INVENTORY MOVEMENTS (Stock Management)
@@ -2126,7 +2269,7 @@ def add_inventory_movement(current_user):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 def log_inventory_movement(item_id, movement_type, quantity, unit_cost, total_cost, notes, company_id, reference_type='system', reference_id=None):
     """Internal function to log inventory movement"""
@@ -2250,7 +2393,7 @@ def add_cost_entry(current_user):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/cost-entries/<int:entry_id>', methods=['DELETE'])
 @token_required
@@ -2271,7 +2414,7 @@ def delete_cost_entry(current_user, entry_id):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # BILLS OF MATERIALS (BOM)
@@ -2359,7 +2502,7 @@ def add_bom(current_user):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # WORK ORDERS
@@ -2393,25 +2536,50 @@ def get_work_orders(current_user):
 @app.route('/api/work-orders', methods=['POST'])
 @token_required
 def add_work_order(current_user):
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب فارغ أو غير صالح.'}), 400
     conn = get_db()
     db_type = get_db_type()
     cursor = conn.cursor()
-    
+    p = _ph(db_type)
+
+    def reject(message, status=400):
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': message}), status
+
     try:
-        wo_number = data.get("wo_number", _unique_number("WO"))
-        
+        if not data:
+            return reject('لا يمكن إنشاء أمر إنتاج فارغ. اختر قائمة الإنتاج وأدخل الكمية.')
+        if not data.get('bom_id'):
+            return reject('الحقل المطلوب مفقود: قائمة الإنتاج (BOM).')
+        try:
+            bom_id = int(data.get('bom_id'))
+        except (TypeError, ValueError):
+            return reject('قائمة الإنتاج المختارة غير صحيحة.')
+        if bom_id <= 0:
+            return reject('قائمة الإنتاج المختارة غير صحيحة.')
+        cursor.execute(f"SELECT id FROM production_boms WHERE id = {p} AND company_id = {p} LIMIT 1",
+                       (bom_id, current_user['company_id']))
+        if not cursor.fetchone():
+            return reject('قائمة الإنتاج غير موجودة. اختر BOM صحيحًا.')
+        quantity_planned = _positive_float(data.get('quantity_planned', 1), 'الكمية المخططة')
+        quantity_completed_raw = data.get('quantity_completed', 0)
+        quantity_completed = _nonnegative_float(0 if quantity_completed_raw in (None, '') else quantity_completed_raw, 'الكمية المنجزة')
+        total_cost_raw = data.get('total_cost', 0)
+        total_cost = _nonnegative_float(0 if total_cost_raw in (None, '') else total_cost_raw, 'التكلفة')
+        wo_number = data.get('wo_number') or _unique_number("WO")
+
         if db_type == 'postgres':
             cursor.execute("""
                 INSERT INTO work_orders (wo_number, bom_id, status, planned_start, planned_end, 
                 actual_start, actual_end, quantity_planned, quantity_completed, total_cost, company_id)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (
-                wo_number, data.get('bom_id'), data.get('status', 'planned'),
+                wo_number, bom_id, data.get('status', 'planned'),
                 data.get('planned_start'), data.get('planned_end'),
                 data.get('actual_start'), data.get('actual_end'),
-                data.get('quantity_planned', 1), data.get('quantity_completed', 0),
-                data.get('total_cost', 0), current_user['company_id']
+                quantity_planned, quantity_completed, total_cost, current_user['company_id']
             ))
             wo_id = cursor.fetchone()['id']
         else:
@@ -2420,37 +2588,35 @@ def add_work_order(current_user):
                 actual_start, actual_end, quantity_planned, quantity_completed, total_cost, company_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                wo_number, data.get('bom_id'), data.get('status', 'planned'),
+                wo_number, bom_id, data.get('status', 'planned'),
                 data.get('planned_start'), data.get('planned_end'),
                 data.get('actual_start'), data.get('actual_end'),
-                data.get('quantity_planned', 1), data.get('quantity_completed', 0),
-                data.get('total_cost', 0), current_user['company_id']
+                quantity_planned, quantity_completed, total_cost, current_user['company_id']
             ))
             wo_id = cursor.lastrowid
-        
+
         # Calculate and update BOM material cost
-        if data.get('bom_id'):
+        if db_type == 'postgres':
+            cursor.execute("SELECT * FROM production_bom_items WHERE bom_id = %s", (bom_id,))
+        else:
+            cursor.execute("SELECT * FROM production_bom_items WHERE bom_id = ?", (bom_id,))
+        bom_items = dict_fetchall(cursor, db_type)
+        total_mat_cost = 0
+        for bi in bom_items:
+            comp_id = bi['component_item_id']
+            qty = bi['quantity_required']
             if db_type == 'postgres':
-                cursor.execute("SELECT * FROM production_bom_items WHERE bom_id = %s", (data['bom_id'],))
+                cursor.execute("SELECT current_cost FROM items WHERE id = %s", (comp_id,))
             else:
-                cursor.execute("SELECT * FROM production_bom_items WHERE bom_id = ?", (data['bom_id'],))
-            bom_items = dict_fetchall(cursor, db_type)
-            total_mat_cost = 0
-            for bi in bom_items:
-                comp_id = bi['component_item_id']
-                qty = bi['quantity_required']
-                if db_type == 'postgres':
-                    cursor.execute("SELECT current_cost FROM items WHERE id = %s", (comp_id,))
-                else:
-                    cursor.execute("SELECT current_cost FROM items WHERE id = ?", (comp_id,))
-                comp = dict_fetchone(cursor, db_type)
-                comp_cost = comp['current_cost'] if comp else 0
-                total_mat_cost += float(qty) * float(comp_cost)
-            
-            if db_type == 'postgres':
-                cursor.execute("UPDATE production_boms SET total_cost = %s WHERE id = %s", (total_mat_cost, data['bom_id']))
-            else:
-                cursor.execute("UPDATE production_boms SET total_cost = ? WHERE id = ?", (total_mat_cost, data['bom_id']))
+                cursor.execute("SELECT current_cost FROM items WHERE id = ?", (comp_id,))
+            comp = dict_fetchone(cursor, db_type)
+            comp_cost = comp['current_cost'] if comp else 0
+            total_mat_cost += float(qty) * float(comp_cost)
+
+        if db_type == 'postgres':
+            cursor.execute("UPDATE production_boms SET total_cost = %s WHERE id = %s", (total_mat_cost, bom_id))
+        else:
+            cursor.execute("UPDATE production_boms SET total_cost = ? WHERE id = ?", (total_mat_cost, bom_id))
         
         conn.commit()
         cursor.close()
@@ -2458,7 +2624,7 @@ def add_work_order(current_user):
     except Exception as e:
         conn.rollback()
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # COST ANALYTICS / REPORTS DATA
@@ -2683,7 +2849,7 @@ def health_details(current_user):
         cursor.close()
     except Exception as e:
         db_status = 'failed'
-        db_error = str(e)
+        db_error = _safe_user_error(e, 'تعذر الاتصال بقاعدة البيانات.')
     return jsonify({
         'status': 'ok',
         'message': 'Z Cust Man ERP System is running',
@@ -2692,8 +2858,8 @@ def health_details(current_user):
         'db_error': db_error,
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
-        'init_error': app.config.get('LAST_INIT_ERROR'),
-        'version': '3.4.44'
+        'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
+        'version': '3.4.45'
     })
 
 # ============================================================
@@ -2728,7 +2894,7 @@ def add_cost_center(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/cost-centers/<int:center_id>', methods=['PUT'])
 @require_roles('admin', 'cost_controller', 'general_manager')
@@ -2745,7 +2911,7 @@ def update_cost_center(current_user, center_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/stores', methods=['GET'])
 @token_required
@@ -2775,7 +2941,7 @@ def add_store(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/assets', methods=['GET'])
 @token_required
@@ -2816,7 +2982,7 @@ def add_asset(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/assets/<int:asset_id>', methods=['PUT'])
 @require_roles('admin', 'dive_manager', 'store_keeper', 'cost_controller')
@@ -2832,7 +2998,7 @@ def update_asset(current_user, asset_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/maintenance-orders', methods=['GET'])
 @token_required
@@ -2868,7 +3034,7 @@ def add_maintenance_order(current_user):
         return jsonify({'success': True, 'id': new_id, 'wo_number': wo})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/maintenance-orders/<int:order_id>/complete', methods=['PUT'])
 @require_roles('admin', 'dive_manager', 'store_keeper')
@@ -2887,7 +3053,7 @@ def complete_maintenance_order(current_user, order_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 def compute_recipe_cost(cursor, db_type, recipe_id, visited=None):
     """Returns (total_cost, explosion{item_id: gross_qty}). Handles sub-recipes + yield."""
@@ -2943,17 +3109,22 @@ def get_recipes(current_user):
 @app.route('/api/recipes', methods=['POST'])
 @require_roles('admin', 'executive_chef', 'cost_controller')
 def add_recipe(current_user):
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب فارغ أو غير صالح.'}), 400
+    name_ar = str(data.get('name_ar') or '').strip()
+    if not name_ar:
+        return jsonify({'success': False, 'message': 'الحقل المطلوب مفقود: اسم الوصفة.'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
         code = data.get('code') or (_unique_number('REC'))
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO recipes (code,name_ar,name_en,recipe_type,cost_center_id,selling_price,target_cost_pct,is_sub_recipe,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (code, data.get('name_ar'), data.get('name_en',''), data.get('recipe_type','food'), data.get('cost_center_id'), float(data.get('selling_price',0)), float(data.get('target_cost_pct',30)), bool(data.get('is_sub_recipe', False)), current_user['company_id']))
+                           (code, name_ar, data.get('name_en',''), data.get('recipe_type','food'), data.get('cost_center_id'), float(data.get('selling_price',0)), float(data.get('target_cost_pct',30)), bool(data.get('is_sub_recipe', False)), current_user['company_id']))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO recipes (code,name_ar,name_en,recipe_type,cost_center_id,selling_price,target_cost_pct,is_sub_recipe,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (code, data.get('name_ar'), data.get('name_en',''), data.get('recipe_type','food'), data.get('cost_center_id'), float(data.get('selling_price',0)), float(data.get('target_cost_pct',30)), bool(data.get('is_sub_recipe', False)), current_user['company_id']))
+                           (code, name_ar, data.get('name_en',''), data.get('recipe_type','food'), data.get('cost_center_id'), float(data.get('selling_price',0)), float(data.get('target_cost_pct',30)), bool(data.get('is_sub_recipe', False)), current_user['company_id']))
             new_id = cursor.lastrowid
         for ing in data.get('ingredients', []) or []:
             cursor.execute(f"INSERT INTO recipe_ingredients (recipe_id,component_type,item_id,sub_recipe_id,quantity,notes) VALUES ({p},{p},{p},{p},{p},{p})",
@@ -2963,7 +3134,7 @@ def add_recipe(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/recipes/<int:recipe_id>/ingredients', methods=['POST'])
 @require_roles('admin', 'executive_chef', 'cost_controller')
@@ -2985,7 +3156,7 @@ def add_recipe_ingredient(current_user, recipe_id):
         return jsonify({'success': True, 'id': ing_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/spoilage', methods=['GET'])
 @token_required
@@ -3000,10 +3171,17 @@ def get_spoilage(current_user):
 @app.route('/api/spoilage', methods=['POST'])
 @require_roles('admin', 'executive_chef', 'store_keeper', 'cost_controller')
 def add_spoilage(current_user):
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب فارغ أو غير صالح.'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
     _idem_reserved = False
+
+    def reject(message, status=400):
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': message}), status
+
     if _idem_key:
         try:
             _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'spoilage')
@@ -3015,11 +3193,28 @@ def add_spoilage(current_user):
                 return jsonify({'success': True, 'id': _eid, 'duplicate': True})
             return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الهالك الآن — انتظر إتمام العملية'}), 409
     try:
-        item = get_item_cost_row(cursor, db_type, data.get('item_id'))
+        if not data.get('item_id'):
+            return reject('الحقل المطلوب مفقود: الصنف.')
+        try:
+            item_id = int(data.get('item_id'))
+        except (TypeError, ValueError):
+            return reject('الصنف المختار غير صحيح.')
+        if item_id <= 0:
+            return reject('الصنف المختار غير صحيح.')
+        item = get_item_cost_row(cursor, db_type, item_id)
         if not item:
-            return jsonify({'success': False, 'message': 'Item not found'}), 400
-        qty = float(data.get('quantity', 0))
+            return reject('الصنف غير موجود.')
+        if item.get('company_id') is not None and str(item.get('company_id')) != str(current_user['company_id']):
+            return reject('الصنف تابع لشركة أخرى.')
+        try:
+            qty = _positive_float(data.get('quantity'), 'الكمية')
+        except ValueError as e:
+            return reject(_safe_user_error(e, 'الكمية يجب أن تكون أكبر من صفر.'))
         unit_cost = float(item.get('current_cost') or 0)
+        available = float(item.get('current_stock') or 0)
+        if available + 1e-9 < qty:
+            item_name = item.get('name_ar') or item.get('sku') or item_id
+            return reject(f'المخزون غير كافٍ للصنف {item_name} — المتاح {available:g} والمطلوب {qty:g}.')
         _entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())[:10]
         if _idem_key:
             try:
@@ -3039,16 +3234,16 @@ def add_spoilage(current_user):
                 _idem_reserved = False
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
+                           (item_id, qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO spoilage_log (item_id,quantity,unit_cost,reason,cost_center_id,status,company_id,entry_date) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
-                           (data['item_id'], qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
+                           (item_id, qty, unit_cost, data.get('reason',''), data.get('cost_center_id'), 'pending', current_user['company_id'], _entry_date))
             new_id = cursor.lastrowid
         if _idem_reserved:
             cursor.execute(f"UPDATE idempotency_keys SET entity_id = {p} WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'spoilage'", (new_id, current_user['company_id'], _idem_key))
         if qty > 0:
-            record_movement(cursor, db_type, current_user['company_id'], data['item_id'], 'out', qty, unit_cost,
+            record_movement(cursor, db_type, current_user['company_id'], item_id, 'out', qty, unit_cost,
                             store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
                             reference_type='spoilage', reference_id=new_id, notes=data.get('reason',''), movement_date=_entry_date)
             if unit_cost > 0:
@@ -3060,7 +3255,7 @@ def add_spoilage(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/spoilage/<int:spoilage_id>/approve', methods=['PUT'])
 @require_roles('admin', 'cost_controller', 'general_manager')
@@ -3073,7 +3268,7 @@ def approve_spoilage(current_user, spoilage_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/custody', methods=['GET'])
 @token_required
@@ -3101,7 +3296,7 @@ def add_custody(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/custody/<int:custody_id>/return', methods=['PUT'])
 @require_roles('admin', 'store_keeper', 'dive_manager')
@@ -3115,7 +3310,7 @@ def return_custody(current_user, custody_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/petty-cash', methods=['GET'])
 @token_required
@@ -3157,7 +3352,7 @@ def add_petty_cash(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/alerts', methods=['GET'])
 @token_required
@@ -3204,7 +3399,7 @@ def close_period(current_user):
         return jsonify({'success': True, 'period': period, 'closed': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/audit-log', methods=['GET'])
 @require_roles('admin', 'cost_controller', 'general_manager')
@@ -3233,7 +3428,7 @@ def update_item_control_fields(current_user, item_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/purchase-requisitions', methods=['GET'])
 @token_required
@@ -3285,7 +3480,7 @@ def add_purchase_requisition(current_user):
         return jsonify({'success': True, 'id': pr_id, 'pr_number': pr_number})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 PR_NEXT = {
     'requested': ('store_keeper', 'store_reviewed'),
@@ -3319,7 +3514,7 @@ def approve_purchase_requisition(current_user, pr_id):
         return jsonify({'success': True, 'status': new_status})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/goods-receipts', methods=['GET'])
 @token_required
@@ -3336,9 +3531,17 @@ def get_goods_receipts(current_user):
 @app.route('/api/goods-receipts', methods=['POST'])
 @require_roles('admin', 'store_keeper', 'cost_controller', 'purchasing_manager')
 def add_goods_receipt(current_user):
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح. يلزم إرسال JSON صحيح.'}), 400
     receipt_date = data.get('receipt_date') or datetime.date.today().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    raw_items = data.get('items')
+    if not isinstance(raw_items, list) or not raw_items:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': 'أضف صنفًا واحدًا على الأقل بكمية أكبر من صفر قبل تسجيل الاستلام.'}), 400
     _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
     _idem_reserved = False
     if _idem_key:
@@ -3358,7 +3561,14 @@ def add_goods_receipt(current_user):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     grn_number = data.get('grn_number') or (_unique_number('GRN'))
-    vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
+    try:
+        vat_rate = float(data['vat_rate']) if data.get('vat_rate') not in (None, '') else float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
+    except (TypeError, ValueError):
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': 'نسبة الضريبة يجب أن تكون رقمًا غير سالب.'}), 400
+    if not math.isfinite(vat_rate) or vat_rate < 0:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': 'نسبة الضريبة يجب أن تكون رقمًا غير سالب.'}), 400
     _header_treatment = _vat_treatment(data)
     if _header_treatment == 'exempt':
         vat_rate = 0.0
@@ -3366,32 +3576,50 @@ def add_goods_receipt(current_user):
     try:
         # Pre-validate lines + vendor price variance (before any writes)
         plans = []
-        for line in data.get('items', []) or []:
+        for line_no, line in enumerate(raw_items, 1):
+            if not isinstance(line, dict):
+                raise ValueError(f'السطر {line_no} غير صالح. راجع بيانات الصنف.')
+            if not line.get('item_id'):
+                raise ValueError(f'السطر {line_no}: اختر الصنف أولًا.')
             item = get_item_cost_row(cursor, db_type, line.get('item_id'))
             if not item:
-                continue
+                raise ValueError(f"السطر {line_no}: الصنف غير موجود.")
+            item_name = item.get('name_ar') or item.get('name_en') or item.get('sku') or str(item['id'])
             conv = float(item.get('conversion_factor') or 1) or 1
-            qty_p = float(line.get('quantity_purchase', 0) or 0)
-            if qty_p <= 0:
-                item_name = item.get('name_ar') or item.get('name_en') or item.get('sku') or str(item['id'])
-                raise ValueError(f"الكمية يجب أن تكون أكبر من صفر للصنف {item_name} (الكمية المستلمة: {qty_p})")
-            entered_unit = float(line.get('unit_cost_purchase', 0) or 0)
+            try:
+                qty_p = _positive_float(line.get('quantity_purchase'), 'الكمية')
+            except ValueError:
+                qty_p_raw = line.get('quantity_purchase')
+                try:
+                    qty_p_display = float(qty_p_raw)
+                except (TypeError, ValueError):
+                    qty_p_display = 0
+                if qty_p_raw in (None, '') or not math.isfinite(qty_p_display) or qty_p_display < 0:
+                    raise ValueError(f"الكمية يجب أن تكون أكبر من صفر للصنف {item_name} (الكمية المستلمة: {qty_p_display})") from None
+                raise ValueError(f"الكمية يجب أن تكون أكبر من صفر للصنف {item_name} (الكمية المستلمة: {qty_p_display})") from None
+            entered_unit_raw = line.get('unit_cost_purchase', 0)
+            entered_unit = _nonnegative_float(entered_unit_raw if entered_unit_raw not in (None, '') else 0, 'سعر الشراء')
             line_treatment = _vat_treatment(data, line)
             line_rate = float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else vat_rate
+            if not math.isfinite(line_rate) or line_rate < 0:
+                raise ValueError('نسبة الضريبة يجب أن تكون رقمًا غير سالب.')
             if line_treatment == 'exempt':
                 line_rate = 0.0
             net_unit, _vat_u, gross_unit = _split_amount(entered_unit, line_rate, line_treatment)
-            last = float(item.get('last_purchase_price') or 0)
-            if last > 0 and gross_unit > last * 1.05:
-                warnings.append({'item_id': item['id'], 'item_name': item.get('name_ar'), 'last_price': last, 'new_price': gross_unit,
-                                   'variance_pct': round((gross_unit / last - 1) * 100, 2)})
+            last_gross = float(item.get('last_purchase_price') or 0)
+            last_net = last_gross / (1 + line_rate / 100.0) if line_rate > 0 else last_gross
+            if last_net > 0 and net_unit > last_net * 1.05:
+                warnings.append({'item_id': item['id'], 'item_name': item.get('name_ar'), 'last_price': round(last_net, 2), 'new_price': round(net_unit, 2),
+                                   'variance_pct': round((net_unit / last_net - 1) * 100, 2)})
             plans.append({
-                'item': item, 'qty_purchase': qty_p, 'gross_unit': gross_unit,
+                'item': item, 'qty_purchase': qty_p, 'gross_unit': gross_unit, 'net_unit': net_unit,
                 'qty_issue': qty_p * conv, 'unit_issue': net_unit / conv,
                 'batch_no': line.get('batch_no'), 'expiry_date': line.get('expiry_date'),
                 'store_id': line.get('store_id') or data.get('store_id'),
                 'vat_rate': line_rate, 'treatment': line_treatment,
             })
+        if not plans:
+            raise ValueError('أضف صنفًا واحدًا على الأقل قبل تسجيل الاستلام.')
         if _idem_key:
             try:
                 cursor.execute(f"INSERT INTO idempotency_keys (company_id,idem_key,entity_type,entity_id) VALUES ({p},{p},'goods_receipt',NULL)", (current_user['company_id'], _idem_key))
@@ -3447,7 +3675,7 @@ def add_goods_receipt(current_user):
         return jsonify({'success': True, 'id': grn_id, 'grn_number': grn_number, 'price_variance_warnings': warnings})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/pos-sales', methods=['GET'])
 @token_required
@@ -3562,12 +3790,29 @@ def _pos_fp_existing(cursor, db_type, company_id, user_id, fingerprint):
 @app.route('/api/pos-sales', methods=['POST'])
 @token_required
 def add_pos_sale(current_user):
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح. يلزم إرسال JSON صحيح.'}), 400
     sale_date = data.get('sale_date') or _riyadh_now().replace(tzinfo=None).isoformat()
     sale_type = data.get('sale_type', 'bazaar')
     _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
     _fingerprint = _pos_request_fingerprint(data, current_user) if _idem_key else None
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+
+    def reject(message, status=400):
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        cursor.close()
+        return jsonify({'success': False, 'message': message}), status
+
+    raw_items = data.get('items')
+    if not isinstance(raw_items, list) or not raw_items:
+        return reject('أضف صنفًا واحدًا على الأقل بكمية أكبر من صفر قبل البيع.')
+
     if _idem_key:
         try:
             _existing = _pos_idem_existing(cursor, db_type, current_user['company_id'], _idem_key)
@@ -3595,56 +3840,104 @@ def add_pos_sale(current_user):
             cursor.close()
             return jsonify(_payload), _status
     if is_period_closed(cursor, db_type, sale_date):
-        cursor.close()
-        return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
+        return reject('Accounting period is closed')
     allocations = data.get('allocations', []) or []
     if sale_type == 'package' and allocations:
-        total_pct = sum(float(a.get('percent', 0) or 0) for a in allocations)
+        try:
+            total_pct = sum(_finite_float(a.get('percent', 0), 'نسبة التوزيع') for a in allocations if isinstance(a, dict))
+        except ValueError as e:
+            return reject(_safe_user_error(e, 'نسبة التوزيع غير صحيحة.'))
         if abs(total_pct - 100) > 0.01:
-            cursor.close()
-            return jsonify({'success': False, 'message': 'Package allocation percentages must sum to 100'}), 400
+            return reject('Package allocation percentages must sum to 100')
     payment_method = str(data.get('payment_method') or 'cash').strip().lower()
     _customer_id = data.get('customer_id')
+    if _customer_id in (None, ''):
+        _customer_id = None
+    else:
+        try:
+            _customer_id = int(_customer_id)
+        except (TypeError, ValueError):
+            return reject('العميل المختار غير صحيح.')
+        if _customer_id <= 0:
+            return reject('العميل المختار غير صحيح.')
     if payment_method in ('room_charge', 'credit') and not _customer_id:
-        cursor.close()
-        return jsonify({'success': False, 'message': 'Customer is required for room charge / credit sales'}), 400
+        return reject('Customer is required for room charge / credit sales')
+    if payment_method in ('room_charge', 'credit') and _customer_id:
+        cursor.execute(f"""SELECT id FROM customers WHERE id = {p} AND company_id = {p}
+            AND is_active = {'TRUE' if db_type == 'postgres' else '1'} LIMIT 1""",
+            (_customer_id, current_user['company_id']))
+        if not cursor.fetchone():
+            return reject('العميل غير موجود أو غير نشط. اختر عميلًا صحيحًا.')
     pos_treatment = _vat_treatment(data)
     if pos_treatment == 'exempt' or sale_type in ('complimentary', 'staff_meal'):
         pos_vat_rate = 0.0
     elif data.get('vat_rate') not in (None, ''):
-        pos_vat_rate = float(data['vat_rate'])
+        try:
+            pos_vat_rate = _nonnegative_float(data['vat_rate'], 'نسبة الضريبة')
+        except ValueError as e:
+            return reject(_safe_user_error(e, 'نسبة الضريبة غير صحيحة.'))
     else:
         pos_vat_rate = float(get_company_settings(cursor, db_type, current_user['company_id']).get('vat_rate') or 0)
-    # Plan lines first (reads only)
-    plans = []
-    for line in data.get('items', []) or []:
-        qty = float(line.get('quantity', 0) or 0)
-        priced_zero = sale_type in ('complimentary', 'staff_meal')
-        if line.get('line_type') == 'recipe' and line.get('recipe_id'):
-            cost, explosion = compute_recipe_cost(cursor, db_type, line['recipe_id'])
-            cursor.execute(f"SELECT selling_price FROM recipes WHERE id = {p} LIMIT 1", (line['recipe_id'],))
-            rrow = cursor.fetchone()
-            default_price = float((rrow['selling_price'] if isinstance(rrow, dict) else rrow[0]) or 0) if rrow else 0
-            price = 0 if priced_zero else float(line.get('unit_price', default_price) or 0)
-            _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
-            _lr = 0.0 if _lt == 'exempt' else (float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else pos_vat_rate)
-            _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
-            plans.append({'line_type': 'recipe', 'recipe_id': line['recipe_id'], 'item_id': None, 'qty': qty,
-                          'unit_price': price, 'unit_cost': cost, 'explosion': explosion,
-                          'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
-        elif line.get('item_id'):
-            item = get_item_cost_row(cursor, db_type, line['item_id'])
-            if not item:
-                continue
-            yld = float(item.get('yield_percent') or 100) or 100
-            eff = float(item.get('current_cost') or 0) / (yld / 100.0)
-            price = 0 if priced_zero else float(line.get('unit_price', 0) or 0)
-            _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
-            _lr = 0.0 if _lt == 'exempt' else (float(line['vat_rate']) if line.get('vat_rate') not in (None, '') else pos_vat_rate)
-            _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
-            plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty,
-                          'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item,
-                          'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
+
+    # Plan every line first. No invalid or partial sale is created.
+    try:
+        plans = []
+        for line_no, line in enumerate(raw_items, 1):
+            if not isinstance(line, dict):
+                raise ValueError(f'السطر {line_no} غير صالح. راجع بيانات الصنف.')
+            qty = _positive_float(line.get('quantity'), f'الكمية للسطر {line_no}')
+            priced_zero = sale_type in ('complimentary', 'staff_meal')
+            line_type = str(line.get('line_type') or 'item').strip().lower()
+            if line_type == 'recipe':
+                if not line.get('recipe_id'):
+                    raise ValueError(f'السطر {line_no}: اختر الوصفة أولًا.')
+                recipe_id = int(line['recipe_id'])
+                if recipe_id <= 0:
+                    raise ValueError(f'السطر {line_no}: الوصفة المختارة غير صحيحة.')
+                cursor.execute(f"SELECT selling_price FROM recipes WHERE id = {p} AND company_id = {p} LIMIT 1",
+                               (recipe_id, current_user['company_id']))
+                rrow = cursor.fetchone()
+                if not rrow:
+                    raise ValueError(f'السطر {line_no}: الوصفة غير موجودة.')
+                default_price = float((rrow['selling_price'] if isinstance(rrow, dict) else rrow[0]) or 0)
+                cost, explosion = compute_recipe_cost(cursor, db_type, recipe_id)
+                price = 0 if priced_zero else _nonnegative_float(
+                    line.get('unit_price', default_price) if line.get('unit_price') not in (None, '') else 0,
+                    f'سعر الوحدة للسطر {line_no}')
+                _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
+                _lr = 0.0 if _lt == 'exempt' else (_nonnegative_float(line['vat_rate'], 'نسبة الضريبة') if line.get('vat_rate') not in (None, '') else pos_vat_rate)
+                _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
+                plans.append({'line_type': 'recipe', 'recipe_id': recipe_id, 'item_id': None, 'qty': qty,
+                              'unit_price': price, 'unit_cost': cost, 'explosion': explosion,
+                              'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
+            elif line_type in ('item', 'product'):
+                if not line.get('item_id'):
+                    raise ValueError(f'السطر {line_no}: اختر الصنف أولًا.')
+                item = get_item_cost_row(cursor, db_type, line['item_id'])
+                if not item:
+                    raise ValueError(f'السطر {line_no}: الصنف غير موجود.')
+                if item.get('company_id') is not None and str(item.get('company_id')) != str(current_user['company_id']):
+                    raise ValueError(f'السطر {line_no}: الصنف تابع لشركة أخرى.')
+                yld = float(item.get('yield_percent') or 100) or 100
+                eff = float(item.get('current_cost') or 0) / (yld / 100.0)
+                price = 0 if priced_zero else _nonnegative_float(
+                    line.get('unit_price', 0) if line.get('unit_price') not in (None, '') else 0,
+                    f'سعر الوحدة للسطر {line_no}')
+                _lt = 'exempt' if priced_zero else _vat_treatment(data, line)
+                _lr = 0.0 if _lt == 'exempt' else (_nonnegative_float(line['vat_rate'], 'نسبة الضريبة') if line.get('vat_rate') not in (None, '') else pos_vat_rate)
+                _net_u, _vat_u, _gross_u = _split_amount(price, _lr, _lt)
+                plans.append({'line_type': 'item', 'recipe_id': None, 'item_id': item['id'], 'qty': qty,
+                              'unit_price': price, 'unit_cost': eff, 'gross_qty': qty / (yld / 100.0), 'item': item,
+                              'gross_total': qty * _gross_u, 'net_total': qty * _net_u, 'vat_total': qty * _vat_u})
+            else:
+                raise ValueError(f'السطر {line_no}: نوع السطر غير معروف. اختر صنفًا أو وصفة.')
+        if not plans:
+            raise ValueError('أضف صنفًا واحدًا على الأقل بكمية أكبر من صفر.')
+    except (ValueError, TypeError, KeyError) as e:
+        return reject(_safe_user_error(e, 'بيانات البيع غير صحيحة. راجع الحقول والأرقام.'))
+    except Exception as e:
+        return reject(_safe_user_error(e, 'تعذر قراءة بنود البيع. راجع البيانات.'))
+
     # Insufficient-stock guard: aggregate every ingredient requirement first.
     _stock_req = {}
     for pl in plans:
@@ -3656,11 +3949,10 @@ def add_pos_sale(current_user):
     for _iid, _need in _stock_req.items():
         _irow = get_item_cost_row(cursor, db_type, _iid)
         if not _irow:
-            continue
+            return reject('أحد الأصناف المطلوبة غير موجود. راجع بنود البيع.')
         _avail = float(_irow.get('current_stock') or 0)
         if _avail + 1e-9 < _need:
-            cursor.close()
-            return jsonify({'success': False, 'message': f"المخزون غير كافٍ للصنف {_irow.get('name_ar') or _iid} — المتاح {_avail:g} والمطلوب {_need:g}"}), 400
+            return reject(f"المخزون غير كافٍ للصنف {_irow.get('name_ar') or _iid} — المتاح {_avail:g} والمطلوب {_need:g}")
     total_amount = round(sum(pl.get('gross_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     net_amount = round(sum(pl.get('net_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
@@ -3669,8 +3961,7 @@ def add_pos_sale(current_user):
     if payment_method in ('room_charge', 'credit') and _customer_id:
         _cl_err = _customer_credit_check(cursor, db_type, current_user['company_id'], _customer_id, total_amount)
         if _cl_err:
-            cursor.close()
-            return jsonify({'success': False, 'message': _cl_err}), 400
+            return reject(_cl_err)
     sale_number = data.get('sale_number') or (_unique_number('POS'))
     _idem_reserved = False
     if _idem_key:
@@ -3764,7 +4055,7 @@ def add_pos_sale(current_user):
                         'total_cost': round(total_cost, 2), 'margin': round(net_amount - total_cost, 2), 'vat_amount': round(vat_amount, 2), 'net_amount': round(net_amount, 2), 'payment_method': payment_method})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/internal-transfers', methods=['GET'])
 @token_required
@@ -3804,7 +4095,7 @@ def add_internal_transfer(current_user):
         return jsonify({'success': True, 'id': tid, 'transfer_number': transfer_number})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/accommodation-units', methods=['GET'])
 @token_required
@@ -3833,7 +4124,7 @@ def add_accommodation_unit(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/occupancy', methods=['GET'])
 @token_required
@@ -3890,7 +4181,7 @@ def add_occupancy(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 def _date_where(col, from_date, to_date, db_type, params):
     if from_date:
@@ -4159,6 +4450,21 @@ def departmental_pl(current_user):
     cursor.execute(q2, tuple(prm2))
     for r in dict_fetchall(cursor, db_type):
         direct[r['cost_center_id']] = float(r['amt'] or 0)
+    # Petty-cash expenses are posted directly to GL 5130 (not duplicated in cost_entries).
+    petty_q = f"""SELECT jl.cost_center_id, COALESCE(SUM(jl.debit - jl.credit),0) AS amt
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
+        JOIN chart_of_accounts a ON a.id = jl.account_id
+        WHERE je.company_id = {p} AND a.code = '5130' AND je.reference_type = 'petty_cash'
+        AND jl.cost_center_id IS NOT NULL"""
+    petty_params = [current_user['company_id']]
+    if _from_d:
+        petty_q += f" AND je.entry_date >= {p}"; petty_params.append(_from_d.isoformat())
+    if _to_excl:
+        petty_q += f" AND je.entry_date < {p}"; petty_params.append(_to_excl)
+    petty_q += " GROUP BY jl.cost_center_id"
+    cursor.execute(petty_q, tuple(petty_params))
+    for r in dict_fetchall(cursor, db_type):
+        direct[r['cost_center_id']] = direct.get(r['cost_center_id'], 0) + float(r['amt'] or 0)
     # Spoilage expense per center: same GL source as the flash report (includes deleted-item write-offs)
     spoilage_costs = _spoilage_by_center(cursor, db_type, current_user['company_id'], from_date, to_date)
     service_pool = sum(direct.get(c['id'], 0) for c in centers if c.get('center_type') == 'service')
@@ -4770,7 +5076,7 @@ def import_items_confirm(current_user):
                     record_movement(cursor, db_type, current_user['company_id'], new_id, 'in', stock_in, cur_cost, reference_type='import_opening')
                 inserted += 1
         except Exception as e:
-            errors.append({'row': idx, 'message': str(e)})
+            errors.append({'row': idx, 'message': _safe_user_error(e)})
             try:
                 conn.rollback()
             except Exception:
@@ -4913,7 +5219,7 @@ def import_items_file(current_user):
         except Exception:
             pass
         cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/import/occupancy/confirm', methods=['POST'])
 @token_required
@@ -4936,7 +5242,7 @@ def import_occupancy_confirm(current_user):
                            (int(unit_id), row.get('record_date') or row.get('date'), _fval(row, 'occupied_nights'), int(_fval(row, 'guests')), current_user['company_id']))
             inserted += 1
         except Exception as e:
-            errors.append({'row': idx, 'message': str(e)})
+            errors.append({'row': idx, 'message': _safe_user_error(e)})
             try:
                 conn.rollback()
             except Exception:
@@ -5046,7 +5352,7 @@ def update_settings(current_user):
         return jsonify({'success': True, 'settings': merged})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # ACCOUNTING: CHART / JOURNALS / STATEMENTS / VAT / DEPRECIATION
@@ -5083,7 +5389,7 @@ def add_account(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/journal-entries', methods=['GET'])
 @token_required
@@ -5129,8 +5435,9 @@ def add_journal_entry(current_user):
         return jsonify({'success': True, 'id': journal_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        _msg = str(e)
-        if 'not balanced' in _msg:
+        _raw = str(e)
+        _msg = _safe_user_error(e)
+        if 'not balanced' in _raw:
             _td = round(sum(float(l.get('debit', 0) or 0) for l in lines if isinstance(l, dict)), 2)
             _tc = round(sum(float(l.get('credit', 0) or 0) for l in lines if isinstance(l, dict)), 2)
             _msg = f'القيد غير متوازن — المدين {_td} والدائن {_tc}، يجب تساويهما'
@@ -5342,7 +5649,7 @@ def cleanup_test_data(current_user):
                         'gl': {'total_debit': round(_gl_d, 2), 'total_credit': round(_gl_c, 2), 'balanced': abs(_gl_d - _gl_c) <= 0.01}})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/reports/balance-sheet', methods=['GET'])
 @token_required
@@ -5423,9 +5730,21 @@ def cash_flow(current_user):
 @app.route('/api/reports/vat', methods=['GET'])
 @token_required
 def vat_report(current_user):
-    period = request.args.get('period') or ''
-    from_date = request.args.get('from') or (f"{period}-01" if period else '')
-    to_date = request.args.get('to') or (f"{period}-31" if period else '')
+    period = (request.args.get('period') or '').strip()
+    period_from = period_to = ''
+    try:
+        if period:
+            period_from, period_to = _month_period_bounds(period)
+        from_raw = (request.args.get('from') or '').strip()
+        to_raw = (request.args.get('to') or '').strip()
+        from_date = from_raw or period_from
+        to_date = to_raw or period_to
+        from_day = _required_iso_day(from_date, 'تاريخ البداية') if from_date else None
+        to_day = _required_iso_day(to_date, 'تاريخ النهاية') if to_date else None
+        if from_day and to_day and from_day > to_day:
+            raise ValueError('تاريخ البداية لا يمكن أن يكون بعد تاريخ النهاية.')
+    except ValueError as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'فترة تقرير الضريبة غير صحيحة.')}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     settings = get_company_settings(cursor, db_type, current_user['company_id'])
     sdate = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
@@ -5476,8 +5795,12 @@ def vat_report(current_user):
 @token_required
 def export_vat_xlsx(current_user):
     period = request.args.get('period') or datetime.date.today().strftime('%Y-%m')
+    try:
+        from_date, to_date = _month_period_bounds(period)
+        period = period.strip()
+    except ValueError as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'فترة تقرير الضريبة غير صحيحة.')}), 400
     # Compute directly (same aggregation as vat_report)
-    from_date = f"{period}-01"; to_date = f"{period}-31"
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     gdate = "to_char(gr.receipt_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(gr.receipt_date AS TEXT),1,10)"
     sdate = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
@@ -5586,7 +5909,7 @@ def post_depreciation(current_user, asset_id):
         return jsonify({'success': True, 'posted_delta': delta, 'posted_total': round(posted + delta, 2), 'journal_id': journal_id, 'monthly': monthly})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/reports/depreciation', methods=['GET'])
 @token_required
@@ -5728,7 +6051,7 @@ def register_public():
                         'plan': 'trial', 'trial_ends_at': _trial_ends_at})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 # ============================================================
 # v3.4.8: PLATFORM OWNER endpoints (main company admin only)
@@ -5979,7 +6302,7 @@ def platform_reset_user_password(current_user, user_id):
         return jsonify({'success': True, 'must_change_password': True, 'username': target.get('username'), 'company_name': target.get('company_name')})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/platform/users/<int:user_id>/reset-code', methods=['POST'])
 @token_required
@@ -6002,7 +6325,7 @@ def platform_generate_user_reset_code(current_user, user_id):
                         'company_name': target.get('company_name'), 'expires_minutes': 30})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 def _platform_set_user_active(current_user, user_id, make_active):
     """Soft-delete (deactivate) or restore a user — platform owner only.
@@ -6058,7 +6381,7 @@ def _platform_set_user_active(current_user, user_id, make_active):
                         'company_name': target.get('company_name'), 'message': 'تم حذف المستخدم — تم تعطيل حسابه فورًا ويمكن استعادته في أي وقت'})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/platform/users/<int:user_id>/delete', methods=['POST'])
 @token_required
@@ -6135,7 +6458,7 @@ def platform_save_welcome_template(current_user):
         except Exception:
             pass
         cursor.close()
-        return jsonify({'success': False, 'message': 'تعذر حفظ قالب الترحيب: ' + str(e)[:300]}), 400
+        return jsonify({'success': False, 'message': 'تعذر حفظ قالب الترحيب: ' + _safe_user_error(e)}), 400
 
 @app.route('/api/platform/welcome-messages/send', methods=['POST'])
 @token_required
@@ -6256,7 +6579,7 @@ def platform_send_welcome_messages(current_user):
         except Exception:
             pass
         cursor.close()
-        return jsonify({'success': False, 'message': 'تعذر إرسال رسائل الترحيب: ' + str(e)[:300]}), 400
+        return jsonify({'success': False, 'message': 'تعذر إرسال رسائل الترحيب: ' + _safe_user_error(e)}), 400
 
 @app.route('/api/platform/notifications', methods=['GET'])
 @token_required
@@ -6508,7 +6831,7 @@ def change_password(current_user):
         return jsonify({'success': True, 'message': 'Password changed successfully'})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 def _alert_once(cursor, db_type, company_id, alert_type, title, details, ref_type, ref_id):
     p = _ph(db_type)
@@ -6566,7 +6889,7 @@ def generate_alerts(current_user):
         return jsonify({'success': True, 'created': created})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/inventory/fifo/<int:item_id>', methods=['GET'])
 @token_required
@@ -6618,7 +6941,7 @@ def add_supplier_payment(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/reports/payables', methods=['GET'])
 @token_required
@@ -6690,7 +7013,7 @@ def add_customer_deposit(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/customer-deposits/<int:deposit_id>/recognize', methods=['POST'])
 @require_roles('admin', 'cost_controller', 'general_manager')
@@ -6720,7 +7043,7 @@ def recognize_deposit(current_user, deposit_id):
         return jsonify({'success': True, 'remaining': round(remaining - amount, 2)})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/labor-timesheets', methods=['GET'])
 @token_required
@@ -6761,7 +7084,7 @@ def add_labor_timesheet(current_user):
         return jsonify({'success': True, 'id': new_id, 'total_cost': total})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/budgets', methods=['GET'])
 @token_required
@@ -6803,13 +7126,19 @@ def add_budget(current_user):
         return jsonify({'success': True, 'id': budget_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/reports/budget-vs-actual', methods=['GET'])
 @token_required
 def budget_vs_actual(current_user):
     period = request.args.get('period') or datetime.date.today().strftime('%Y-%m')
-    from_date = f"{period}-01"; to_date = f"{period}-31"
+    try:
+        from_date, to_inclusive = _month_period_bounds(period)
+        period = period.strip()
+    except ValueError as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'فترة الميزانية غير صحيحة.')}), 400
+    # Budget queries use an inclusive last day.
+    to_date = to_inclusive
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     cursor.execute(f"""SELECT b.*, cc.name_ar AS center_name FROM budgets b
         LEFT JOIN cost_centers cc ON b.cost_center_id = cc.id WHERE b.company_id = {p} AND b.period = {p}""",
@@ -6879,7 +7208,7 @@ def backup_export(current_user):
                 rows = [{k: v for k, v in r.items() if k != 'password_hash'} for r in rows]
             backup['tables'][t] = rows
         except Exception as e:
-            backup['tables'][t] = {'error': str(e)}
+            backup['tables'][t] = {'error': _safe_user_error(e)}
             try:
                 conn.rollback()
             except Exception:
@@ -7027,7 +7356,7 @@ def import_pos_confirm(current_user):
                 cursor.execute("RELEASE SAVEPOINT pos_import")
             except Exception:
                 pass
-            errors.append({'sale_number': sale_number, 'message': str(e)})
+            errors.append({'sale_number': sale_number, 'message': _safe_user_error(e)})
     try:
         audit_insert(cursor, db_type, current_user, 'import_pos', 'pos_sales', None, None, {'created': created})
     except Exception:
@@ -7086,7 +7415,7 @@ def create_user_by_admin(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/users/<int:user_id>', methods=['PUT'])
 @require_roles('admin')
@@ -7142,7 +7471,7 @@ def update_user_by_admin(current_user, user_id):
         return jsonify({'success': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/users/<int:user_id>/link-main', methods=['POST'])
 @require_roles('admin')
@@ -7166,7 +7495,7 @@ def link_user_to_main(current_user, user_id):
         return jsonify({'success': True, 'user_id': user_id, 'company_id': current_user['company_id']})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/users/<int:user_id>/reset-password', methods=['POST'])
 @require_roles('admin')
@@ -7193,7 +7522,7 @@ def admin_reset_user_password(current_user, user_id):
         return jsonify({'success': True, 'must_change_password': True})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 
 # ============================================================
@@ -7202,13 +7531,26 @@ def admin_reset_user_password(current_user, user_id):
 def _create_reset_code(cursor, db_type, user_row):
     import secrets as _secrets
     p = _ph(db_type)
-    # Invalidate any previous unused codes for this user
-    cursor.execute(f"UPDATE password_resets SET used = {'TRUE' if db_type=='postgres' else '1'} WHERE user_id = {p} AND used = {'FALSE' if db_type=='postgres' else '0'}", (user_row['id'],))
+    # Keep earlier unused codes valid until their own 30-minute expiry. A
+    # resend must not kill an older email that arrives first; each code remains
+    # single-use. Successful reset marks the code used.
     code = f"{_secrets.randbelow(1000000):06d}"
     expires = datetime.datetime.now() + datetime.timedelta(minutes=30)
     cursor.execute(f"INSERT INTO password_resets (user_id,code_hash,expires_at,used,company_id) VALUES ({p},{p},{p},{p},{p})",
                    (user_row['id'], generate_password_hash(code), expires.isoformat(), False if db_type=='postgres' else 0, user_row.get('company_id')))
     return code
+
+
+def _reset_code_expired(expires_at):
+    if expires_at in (None, ''):
+        return True
+    try:
+        exp_dt = datetime.datetime.fromisoformat(str(expires_at).replace(' ', 'T'))
+        if exp_dt.tzinfo is not None:
+            exp_dt = exp_dt.replace(tzinfo=None)
+    except Exception:
+        return True
+    return datetime.datetime.now() > exp_dt
 
 # ============================================================
 # v3.4.8: PLATFORM OWNER — trial (45 days) / paid subscriptions / notifications
@@ -7378,8 +7720,10 @@ def _send_reset_email(email, code, username):
 
 @app.route('/api/auth/forgot-password', methods=['POST'])
 def forgot_password():
-    data = request.json or {}
-    identifier = (data.get('username') or data.get('email') or '').strip().lower()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        data = {}
+    identifier = str(data.get('username') or data.get('email') or '').strip().lower()
     # Generic response either way (no account enumeration)
     generic = {'success': True, 'message': 'If this account exists, a reset code has been prepared. If no email arrives, ask the system admin for a reset code from the Users screen.'}
     if not identifier:
@@ -7404,32 +7748,41 @@ def forgot_password():
 
 @app.route('/api/auth/reset-password', methods=['POST'])
 def reset_password_with_code():
-    data = request.json or {}
-    username = (data.get('username') or '').strip().lower()
-    code = (data.get('code') or '').strip()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح.'}), 400
+    identifier = str(data.get('username') or data.get('email') or '').strip().lower()
+    code = str(data.get('code') or '').strip()
     new_password = data.get('new_password') or ''
-    if not username or not code or len(new_password) < 6:
+    if not identifier or not code or not isinstance(new_password, str) or len(new_password) < 6:
         return jsonify({'success': False, 'message': 'Username, code and a new password (6+ characters) are required'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
-        cursor.execute(f"SELECT * FROM users WHERE (LOWER(TRIM(username)) = {p} OR LOWER(TRIM(email)) = {p}) ORDER BY id LIMIT 1", (username, username))
+        cursor.execute(f"SELECT * FROM users WHERE (LOWER(TRIM(username)) = {p} OR LOWER(TRIM(email)) = {p}) ORDER BY id LIMIT 1", (identifier, identifier))
         user = dict_fetchone(cursor, db_type)
         if not user:
             cursor.close()
             return jsonify({'success': False, 'message': 'Invalid code'}), 400
-        cursor.execute(f"SELECT * FROM password_resets WHERE user_id = {p} AND used = {'FALSE' if db_type=='postgres' else '0'} ORDER BY id DESC LIMIT 1", (user['id'],))
-        reset_row = dict_fetchone(cursor, db_type)
-        if not reset_row or not check_password_hash(reset_row['code_hash'], code):
+        cursor.execute(f"SELECT * FROM password_resets WHERE user_id = {p} AND used = {'FALSE' if db_type=='postgres' else '0'} ORDER BY id DESC", (user['id'],))
+        reset_rows = dict_fetchall(cursor, db_type)
+        reset_row = None
+        matching_expired = None
+        for candidate in reset_rows:
+            try:
+                if not check_password_hash(candidate['code_hash'], code):
+                    continue
+            except Exception:
+                continue
+            if _reset_code_expired(candidate.get('expires_at')):
+                matching_expired = matching_expired or candidate
+            else:
+                reset_row = candidate
+                break
+        if not reset_row:
             cursor.close()
-            return jsonify({'success': False, 'message': 'Invalid or expired code'}), 400
-        expires_at = reset_row.get('expires_at')
-        try:
-            exp_dt = datetime.datetime.fromisoformat(str(expires_at).replace(' ', 'T'))
-        except Exception:
-            exp_dt = None
-        if exp_dt and datetime.datetime.now() > exp_dt:
-            cursor.close()
-            return jsonify({'success': False, 'message': 'Code has expired - request a new one'}), 400
+            if matching_expired:
+                return jsonify({'success': False, 'message': 'Code has expired - request a new one'}), 400
+            return jsonify({'success': False, 'message': 'Invalid code'}), 400
         new_hash = generate_password_hash(new_password)
         cursor.execute(f"UPDATE users SET password_hash = {p}, must_change_password = {'FALSE' if db_type=='postgres' else '0'} WHERE id = {p}" if db_type=='postgres' else f"UPDATE users SET password_hash = {p}, must_change_password = 0 WHERE id = {p}", (new_hash, user['id']))
         if db_type == 'postgres':
@@ -7441,7 +7794,7 @@ def reset_password_with_code():
         return jsonify({'success': True, 'message': 'Password has been reset - you can now log in'})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/users/<int:user_id>/reset-code', methods=['POST'])
 @require_roles('admin')
@@ -7459,7 +7812,7 @@ def admin_generate_reset_code(current_user, user_id):
         return jsonify({'success': True, 'code': code, 'username': target.get('username'), 'expires_minutes': 30})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 
 @app.route('/api/accounting/backfill', methods=['POST'])
@@ -7554,7 +7907,7 @@ def accounting_backfill(current_user):
         return jsonify({'success': True, 'created': counts})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 
 # ============================================================
@@ -7589,7 +7942,7 @@ def add_customer(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/customers/<int:customer_id>', methods=['DELETE'])
 @require_roles('admin', 'store_keeper', 'cost_controller')
@@ -7610,11 +7963,17 @@ def get_customer_settlements(current_user):
 @app.route('/api/customer-settlements', methods=['POST'])
 @require_roles('admin', 'cost_controller', 'store_keeper')
 def add_customer_settlement(current_user):
-    data = request.json or {}
-    amount = float(data.get('amount', 0) or 0)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح.'}), 400
     customer_id = data.get('customer_id')
-    if not customer_id or amount <= 0:
+    if not customer_id:
         return jsonify({'success': False, 'message': 'Customer and a positive amount are required'}), 400
+    try:
+        customer_id = int(customer_id)
+        amount = _positive_float(data.get('amount', 0), 'المبلغ')
+    except (ValueError, TypeError) as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'العميل والمبلغ الموجب مطلوبان.')}), 400
     pay_date = data.get('payment_date') or datetime.date.today().isoformat()
     method = data.get('payment_method', 'cash')
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
@@ -7624,8 +7983,25 @@ def add_customer_settlement(current_user):
     try:
         cursor.execute(f"SELECT id FROM customers WHERE id = {p} AND company_id = {p} LIMIT 1", (customer_id, current_user['company_id']))
         if not cursor.fetchone():
-            cursor.close()
+            conn.rollback(); cursor.close()
             return jsonify({'success': False, 'message': 'Customer not found'}), 404
+        # A settlement can collect what is due, but cannot create a customer
+        # credit balance or drive receivables negative.
+        cursor.execute(f"""SELECT COALESCE(SUM(total_amount),0) AS charged FROM pos_sales
+            WHERE company_id = {p} AND customer_id = {p} AND payment_method IN ('room_charge','credit')""",
+            (current_user['company_id'], customer_id))
+        charged_row = dict_fetchone(cursor, db_type) or {}
+        charged = float(charged_row.get('charged') or 0)
+        cursor.execute(f"SELECT COALESCE(SUM(amount),0) AS paid FROM customer_settlements WHERE company_id = {p} AND customer_id = {p}",
+                       (current_user['company_id'], customer_id))
+        paid_row = dict_fetchone(cursor, db_type) or {}
+        paid = float(paid_row.get('paid') or 0)
+        outstanding = max(0.0, round(charged - paid, 2))
+        if amount > outstanding + 0.005:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False,
+                            'message': f'المبلغ يتجاوز الرصيد المستحق. المستحق {outstanding:.2f}، والمبلغ {amount:.2f}.',
+                            'outstanding': outstanding}), 400
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO customer_settlements (customer_id,amount,payment_date,payment_method,notes,company_id,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p}) RETURNING id",
                            (customer_id, amount, pay_date, method, data.get('notes',''), current_user['company_id'], current_user.get('username')))
@@ -7642,7 +8018,7 @@ def add_customer_settlement(current_user):
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
         conn.rollback(); cursor.close()
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/reports/receivables', methods=['GET'])
 @token_required
@@ -7731,7 +8107,7 @@ def serve_index():
         return jsonify({
             'success': False,
             'message': 'Frontend file not found on server',
-            'error': str(e),
+            'error': _safe_user_error(e),
             'frontend_dir': _frontend_dir(),
             'cwd': os.getcwd(),
         }), 500

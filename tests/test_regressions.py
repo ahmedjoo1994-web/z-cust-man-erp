@@ -20,6 +20,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import datetime
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -438,7 +439,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v30" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v31" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -824,8 +825,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.44<" in _fe_src and "<!-- Z Cust Man ERP v3.4.44 -->" in _fe_src and "'version': '3.4.44'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v30" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.45<" in _fe_src and "<!-- Z Cust Man ERP v3.4.45 -->" in _fe_src and "'version': '3.4.45'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v31" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -909,9 +910,132 @@ check("movement without item rejected in Arabic", _r.status_code == 400 and "ا�
       and "Item None not found" not in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 check("record_movement item errors are Arabic at the source", "Item {item_id} not found" not in src and "اختر الصنف أولًا — لم يتم تحديد صنف" in src)
 
+# --- Instinct v3.4.45: validation, report linkage, reset-code and clean DB errors ---
+_v345_item = c.post("/api/items", json={"sku": "V345-VALID", "name_ar": "صنف التحقق", "type": "product", "uom": "piece",
+                                        "standard_cost": 1, "current_cost": 1, "current_stock": 0}, headers=Hadmin).get_json()
+_v345_id = _v345_item.get("id") or _v345_item.get("item_id")
+_r = c.post("/api/inventory/movements", json={"item_id": _v345_id, "movement_type": "in", "quantity": 5, "unit_cost": 1, "store_id": MAIN}, headers=Hadmin)
+check("v345 stock fixture", (_r.get_json() or {}).get("success") is True, _r.get_json())
+_v345_items = {i["id"]: i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])}
+_v345_stock = float((_v345_items.get(_v345_id) or {}).get("current_stock") or 0)
+
+def _v345_sale(qty, payment_method="cash", customer_id=None, item_id=None):
+    return {"cost_center_id": centers["BAZAAR"]["id"], "sale_type": "bazaar", "payment_method": payment_method,
+            "customer_id": customer_id, "vat_treatment": "exempt",
+            "items": [{"line_type": "item", "item_id": item_id or _v345_id, "quantity": qty, "unit_price": 10}]}
+
+_r = c.post("/api/pos-sales", json={}, headers=Hadmin)
+check("empty POS rejected", _r.status_code == 400 and (_r.get_json() or {}).get("success") is False, (_r.status_code, _r.get_json()))
+for _q in (-1, 0, -0.5):
+    _r = c.post("/api/pos-sales", json=_v345_sale(_q), headers=Hadmin)
+    check(f"POS rejects quantity {_q}", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_v345_items = {i["id"]: i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])}
+check("rejected POS sales do not change stock", float((_v345_items.get(_v345_id) or {}).get("current_stock") or 0) == _v345_stock,
+      (_v345_items.get(_v345_id) or {}).get("current_stock"))
+
+_v345_cust = c.post("/api/customers", json={"name_ar": "عميل التحقق", "credit_limit": 0}, headers=Hadmin).get_json().get("id")
+_v345_credit_item = c.post("/api/items", json={"sku": "V345-CREDIT", "name_ar": "صنف آجل", "type": "product", "uom": "piece"}, headers=Hadmin).get_json().get("id")
+c.post("/api/inventory/movements", json={"item_id": _v345_credit_item, "movement_type": "in", "quantity": 1, "unit_cost": 1, "store_id": MAIN}, headers=Hadmin)
+_r = c.post("/api/pos-sales", json=_v345_sale(2, "credit", _v345_cust, _v345_credit_item), headers=Hadmin)
+check("credit POS applies same insufficient-stock guard", _r.status_code == 400 and "المخزون غير كافٍ" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+
+# A customer cannot receive a settlement larger than the currently outstanding amount.
+_v345_settle_item = c.post("/api/items", json={"sku": "V345-SETTLE", "name_ar": "صنف تسوية", "type": "product", "uom": "piece"}, headers=Hadmin).get_json().get("id")
+c.post("/api/inventory/movements", json={"item_id": _v345_settle_item, "movement_type": "in", "quantity": 1, "unit_cost": 1, "store_id": MAIN}, headers=Hadmin)
+_r = c.post("/api/pos-sales", json=_v345_sale(1, "credit", _v345_cust, _v345_settle_item), headers=Hadmin)
+check("v345 credit sale for settlement", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_r = c.post("/api/customer-settlements", json={"customer_id": _v345_cust, "amount": 11, "payment_method": "cash"}, headers=Hadmin)
+check("settlement cannot exceed outstanding", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_r = c.post("/api/customer-settlements", json={"customer_id": _v345_cust, "amount": 4, "payment_method": "cash"}, headers=Hadmin)
+check("partial settlement accepted", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_r = c.post("/api/customer-settlements", json={"customer_id": _v345_cust, "amount": 7, "payment_method": "cash"}, headers=Hadmin)
+check("settlement remaining cap", _r.status_code == 400, (_r.status_code, _r.get_json()))
+
+# Spoilage: required line + positive quantity + actually available stock; rejected calls post nothing.
+_v345_spoil = c.post("/api/items", json={"sku": "V345-SPOIL", "name_ar": "صنف هالك", "type": "product", "uom": "piece"}, headers=Hadmin).get_json().get("id")
+_r = c.post("/api/spoilage", json={}, headers=Hadmin)
+check("empty spoilage rejected", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_r = c.post("/api/spoilage", json={"item_id": _v345_spoil, "quantity": 1, "reason": "فحص"}, headers=Hadmin)
+check("spoilage on zero stock rejected", _r.status_code == 400 and "المخزون غير كافٍ" in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
+_r = c.post("/api/spoilage", json={"item_id": _v345_spoil, "quantity": -1, "reason": "فحص"}, headers=Hadmin)
+check("negative spoilage rejected", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_v345_items = {i["id"]: i for i in c.get("/api/items", headers=Hadmin).get_json().get("items", [])}
+check("rejected spoilage leaves stock unchanged", float((_v345_items.get(_v345_spoil) or {}).get("current_stock") or 0) == 0, _v345_items.get(_v345_spoil))
+
+# Empty documents are not created.
+_grn_before = len(c.get("/api/goods-receipts", headers=Hadmin).get_json().get("goods_receipts", []))
+_r = c.post("/api/goods-receipts", json={}, headers=Hadmin)
+check("empty GRN rejected", _r.status_code == 400 and (_r.get_json() or {}).get("success") is False, (_r.status_code, _r.get_json()))
+_grn_after = len(c.get("/api/goods-receipts", headers=Hadmin).get_json().get("goods_receipts", []))
+check("empty GRN creates no record", _grn_after == _grn_before, (_grn_before, _grn_after))
+_wo_before = len(c.get("/api/work-orders", headers=Hadmin).get_json().get("work_orders", []))
+_r = c.post("/api/work-orders", json={}, headers=Hadmin)
+check("empty work order rejected", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_wo_after = len(c.get("/api/work-orders", headers=Hadmin).get_json().get("work_orders", []))
+check("empty work order creates no record", _wo_after == _wo_before, (_wo_before, _wo_after))
+
+# Clean user-facing DB validation errors.
+_r = c.post("/api/items", json={"sku": "V345-VALID", "name_ar": "تكرار", "type": "product", "uom": "piece"}, headers=Hadmin)
+_msg = (_r.get_json() or {}).get("message", "")
+check("duplicate SKU has clean Arabic message", _r.status_code == 400 and any("\u0600" <= ch <= "\u06ff" for ch in _msg)
+      and not any(x in _msg.lower() for x in ("sqlite", "postgres", "unique constraint", "violates", "insert into")), (_r.status_code, _r.get_json()))
+_r = c.post("/api/items", json={}, headers=Hadmin)
+check("item required fields rejected cleanly", _r.status_code == 400 and any("\u0600" <= ch <= "\u06ff" for ch in (_r.get_json() or {}).get("message", "")), (_r.status_code, _r.get_json()))
+_r = c.post("/api/recipes", json={}, headers=Hadmin)
+_msg = (_r.get_json() or {}).get("message", "")
+check("recipe name rejected cleanly", _r.status_code == 400 and any("\u0600" <= ch <= "\u06ff" for ch in _msg)
+      and not any(x in _msg.lower() for x in ("sqlite", "postgres", "not null constraint", "violates", "insert into")), (_r.status_code, _r.get_json()))
+
+# Petty cash belongs to its cost center in departmental P&L.
+from app import _today_riyadh  # noqa
+_v345_period = _today_riyadh().strftime("%Y-%m")
+_v345_center = c.post("/api/cost-centers", json={"code": "V345-PETTY", "name_ar": "مركز نثرية", "center_type": "profit"}, headers=Hadmin).get_json().get("id")
+_r = c.post("/api/petty-cash", json={"employee_name": "فحص", "description": "مصروف", "amount": 12,
+            "cost_center_id": _v345_center, "expense_date": _today_riyadh().isoformat()}, headers=Hadmin)
+check("v345 petty cash fixture", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
+_r = c.get(f"/api/reports/departmental-pl?from={_v345_period}-01&to={_v345_period}-31", headers=Hadmin)
+_row = next((x for x in (_r.get_json() or {}).get("departmental_pl", []) if x.get("center_id") == _v345_center), None)
+check("departmental P&L includes petty cash", bool(_row) and abs(float(_row.get("direct_costs") or 0) - 12) < 0.01, _row or _r.get_json())
+
+# Invalid VAT periods are rejected instead of silently returning empty data.
+for _period_bad in ("not-a-period", "2026-13", "2026-00", "2026-02-30", "2026-12-99"):
+    _r = c.get("/api/reports/vat?period=" + _period_bad, headers=Hadmin)
+    check("VAT rejects invalid period " + _period_bad, _r.status_code == 400 and bool((_r.get_json() or {}).get("message")), (_r.status_code, _r.get_json()))
+_r = c.get("/api/reports/vat?from=2026-12-99&to=2026-12-01", headers=Hadmin)
+check("VAT rejects invalid date", _r.status_code == 400, (_r.status_code, _r.get_json()))
+_r = c.get("/api/reports/vat?from=2026-12-09&to=2026-12-01", headers=Hadmin)
+check("VAT rejects reversed range", _r.status_code == 400, (_r.status_code, _r.get_json()))
+
+# Generating a newer reset code does not invalidate an older unused code;
+# invalid and expired are different; email can identify the user; 30-minute helper boundary.
+_plat = c.get("/api/platform/users", headers=Hadmin).get_json() or {}
+_plat_user = next((u for u in _plat.get("users", []) if u.get("username") == "admin"), None)
+check("platform owner finds admin reset target", bool(_plat_user), _plat.get("users", [])[:1])
+if _plat_user:
+    _uid = _plat_user["id"]
+    _rc1 = c.post(f"/api/platform/users/{_uid}/reset-code", json={}, headers=Hadmin).get_json() or {}
+    _rc2 = c.post(f"/api/platform/users/{_uid}/reset-code", json={}, headers=Hadmin).get_json() or {}
+    check("second reset code generated", bool(_rc1.get("code") and _rc2.get("code")), (_rc1, _rc2))
+    _r = c.post("/api/auth/reset-password", json={"username": "admin", "code": _rc1.get("code"), "new_password": "newpass1"})
+    check("first reset code remains valid after resend", (_r.get_json() or {}).get("success") is True, _r.get_json())
+    _r = c.post("/api/auth/reset-password", json={"username": "admin", "code": "not-a-code", "new_password": "newpass2"})
+    check("invalid reset code separated from expired", (_r.get_json() or {}).get("message") == "Invalid code", _r.get_json())
+
+from app import _reset_code_expired  # noqa
+check("reset code 30-minute boundary helper",
+      _reset_code_expired(datetime.datetime.now() + datetime.timedelta(minutes=29)) is False
+      and _reset_code_expired(datetime.datetime.now() - datetime.timedelta(minutes=1)) is True
+      and _reset_code_expired(datetime.datetime.now() + datetime.timedelta(minutes=31)) is False)
+check("reset query accepts email + trimmed username", "LOWER(TRIM(email))" in src and "LOWER(TRIM(username))" in src
+      and "data.get('username') or data.get('email')" in src)
+check("dark mode + platform owner guards verified",
+      "function toggleTheme" in _fe_src and "erp_theme" in _fe_src and "html.dark" in _fe_src
+      and "id === 'platform' && !window._isPlatformOwner" in _fe_src)
+
 # --- Owner-authorized test-data cleanup: dry run reports, real run archives + deletes TEST only ---
 _cln_item = c.post("/api/items", json={"sku": "TEST-CLN-1", "name_ar": "صنف تنظيف", "type": "product", "uom": "piece",
                                        "standard_cost": 5, "current_cost": 5, "current_stock": 0}, headers=Hadmin).get_json()
+_cln_id = _cln_item.get("id") or _cln_item.get("item_id")
 _cln_id = _cln_item.get("id") or _cln_item.get("item_id")
 _r = c.post("/api/inventory/movements", json={"item_id": _cln_id, "movement_type": "in", "quantity": 2, "unit_cost": 5, "store_id": MAIN}, headers=Hadmin)
 check("cleanup fixture movement recorded", (_r.get_json() or {}).get("success") is True, _r.get_json())
