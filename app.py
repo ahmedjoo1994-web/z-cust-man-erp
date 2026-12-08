@@ -2859,7 +2859,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.45'
+        'version': '3.4.46'
     })
 
 # ============================================================
@@ -4994,7 +4994,7 @@ def import_preview(current_user):
     try:
         columns, rows = _parse_tabular(upload)
     except Exception as e:
-        return jsonify({'success': False, 'message': f'Could not parse file: {e}'}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر قراءة الملف. تأكد من صحة التنسيق والبيانات.')}), 400
     total_rows = len(rows)
     if kind == 'items':
         rows = [_alias_row(r) for r in rows]
@@ -5073,7 +5073,13 @@ def import_items_confirm(current_user):
                     new_id = cursor.lastrowid
                 stock_in = _fval(row, 'current_stock')
                 if stock_in > 0:
-                    record_movement(cursor, db_type, current_user['company_id'], new_id, 'in', stock_in, cur_cost, reference_type='import_opening')
+                    _mid = record_movement(cursor, db_type, current_user['company_id'], new_id, 'in', stock_in, cur_cost, reference_type='import_opening')
+                    _opening_amount = round(float(stock_in or 0) * float(cur_cost or 0), 2)
+                    if _mid and _opening_amount > 0.005:
+                        safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _today_riyadh().isoformat(),
+                                          f"Opening stock {sku}", 'opening_inventory', _mid,
+                                          [{'account_code': '1310', 'debit': _opening_amount, 'credit': 0},
+                                           {'account_code': '3120', 'debit': 0, 'credit': _opening_amount}])
                 inserted += 1
         except Exception as e:
             errors.append({'row': idx, 'message': _safe_user_error(e)})
@@ -5106,7 +5112,7 @@ def import_items_file(current_user):
     try:
         _columns, raw_rows = _parse_tabular(upload)
     except Exception as e:
-        return jsonify({'success': False, 'message': f'Could not parse file: {e}'}), 400
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر قراءة الملف. تأكد من صحة التنسيق والبيانات.')}), 400
     if len(raw_rows) > 50000:
         return jsonify({'success': False, 'message': f'File has {len(raw_rows)} rows — maximum 50000 per import'}), 400
     errors = []
@@ -5200,6 +5206,26 @@ def import_items_file(current_user):
                     (item_id, movement_type, quantity, unit_cost, total_cost, reference_type, reference_doc_id, notes, store_id, cost_center_id, batch_no, expiry_date, company_id)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", mv_params)
                 openings = len(mv_params)
+                # Opening physical stock must also be opened in the general ledger.
+                # Item rows already contain the stock; only the journal is added.
+                for sku, qty, ucost in stock_rows:
+                    iid = idmap.get(sku)
+                    if iid is None:
+                        continue
+                    opening_amount = round(float(qty or 0) * float(ucost or 0), 2)
+                    if opening_amount <= 0.005:
+                        continue
+                    cursor.execute(f"""SELECT id FROM inventory_movements
+                        WHERE item_id = {p} AND company_id = {p} AND reference_type = 'import_opening'
+                        ORDER BY id DESC LIMIT 1""", (iid, company_id))
+                    _mid_row = dict_fetchone(cursor, db_type) or {}
+                    _mid = _mid_row.get('id')
+                    if not _mid:
+                        continue
+                    safe_post_journal(cursor, db_type, company_id, current_user.get('username'), _today_riyadh().isoformat(),
+                                      f"Opening stock {sku}", 'opening_inventory', _mid,
+                                      [{'account_code': '1310', 'debit': opening_amount, 'credit': 0},
+                                       {'account_code': '3120', 'debit': 0, 'credit': opening_amount}])
             if layer_params:
                 cursor.executemany("""INSERT INTO inventory_layers (item_id,store_id,qty_remaining,unit_cost,batch_no,expiry_date,reference_type,reference_id,company_id)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""" if db_type == 'postgres' else """INSERT INTO inventory_layers (item_id,store_id,qty_remaining,unit_cost,batch_no,expiry_date,reference_type,reference_id,company_id)
