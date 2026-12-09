@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.47 -->
+    <!-- Z Cust Man ERP v3.4.48 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.47</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.48</span></p>
         </div>
     </div>
 
@@ -1063,7 +1063,8 @@
                             <input id="return-reason" placeholder="سبب المرتجع" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <button id="return-submit-btn" type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium disabled:opacity-60">تسجيل مرتجع + إشعار دائن</button>
                         </form>
-                        <p class="text-xs text-gray-500 mt-2">الكمية المرتجعة لا تتجاوز المبيع أو المرتجع السابق. المخزون يرجع والقيد العكسي وVAT يتم عكسهما.</p>
+                        <p id="return-status" class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">اختر عملية بيع لعرض البنود القابلة للمرتجع.</p>
+                        <p class="text-xs text-gray-500 mt-2">الكمية المرتجعة لا تتجاوز المبيع أو المرتجع السابق. المخزون يرجع والقيد العكسي وVAT يتم عكسهما. لو مفيش مبيعات أو كميات متبقية، النظام يوضح السبب ولا ينشئ مرتجعًا.</p>
                     </div>
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
                         <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
@@ -1760,7 +1761,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.47</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.48</span></p>
             </div>
         </footer>
 
@@ -2243,6 +2244,7 @@
 
             if (res.status === 401 && !endpoint.includes('/auth/login')) {
                 logout();
+                showLoginError('انتهت الجلسة أو انتهت صلاحية الدخول. سجّل الدخول مرة أخرى — عملك المحفوظ على السيرفر لم يُحذف.');
                 throw new Error('Unauthorized');
             }
             const subscriptionBlocked = res.status === 403 && data && ['trial_expired', 'paid_expired', 'suspended'].includes(data.code);
@@ -3287,10 +3289,22 @@
                 return `${label} ${line.item_id || line.recipe_id || '-'} — المبيع ${line.quantity || 0}، المتبقي ${line.remaining_qty}`;
             }, 'لا توجد كميات متبقية');
             const qty = document.getElementById('return-qty');
+            const lineSelect = document.getElementById('return-line'); const submit = document.getElementById('return-submit-btn'); const reason = document.getElementById('return-reason');
+            const hasSales = (window._salesCache || []).length > 0; const hasAvailable = available.length > 0;
             if (qty) {
-                const maxRemaining = available.length ? Math.max(...available.map(line => line.remaining_qty)) : 0;
-                qty.max = maxRemaining || '';
-                qty.value = maxRemaining ? String(Math.min(1, maxRemaining)) : '1';
+                const maxRemaining = hasAvailable ? Math.max(...available.map(line => line.remaining_qty)) : 0;
+                qty.max = maxRemaining || 0; qty.value = maxRemaining ? String(Math.min(1, maxRemaining)) : '';
+                qty.disabled = !hasAvailable; qty.required = hasAvailable;
+            }
+            if (lineSelect) lineSelect.disabled = !hasAvailable;
+            if (submit) submit.disabled = !hasAvailable;
+            if (reason) reason.disabled = !hasAvailable;
+            const status = document.getElementById('return-status');
+            if (status) {
+                status.textContent = !hasSales ? 'لا توجد مبيعات على الإطلاق. اعمل بيعًا أولاً؛ المرتجع مش هيتسجل من فراغ.'
+                    : !saleId ? 'اختر عملية بيع لعرض بنودها والكميات المتبقية.'
+                    : !hasAvailable ? 'كل بنود هذا البيع مرتجعة بالكامل أو مفيش كمية متبقية للإرجاع.'
+                    : `يوجد ${available.length} بند قابل للمرتجع. اختر البند والكمية حتى المتبقي.`;
             }
             window._returnPending = null;
         }
@@ -3343,7 +3357,7 @@
                         <td class="px-4 py-3">${s.sale_date ? new Date(s.sale_date).toLocaleDateString('ar-SA') : '-'}</td>`;
                     tb.appendChild(tr);
                 });
-                setOptions('return-sale', window._salesCache, s => `${s.sale_number || '-'} — ${(parseFloat(s.total_amount || 0)).toFixed(2)}`, 'اختر البيع');
+                setOptions('return-sale', window._salesCache, s => `${s.sale_number || '-'} — ${(parseFloat(s.total_amount || 0)).toFixed(2)}`, window._salesCache.length ? 'اختر البيع' : 'لا توجد مبيعات للإرجاع');
                 renderReturnLineOptions();
             } catch (e) { console.error(e); }
             try {
