@@ -2902,7 +2902,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.49'
+        'version': '3.4.50'
     })
 
 # ============================================================
@@ -4103,7 +4103,7 @@ def add_pos_sale(current_user):
 def _sales_return_line_money(orig, sale, all_items, return_qty):
     """Scale a POS line's recorded net/VAT/gross/cost to a returned quantity.
 
-    v3.4.49 stores per-line net + VAT. For legacy lines, allocate sale-level
+    v3.4.50 stores per-line net + VAT. For legacy lines, allocate sale-level
     net + VAT proportionally by original line gross when per-line data is not
     reconstructable; never invent a revenue/VAT split.
     """
