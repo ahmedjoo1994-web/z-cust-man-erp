@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.51 -->
+    <!-- Z Cust Man ERP v3.4.52 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.51</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.52</span></p>
         </div>
     </div>
 
@@ -1614,10 +1614,10 @@
                                 <p class="text-xs text-gray-500 mt-1">اختيار الدولة يعبّي العملة ونسبة ضريبة القيمة المضافة القياسية تلقائياً — وتقدر تعدّل النسبة يدوياً بعد كده.</p>
                             </div>
                             <div class="grid grid-cols-2 gap-2">
-                                <div><label class="block text-sm font-medium text-gray-700 mb-1">رمز العملة (ISO)</label><input id="set-currency-code" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="EGP"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">رمز العملة (ISO)</label><input id="set-currency-code" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="SAR"></div>
                                 <div><label class="block text-sm font-medium text-gray-700 mb-1">رمز العرض</label><input id="set-symbol" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ج.م"></div>
                             </div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">اسم العملة</label><input id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="جنيه مصري"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">اسم العملة</label><input id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ريال سعودي"></div>
                             <div><label class="block text-sm font-medium text-gray-700 mb-1">نسبة ضريبة القيمة المضافة %</label><input id="set-vat" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="14"></div>
                             <button class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">حفظ الإعدادات</button>
                         </form>
@@ -1761,7 +1761,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.51</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.52</span></p>
             </div>
         </footer>
 
@@ -5466,6 +5466,7 @@
                         o.textContent = `${pr.country_name_ar} — ${pr.base_currency} (ضريبة ${pr.vat_rate}%)`;
                         sel.appendChild(o);
                     });
+                    sel.value = 'SA';
                 }
             } catch (e) { console.error('loadPublicPresets', e); }
         }

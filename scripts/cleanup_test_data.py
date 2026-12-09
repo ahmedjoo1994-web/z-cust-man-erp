@@ -16,6 +16,7 @@ import datetime
 import decimal
 import json
 import os
+import re
 import sys
 
 
@@ -52,13 +53,22 @@ def main():
         sys.exit(2)
     conn = psycopg2.connect(url, cursor_factory=psycopg2.extras.RealDictCursor)
     cur = conn.cursor()
+    cur.execute("SET SESSION idle_in_transaction_session_timeout = 0")
+    cur.execute("SET SESSION statement_timeout = 0")
+    cur.execute("SET SESSION lock_timeout = 0")
 
     def _all(table):
+        started = datetime.datetime.now()
+        print(f"cleanup-scan [{table}]: start", flush=True)
         try:
             cur.execute(f'SELECT * FROM "{table}"')
-            return [dict(r) for r in cur.fetchall()]
-        except Exception:
+            rows = [dict(r) for r in cur.fetchall()]
+            conn.rollback()  # scans are read-only; don't hold idle transactions during full scans
+            print(f"cleanup-scan [{table}]: {len(rows)} row(s) in {(datetime.datetime.now() - started).total_seconds():.1f}s", flush=True)
+            return rows
+        except Exception as e:
             conn.rollback()
+            print(f"cleanup-scan [{table}]: skipped type={type(e).__name__}", flush=True)
             return []
 
     def _ids(rows, fields):
@@ -103,7 +113,8 @@ def main():
     prs_all = _all("purchase_requisitions")
     pr_ids += [r["id"] for r in prs_all if _is_test(r.get("pr_number")) and r["id"] not in pr_ids]
     deposits = _all("customer_deposits")
-    deposit_ids = [r["id"] for r in deposits if r.get("customer_name") in customer_names]
+    deposit_ids = [r["id"] for r in deposits
+                   if r.get("customer_name") in customer_names or _is_test(r.get("customer_name")) or _is_test(r.get("notes"))]
     settlements = _all("customer_settlements")
     settlement_ids = [r["id"] for r in settlements if r.get("customer_id") in set(customer_ids)]
     transfers = _all("internal_transfers")
@@ -127,6 +138,7 @@ def main():
                 "asset_purchase": asset_ids, "depreciation": asset_ids, "inventory_movement": movement_ids,
                 "goods_receipt": grn_ids, "item_writeoff": item_ids,
                 "sales_return": sales_return_ids, "sales_return_cogs": sales_return_ids,
+                "customer_deposit": deposit_ids, "customer_deposit_recognition": deposit_ids,
                 "opening_inventory": list(item_ids) + list(movement_ids)}
     journal_ids = [r["id"] for r in journals
                    if _is_test(r.get("description")) or r.get("reference_id") in _ref_map.get(r.get("reference_type"), [])]
@@ -141,6 +153,7 @@ def main():
 
     if not dry_run:
         cur.execute("CREATE TABLE IF NOT EXISTS test_data_archive (id SERIAL PRIMARY KEY, source_table VARCHAR(100) NOT NULL, row_json TEXT NOT NULL, archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        conn.commit()
 
     def _by_ids(rows, ids):
         idset = set(ids)
@@ -150,9 +163,23 @@ def main():
         counts[label] = len(rows)
         if dry_run or not rows:
             return
-        cur.executemany("INSERT INTO test_data_archive (source_table, row_json) VALUES (%s,%s)",
-                        [(label, json.dumps({k: _json_safe(v) for k, v in r.items()}, default=str)) for r in rows])
-        cur.executemany(delete_sql, delete_params)
+        chunk_size = 250
+        archive_rows = [(label, json.dumps({k: _json_safe(v) for k, v in r.items()}, default=str)) for r in rows]
+        psycopg2.extras.execute_values(
+            cur,
+            "INSERT INTO test_data_archive (source_table, row_json) VALUES %s",
+            archive_rows,
+            page_size=chunk_size,
+        )
+        match = re.fullmatch(r"DELETE FROM (\w+) WHERE (\w+) = %s", delete_sql)
+        if match and delete_params and all(len(p) == 1 for p in delete_params):
+            table, column = match.groups()
+            values = [p[0] for p in delete_params]
+            cur.execute(f"DELETE FROM {table} WHERE {column} = ANY(%s)", (values,))
+        else:
+            for start in range(0, len(delete_params), chunk_size):
+                cur.executemany(delete_sql, delete_params[start:start + chunk_size])
+        conn.commit()
         print(f"cleanup-test-data [{label}]: {len(rows)} row(s) archived and deleted", flush=True)
 
     journal_lines = [r for r in journal_lines_all if r.get("journal_id") in set(journal_ids)]

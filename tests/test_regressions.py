@@ -439,7 +439,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v37" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v38" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -825,8 +825,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.51<" in _fe_src and "<!-- Z Cust Man ERP v3.4.51 -->" in _fe_src and "'version': '3.4.51'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v37" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.52<" in _fe_src and "<!-- Z Cust Man ERP v3.4.52 -->" in _fe_src and "'version': '3.4.52'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v38" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -1036,6 +1036,11 @@ check("expired session explains login + saved work",
 check("sales return empty state + disabled controls",
       'id="return-status"' in _fe_src and "لا توجد مبيعات على الإطلاق" in _fe_src
       and "submit.disabled = !hasAvailable" in _fe_src and "lineSelect.disabled = !hasAvailable" in _fe_src)
+check("Saudi/SAR defaults replace Egypt/EGP assumptions",
+      'id="set-currency-code" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="SAR"' in _fe_src
+      and 'id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ريال سعودي"' in _fe_src
+      and 'placeholder="EGP"' not in _fe_src and 'placeholder="جنيه مصري"' not in _fe_src
+      and "sel.value = 'SA';" in _fe_src and "DEFAULT 'EGP'" not in src)
 check("dashboard shows selected currency name + symbol without extra language",
       'class="curr-name font-bold"' in _fe_src and 'class="curr-symbol"' in _fe_src
       and 'class="curr-code"' not in _fe_src and "document.querySelectorAll('.curr-code')" not in _fe_src
