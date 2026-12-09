@@ -439,7 +439,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v36" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v37" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -825,8 +825,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.50<" in _fe_src and "<!-- Z Cust Man ERP v3.4.50 -->" in _fe_src and "'version': '3.4.50'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v36" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.51<" in _fe_src and "<!-- Z Cust Man ERP v3.4.51 -->" in _fe_src and "'version': '3.4.51'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v37" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -898,7 +898,7 @@ check("booking on checkout day accepted", (_r.get_json() or {}).get("success") i
 _inv_seg = _fe_src.split("async function loadInventory()")[1].split("async function loadInventoryItems")[0]
 check("inventory shows item loading placeholder before meta fetch", "جارٍ تحميل الأصناف..." in _inv_seg)
 check("no English company-name flash defaults in UI", ">Z Cust Man ERP<" not in _fe_src and "'Z Cust Man ERP'" not in _fe_src and ">نظام Z Cust Man ERP<" not in _fe_src)
-check("currency labels stay hidden until settings arrive", ".curr-symbol,.curr-name{visibility:hidden}" in _fe_src and "el.style.visibility = ''" in _fe_src)
+check("currency labels stay hidden until settings arrive", ".curr-symbol,.curr-name{visibility:hidden}" in _fe_src and "el.style.visibility = 'visible'" in _fe_src)
 check("failed settings fetch never reveals the dash currency", "if (!data || !data.settings) throw new Error('settings unavailable');" in _fe_src and "CURR.name === '—'" in _fe_src)
 check("unit-less occupancy purge backs up before deleting", "INSERT INTO occupancy_records_backup" in src
       and src.index("INSERT INTO occupancy_records_backup") < src.index("DELETE FROM occupancy_records WHERE unit_id IS NULL")
