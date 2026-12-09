@@ -439,7 +439,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v34" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v35" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -825,8 +825,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.48<" in _fe_src and "<!-- Z Cust Man ERP v3.4.48 -->" in _fe_src and "'version': '3.4.48'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v34" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.49<" in _fe_src and "<!-- Z Cust Man ERP v3.4.49 -->" in _fe_src and "'version': '3.4.49'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v35" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -910,7 +910,7 @@ check("movement without item rejected in Arabic", _r.status_code == 400 and "ا�
       and "Item None not found" not in (_r.get_json() or {}).get("message", ""), (_r.status_code, _r.get_json()))
 check("record_movement item errors are Arabic at the source", "Item {item_id} not found" not in src and "اختر الصنف أولًا — لم يتم تحديد صنف" in src)
 
-# --- Instinct v3.4.48: validation, report linkage, reset-code and clean DB errors ---
+# --- Instinct v3.4.49: validation, report linkage, reset-code and clean DB errors ---
 _v345_item = c.post("/api/items", json={"sku": "V345-VALID", "name_ar": "صنف التحقق", "type": "product", "uom": "piece",
                                         "standard_cost": 1, "current_cost": 1, "current_stock": 0}, headers=Hadmin).get_json()
 _v345_id = _v345_item.get("id") or _v345_item.get("item_id")
@@ -1036,6 +1036,9 @@ check("expired session explains login + saved work",
 check("sales return empty state + disabled controls",
       'id="return-status"' in _fe_src and "لا توجد مبيعات على الإطلاق" in _fe_src
       and "submit.disabled = !hasAvailable" in _fe_src and "lineSelect.disabled = !hasAvailable" in _fe_src)
+check("dashboard shows selected currency name + symbol + code",
+      'class="curr-name font-bold"' in _fe_src and 'class="curr-symbol"' in _fe_src
+      and 'class="curr-code"' in _fe_src and "document.querySelectorAll('.curr-code')" in _fe_src)
 
 # --- Owner-authorized test-data cleanup: dry run reports, real run archives + deletes TEST only ---
 _cln_item = c.post("/api/items", json={"sku": "TEST-CLN-1", "name_ar": "صنف تنظيف", "type": "product", "uom": "piece",
