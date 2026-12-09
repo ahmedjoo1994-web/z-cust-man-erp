@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.46 -->
+    <!-- Z Cust Man ERP v3.4.47 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.46</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.47</span></p>
         </div>
     </div>
 
@@ -1050,6 +1050,30 @@
                             </div>
                         </div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-xs">رقم البيع</th><th class="px-4 py-2 text-xs">المركز</th><th class="px-4 py-2 text-xs">النوع</th><th class="px-4 py-2 text-xs">الإيراد</th><th class="px-4 py-2 text-xs">التكلفة</th><th class="px-4 py-2 text-xs">التاريخ</th></tr></thead><tbody id="sales-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6" id="sales-returns-section">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">مرتجع مبيعات / إشعار دائن</h3>
+                        <form id="sales-return-form" class="space-y-3">
+                            <select id="return-sale" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <select id="return-line" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="return-qty" type="number" min="0.001" step="0.001" value="1" required placeholder="كمية المرتجع" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="return-reason" placeholder="سبب المرتجع" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <button id="return-submit-btn" type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium disabled:opacity-60">تسجيل مرتجع + إشعار دائن</button>
+                        </form>
+                        <p class="text-xs text-gray-500 mt-2">الكمية المرتجعة لا تتجاوز المبيع أو المرتجع السابق. المخزون يرجع والقيد العكسي وVAT يتم عكسهما.</p>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-2">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h3 class="font-bold text-gray-900">المرتجعات + إشعارات دائنة</h3>
+                            <div class="flex gap-2">
+                                <button onclick="downloadExport('sales-returns')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button>
+                                <button onclick="printElements('مرتجعات المبيعات',['sales-returns-table'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive"><table id="sales-returns-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">رقم المرتجع</th><th class="px-3 py-2 text-xs">البيع</th><th class="px-3 py-2 text-xs">المركز</th><th class="px-3 py-2 text-xs">الإجمالي</th><th class="px-3 py-2 text-xs">VAT</th><th class="px-3 py-2 text-xs">التاريخ</th></tr></thead><tbody id="sales-returns-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
 
@@ -1736,7 +1760,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.46</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.47</span></p>
             </div>
         </footer>
 
@@ -3235,12 +3259,80 @@
             } catch (e) { console.error(e); }
         }
 
+        window._salesCache = [];
+        window._salesReturns = [];
+        window._returnSubmitting = false;
+        window._returnPending = null;
+
+        function _returnedQtyByLine() {
+            const returned = {};
+            (window._salesReturns || []).forEach(r => (r.items || []).forEach(line => {
+                const key = String(line.sale_item_id);
+                returned[key] = (returned[key] || 0) + parseFloat(line.quantity || 0);
+            }));
+            return returned;
+        }
+
+        function renderReturnLineOptions() {
+            const saleId = document.getElementById('return-sale')?.value || '';
+            const sale = (window._salesCache || []).find(s => String(s.id) === String(saleId));
+            const returned = _returnedQtyByLine();
+            const available = ((sale && sale.items) || []).map(line => {
+                const alreadyReturned = returned[String(line.id)] || 0;
+                const sold = parseFloat(line.quantity || 0);
+                return { ...line, remaining_qty: Math.max(0, sold - alreadyReturned) };
+            }).filter(line => line.remaining_qty > 0.000001);
+            setOptions('return-line', available, line => {
+                const label = line.line_type === 'recipe' ? 'وصفة' : 'صنف';
+                return `${label} ${line.item_id || line.recipe_id || '-'} — المبيع ${line.quantity || 0}، المتبقي ${line.remaining_qty}`;
+            }, 'لا توجد كميات متبقية');
+            const qty = document.getElementById('return-qty');
+            if (qty) {
+                const maxRemaining = available.length ? Math.max(...available.map(line => line.remaining_qty)) : 0;
+                qty.max = maxRemaining || '';
+                qty.value = maxRemaining ? String(Math.min(1, maxRemaining)) : '1';
+            }
+            window._returnPending = null;
+        }
+
+        function updateReturnQtyLimit() {
+            const lineId = document.getElementById('return-line')?.value || '';
+            const saleId = document.getElementById('return-sale')?.value || '';
+            const sale = (window._salesCache || []).find(s => String(s.id) === String(saleId));
+            const line = ((sale && sale.items) || []).find(x => String(x.id) === String(lineId));
+            if (!line) return;
+            const returned = _returnedQtyByLine()[String(line.id)] || 0;
+            const remaining = Math.max(0, parseFloat(line.quantity || 0) - returned);
+            const qty = document.getElementById('return-qty');
+            if (qty) { qty.max = remaining; qty.value = String(Math.min(parseFloat(qty.value || 1) || 1, remaining || 1)); }
+            window._returnPending = null;
+        }
+
+        function renderSalesReturns() {
+            const tb = document.getElementById('sales-returns-body');
+            if (!tb) return;
+            tb.innerHTML = '';
+            const rows = (window._salesReturns || []).slice(0, 100);
+            if (!rows.length) {
+                const tr = document.createElement('tr'); const td = document.createElement('td'); td.className='px-3 py-3 text-gray-400'; td.colSpan=6; td.textContent='لا توجد مرتجعات'; tr.appendChild(td); tb.appendChild(tr); return;
+            }
+            rows.forEach(r => {
+                const tr = document.createElement('tr'); tr.className='hover:bg-gray-50';
+                const values = [r.return_number || r.credit_note_number || '-', r.sale_number || '-', r.center_name || '-',
+                    (parseFloat(r.total_amount || 0)).toFixed(2), (parseFloat(r.vat_amount || 0)).toFixed(2),
+                    r.return_date ? new Date(r.return_date).toLocaleString('ar-SA') : '-'];
+                values.forEach(v => { const td=document.createElement('td'); td.className='px-3 py-2'; td.textContent=String(v); tr.appendChild(td); });
+                tb.appendChild(tr);
+            });
+        }
+
         async function loadSalesSection() {
             await loadMeta();
             try {
                 const data = await fetchAPI('/pos-sales');
                 const tb = document.getElementById('sales-table-body');
                 tb.innerHTML = '';
+                window._salesCache = data.sales || [];
                 (data.sales || []).forEach(s => {
                     const tr = document.createElement('tr');
                     tr.className = 'hover:bg-gray-50';
@@ -3251,9 +3343,47 @@
                         <td class="px-4 py-3">${s.sale_date ? new Date(s.sale_date).toLocaleDateString('ar-SA') : '-'}</td>`;
                     tb.appendChild(tr);
                 });
+                setOptions('return-sale', window._salesCache, s => `${s.sale_number || '-'} — ${(parseFloat(s.total_amount || 0)).toFixed(2)}`, 'اختر البيع');
+                renderReturnLineOptions();
+            } catch (e) { console.error(e); }
+            try {
+                const returnData = await fetchAPI('/sales-returns');
+                window._salesReturns = returnData.sales_returns || returnData.returns || returnData.credit_notes || [];
+                renderSalesReturns(); renderReturnLineOptions();
             } catch (e) { console.error(e); }
             loadReceivables();
         }
+
+        document.getElementById('return-sale')?.addEventListener('change', renderReturnLineOptions);
+        document.getElementById('return-line')?.addEventListener('change', updateReturnQtyLimit);
+        document.getElementById('sales-return-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault(); if (window._returnSubmitting) return;
+            const saleId = document.getElementById('return-sale').value;
+            const saleItemId = document.getElementById('return-line').value;
+            const qty = parseFloat(document.getElementById('return-qty').value || 0);
+            const reason = document.getElementById('return-reason').value.trim();
+            if (!saleId || !saleItemId) { showToast('اختر البيع والبند المرتجع', 'danger'); return; }
+            if (!Number.isFinite(qty) || qty <= 0) { showToast('كمية المرتجع يجب أن تكون أكبر من صفر', 'danger'); return; }
+            const sale = (window._salesCache || []).find(s => String(s.id) === String(saleId));
+            const line = ((sale && sale.items) || []).find(x => String(x.id) === String(saleItemId)); if (!line) { showToast('البند غير موجود', 'danger'); return; }
+            const alreadyReturned = _returnedQtyByLine()[String(line.id)] || 0; const remaining = Math.max(0, parseFloat(line.quantity || 0) - alreadyReturned);
+            if (qty > remaining + 0.0001) { showToast('الكمية المرتجعة تتجاوز المتبقي: ' + remaining, 'danger'); return; }
+            const payloadKey = JSON.stringify({ saleId, saleItemId, qty, reason });
+            if (!window._returnPending || window._returnPending.payloadKey !== payloadKey) {
+                const generatedKey = (window.crypto && typeof window.crypto.randomUUID === 'function') ? window.crypto.randomUUID() : `return-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+                window._returnPending = { payloadKey, key: generatedKey };
+            }
+            const btn = document.getElementById('return-submit-btn'); const original = btn ? btn.textContent : ''; window._returnSubmitting=true; if(btn){btn.disabled=true;btn.textContent='جاري تسجيل المرتجع...';}
+            try {
+                const res = await fetchAPI(`/pos-sales/${saleId}/returns`, { method: 'POST', body: JSON.stringify({ items:[{sale_item_id:parseInt(saleItemId),quantity:qty}], reason: reason || 'مرتجع مبيعات', idempotency_key: window._returnPending.key }) });
+                if (res.success) {
+                    showToast(res.duplicate ? 'المرتجع مسجل بالفعل' : `تم إصدار إشعار دائن ${res.return_number || res.credit_note_number || ''}`);
+                    window._returnPending=null; document.getElementById('return-reason').value='';
+                    await loadSalesSection(); loadDashboard(); loadReports(); if (document.getElementById('accounting')) loadAccounting();
+                } else { window._returnPending=null; showToast(res.message || 'فشل تسجيل المرتجع', 'danger'); }
+            } catch (err) { showToast('تعذر الاتصال — لو تكرر الضغط سيتم منع التكرار', 'danger'); }
+            finally { window._returnSubmitting=false; if(btn){btn.disabled=false;btn.textContent=original || 'تسجيل مرتجع + إشعار دائن';} }
+        });
 
         async function loadDiving() {
             await loadMeta();

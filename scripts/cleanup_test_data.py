@@ -114,9 +114,19 @@ def main():
     journal_lines_all = _all("journal_lines")
     ing_all = _all("recipe_ingredients")
     journals = _all("journal_entries")
+    sales_returns_all = _all("sales_returns")
+    sales_return_items_all = _all("sales_return_items")
+    sales_return_ids = _ids(sales_returns_all, ("return_number", "reason"))
+    for _sr in sales_returns_all:
+        if _sr.get("sale_id") in set(sale_ids) or _sr.get("customer_id") in set(customer_ids):
+            if _sr.get("id") not in sales_return_ids: sales_return_ids.append(_sr["id"])
+    for _sri in sales_return_items_all:
+        if (_sri.get("item_id") in set(item_ids) or _sri.get("recipe_id") in set(recipe_ids)) and _sri.get("return_id") not in sales_return_ids:
+            sales_return_ids.append(_sri["return_id"])
     _ref_map = {"pos_sale": sale_ids, "pos_cogs": sale_ids, "spoilage": spoilage_ids, "petty_cash": petty_ids,
                 "asset_purchase": asset_ids, "depreciation": asset_ids, "inventory_movement": movement_ids,
                 "goods_receipt": grn_ids, "item_writeoff": item_ids,
+                "sales_return": sales_return_ids, "sales_return_cogs": sales_return_ids,
                 "opening_inventory": list(item_ids) + list(movement_ids)}
     journal_ids = [r["id"] for r in journals
                    if _is_test(r.get("description")) or r.get("reference_id") in _ref_map.get(r.get("reference_type"), [])]
@@ -148,6 +158,8 @@ def main():
     journal_lines = [r for r in journal_lines_all if r.get("journal_id") in set(journal_ids)]
     _purge("journal_lines", journal_lines, "DELETE FROM journal_lines WHERE journal_id = %s", [(j,) for j in journal_ids])
     _purge("journal_entries", _by_ids(journals, journal_ids), "DELETE FROM journal_entries WHERE id = %s", [(i,) for i in journal_ids])
+    _purge("sales_return_items", [r for r in sales_return_items_all if r.get("return_id") in set(sales_return_ids)], "DELETE FROM sales_return_items WHERE id = %s", [(r["id"],) for r in sales_return_items_all if r.get("return_id") in set(sales_return_ids)])
+    _purge("sales_returns", _by_ids(sales_returns_all, sales_return_ids), "DELETE FROM sales_returns WHERE id = %s", [(i,) for i in sales_return_ids])
     _purge("pos_sale_items", [r for r in sale_items if r.get("sale_id") in set(sale_ids)], "DELETE FROM pos_sale_items WHERE sale_id = %s", [(i,) for i in sale_ids])
     _psi_ref_rows = [r for r in sale_items if r.get("sale_id") not in set(sale_ids) and (r.get("item_id") in set(item_ids) or r.get("recipe_id") in set(recipe_ids))]
     _purge("pos_sale_items_by_ref", _psi_ref_rows, "DELETE FROM pos_sale_items WHERE id = %s", [(r["id"],) for r in _psi_ref_rows])

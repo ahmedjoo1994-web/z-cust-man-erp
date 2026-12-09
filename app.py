@@ -1018,7 +1018,10 @@ def _customer_credit_check(cursor, db_type, company_id, customer_id, new_amount)
     cursor.execute(f"SELECT COALESCE(SUM(amount),0) FROM customer_settlements WHERE company_id = {p} AND customer_id = {p}", (company_id, customer_id))
     r = cursor.fetchone()
     paid = float((r[0] if not isinstance(r, dict) else list(r.values())[0]) or 0)
-    outstanding = charged - paid
+    cursor.execute(f"SELECT COALESCE(SUM(total_amount),0) FROM sales_returns WHERE company_id = {p} AND customer_id = {p}", (company_id, customer_id))
+    r = cursor.fetchone()
+    returned = float((r[0] if not isinstance(r, dict) else list(r.values())[0]) or 0)
+    outstanding = charged - paid - returned
     if outstanding + float(new_amount or 0) > limit + 0.005:
         return f"تجاوز حد الائتمان للعميل {name}: الحد {limit:.2f}، المستحق {outstanding:.2f}، البيع الجديد {float(new_amount or 0):.2f}"
     return None
@@ -1464,6 +1467,8 @@ def init_tourism_db(cursor, db_type, conn):
         ('pos_sales', 'vat_treatment', "TEXT DEFAULT 'inclusive'", "TEXT DEFAULT 'inclusive'"),
         ('pos_sales', 'net_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
         ('pos_sales', 'payment_method', "TEXT DEFAULT 'cash'", "TEXT DEFAULT 'cash'"),
+        ('pos_sale_items', 'net_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
+        ('pos_sale_items', 'vat_amount', 'DECIMAL(18,2) DEFAULT 0', 'DECIMAL(18,2) DEFAULT 0'),
         ('pos_sales', 'payment_reference', 'TEXT', 'TEXT'),
         ('pos_sales', 'customer_id', 'INTEGER', 'INTEGER'),
         ('company_settings', 'allow_registration', 'INTEGER DEFAULT 1', 'INTEGER DEFAULT 1'),
@@ -1485,6 +1490,44 @@ def init_tourism_db(cursor, db_type, conn):
                 conn.rollback()
             except Exception:
                 pass
+    conn.commit()
+
+    # Sales returns / credit notes. Partial quantities are tracked per original
+    # POS line; all inventory + journal effects are posted atomically.
+    _pk = 'SERIAL PRIMARY KEY' if db_type == 'postgres' else 'INTEGER PRIMARY KEY AUTOINCREMENT'
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS sales_returns (
+        id {_pk},
+        return_number VARCHAR(100) UNIQUE NOT NULL,
+        sale_id INTEGER NOT NULL REFERENCES pos_sales(id),
+        customer_id INTEGER,
+        cost_center_id INTEGER,
+        return_date TIMESTAMP NOT NULL,
+        reason TEXT,
+        total_amount DECIMAL(18,2) DEFAULT 0,
+        net_amount DECIMAL(18,2) DEFAULT 0,
+        vat_amount DECIMAL(18,2) DEFAULT 0,
+        total_cost DECIMAL(18,2) DEFAULT 0,
+        payment_method VARCHAR(30) DEFAULT 'cash',
+        status VARCHAR(30) DEFAULT 'posted',
+        created_by VARCHAR(100),
+        company_id INTEGER REFERENCES companies(id),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS sales_return_items (
+        id {_pk},
+        return_id INTEGER NOT NULL REFERENCES sales_returns(id),
+        sale_item_id INTEGER NOT NULL REFERENCES pos_sale_items(id),
+        line_type VARCHAR(20),
+        item_id INTEGER REFERENCES items(id),
+        recipe_id INTEGER REFERENCES recipes(id),
+        quantity DECIMAL(18,6) NOT NULL,
+        unit_price DECIMAL(18,2) DEFAULT 0,
+        unit_cost DECIMAL(18,2) DEFAULT 0,
+        total_price DECIMAL(18,2) DEFAULT 0,
+        total_cost DECIMAL(18,2) DEFAULT 0,
+        net_amount DECIMAL(18,2) DEFAULT 0,
+        vat_amount DECIMAL(18,2) DEFAULT 0
+    )""")
     conn.commit()
 
     # v3.4.8: platform-owner company (the first company) is exempt from trial/subscription gates
@@ -2859,7 +2902,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.46'
+        'version': '3.4.47'
     })
 
 # ============================================================
@@ -4019,8 +4062,8 @@ def add_pos_sale(current_user):
         if _fp_reserved:
             cursor.execute(f"UPDATE pos_sale_fingerprints SET sale_id = {p} WHERE company_id = {p} AND user_id = {p} AND fingerprint = {p} AND sale_id IS NULL", (sale_id, current_user['company_id'], current_user.get('id'), _fingerprint))
         for pl in plans:
-            cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost']))
+            cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost,net_amount,vat_amount) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost'], pl.get('net_total', 0), pl.get('vat_total', 0)))
             if pl['line_type'] == 'item':
                 record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], pl['item'].get('current_cost'),
                                 store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
@@ -4056,6 +4099,293 @@ def add_pos_sale(current_user):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
+def _sales_return_line_money(orig, sale, all_items, return_qty):
+    """Scale a POS line's recorded net/VAT/gross/cost to a returned quantity.
+
+    v3.4.47 stores per-line net + VAT. For legacy lines, allocate sale-level
+    net + VAT proportionally by original line gross when per-line data is not
+    reconstructable; never invent a revenue/VAT split.
+    """
+    orig_qty = float(orig.get('quantity') or 0)
+    ratio = return_qty / orig_qty if orig_qty > 0 else 0.0
+    orig_total = float(orig.get('total_price') or 0)
+    orig_total_cost = float(orig.get('total_cost') or 0)
+    orig_net = float(orig.get('net_amount') or 0)
+    orig_vat = float(orig.get('vat_amount') or 0)
+    if orig_total > 0.005 and abs(orig_net + orig_vat - orig_total) > 0.02:
+        gross_sum = sum(max(0.0, float(x.get('total_price') or 0)) for x in all_items)
+        share = orig_total / gross_sum if gross_sum > 0 else 0.0
+        sale_net = float(sale.get('net_amount') or 0)
+        sale_vat = float(sale.get('vat_amount') or 0)
+        if sale_net + sale_vat > 0.005:
+            orig_net = sale_net * share
+            orig_vat = sale_vat * share
+        else:
+            orig_net, orig_vat = orig_total, 0.0
+    total_amount = round(orig_total * ratio, 2)
+    net_amount = round(orig_net * ratio, 2)
+    vat_amount = round(orig_vat * ratio, 2)
+    if abs(total_amount - net_amount - vat_amount) > 0.01:
+        vat_amount = round(total_amount - net_amount, 2)
+    return {'total_price': total_amount, 'net_amount': net_amount, 'vat_amount': vat_amount,
+            'total_cost': round(orig_total_cost * ratio, 2)}
+
+
+def _sales_return_original_movement(movements, item_id, reference_type):
+    for m in movements:
+        if str(m.get('item_id')) == str(item_id) and (m.get('reference_type') or '') == reference_type:
+            return m
+    return None
+
+
+def _restore_sales_return_stock(cursor, db_type, current_user, sale, orig_line, return_qty, return_id, return_number, return_date, inventory_movements):
+    """Restock exactly the stock originally removed for this original POS line."""
+    line_type = orig_line.get('line_type') or 'item'
+    if line_type == 'recipe' and orig_line.get('recipe_id'):
+        _recipe_cost, explosion = compute_recipe_cost(cursor, db_type, orig_line['recipe_id'])
+        for component_id, per_recipe_qty in (explosion or {}).items():
+            restock_qty = float(per_recipe_qty or 0) * return_qty
+            if restock_qty <= 0:
+                continue
+            mv = _sales_return_original_movement(inventory_movements, component_id, 'pos_recipe') or {}
+            component = get_item_cost_row(cursor, db_type, component_id) or {}
+            unit_cost = float(mv.get('unit_cost') or component.get('current_cost') or 0)
+            store_id = mv.get('store_id')
+            cost_center_id = mv.get('cost_center_id') or sale.get('cost_center_id')
+            record_movement(cursor, db_type, current_user['company_id'], component_id, 'in', restock_qty, unit_cost,
+                            store_id=store_id, cost_center_id=cost_center_id, reference_type='sales_return',
+                            reference_id=return_id, notes=f"Sales return {return_number}", movement_date=return_date[:10])
+    elif orig_line.get('item_id'):
+        item_id = orig_line['item_id']
+        item = get_item_cost_row(cursor, db_type, item_id) or {}
+        yld = float(item.get('yield_percent') or 100) or 100
+        restock_qty = return_qty / (yld / 100.0)
+        if restock_qty <= 0:
+            return
+        mv = _sales_return_original_movement(inventory_movements, item_id, 'pos_sale') or {}
+        unit_cost = float(mv.get('unit_cost') or item.get('current_cost') or 0)
+        store_id = mv.get('store_id')
+        cost_center_id = mv.get('cost_center_id') or sale.get('cost_center_id')
+        record_movement(cursor, db_type, current_user['company_id'], item_id, 'in', restock_qty, unit_cost,
+                        store_id=store_id, cost_center_id=cost_center_id, reference_type='sales_return',
+                        reference_id=return_id, notes=f"Sales return {return_number}", movement_date=return_date[:10])
+
+
+def _process_sales_return(current_user, sale_id, data):
+    data = data if isinstance(data, dict) else {}
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        try:
+            sale_id = int(sale_id)
+        except (TypeError, ValueError):
+            cursor.close(); return jsonify({'success': False, 'message': 'رقم البيع غير صحيح.'}), 400
+        if sale_id <= 0:
+            cursor.close(); return jsonify({'success': False, 'message': 'رقم البيع غير صحيح.'}), 400
+
+        _idem_key = str(data.get('idempotency_key') or request.headers.get('Idempotency-Key') or '').strip()[:100]
+        if _idem_key:
+            _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'sales_return')
+            if _found:
+                cursor.close()
+                if _eid:
+                    return jsonify({'success': True, 'id': _eid, 'return_id': _eid, 'duplicate': True, 'credit_note': True})
+                return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس المرتجع — انتظر إتمام العملية'}), 409
+
+        cursor.execute(f"SELECT * FROM pos_sales WHERE id = {p} AND company_id = {p} LIMIT 1", (sale_id, current_user['company_id']))
+        sale = dict_fetchone(cursor, db_type)
+        if not sale:
+            cursor.close(); return jsonify({'success': False, 'message': 'البيع غير موجود.'}), 404
+        cursor.execute(f"SELECT * FROM pos_sale_items WHERE sale_id = {p} ORDER BY id", (sale_id,))
+        original_lines = dict_fetchall(cursor, db_type)
+        if not original_lines:
+            cursor.close(); return jsonify({'success': False, 'message': 'لا توجد بنود بيع يمكن إرجاعها.'}), 400
+        original_by_id = {int(r['id']): r for r in original_lines if r.get('id') is not None}
+
+        cursor.execute(f"""SELECT sri.sale_item_id, COALESCE(SUM(sri.quantity),0) AS returned_qty
+            FROM sales_return_items sri JOIN sales_returns sr ON sr.id = sri.return_id
+            WHERE sr.sale_id = {p} AND sr.company_id = {p} GROUP BY sri.sale_item_id""", (sale_id, current_user['company_id']))
+        returned = {int(r['sale_item_id']): float(r.get('returned_qty') or 0) for r in dict_fetchall(cursor, db_type) if r.get('sale_item_id') is not None}
+
+        requested_by_line = {}
+        raw_items = data.get('items')
+        if raw_items is None:
+            if data.get('sale_item_id') is not None:
+                raw_items = [{'sale_item_id': data.get('sale_item_id'), 'quantity': data.get('quantity')}]
+            else:
+                raw_items = 'ALL_REMAINING'
+        if raw_items == 'ALL_REMAINING':
+            for original in original_lines:
+                oid = int(original['id']); sold = float(original.get('quantity') or 0); remaining = max(0.0, sold - returned.get(oid, 0.0))
+                if remaining > 1e-9:
+                    requested_by_line[oid] = remaining
+        elif not isinstance(raw_items, list) or not raw_items:
+            cursor.close(); return jsonify({'success': False, 'message': 'اختر بندًا واحدًا على الأقل وكمية مرتجعة أكبر من صفر.'}), 400
+        else:
+            for req in raw_items:
+                if not isinstance(req, dict):
+                    cursor.close(); return jsonify({'success': False, 'message': 'بيانات المرتجع غير صحيحة.'}), 400
+                try:
+                    original_id = int(req.get('sale_item_id') or req.get('id') or 0)
+                except (TypeError, ValueError):
+                    original_id = 0
+                if original_id not in original_by_id:
+                    cursor.close(); return jsonify({'success': False, 'message': 'بند البيع غير موجود داخل هذه الفاتورة.'}), 400
+                try:
+                    qty = _positive_float(req.get('quantity'), 'كمية المرتجع')
+                except ValueError as e:
+                    cursor.close(); return jsonify({'success': False, 'message': _safe_user_error(e, 'كمية المرتجع يجب أن تكون أكبر من صفر.')}), 400
+                requested_by_line[original_id] = requested_by_line.get(original_id, 0.0) + qty
+
+        if not requested_by_line:
+            cursor.close(); return jsonify({'success': False, 'message': 'لا توجد كمية متبقية يمكن إرجاعها.'}), 400
+        for original_id, requested_qty in requested_by_line.items():
+            original = original_by_id[original_id]
+            sold_qty = float(original.get('quantity') or 0)
+            already_returned = returned.get(original_id, 0.0)
+            remaining = max(0.0, sold_qty - already_returned)
+            if sold_qty <= 0 or requested_qty <= 0 or not math.isfinite(requested_qty):
+                cursor.close(); return jsonify({'success': False, 'message': 'كمية المرتجع يجب أن تكون أكبر من صفر.'}), 400
+            if requested_qty > remaining + 1e-6:
+                cursor.close(); return jsonify({'success': False, 'message': f'الكمية المرتجعة للبند {original_id} تتجاوز المتبقي. المبيع {sold_qty:g}، المرتجع سابقًا {already_returned:g}، المتبقي {remaining:g}.'}), 400
+
+        _return_raw = str(data.get('return_date') or data.get('sale_date') or _riyadh_now().replace(tzinfo=None).isoformat())
+        return_date = _return_raw
+        _return_day_input = data.get('return_date') or data.get('sale_date')
+        if _return_day_input:
+            try:
+                _required_iso_day(str(_return_day_input)[:10], 'تاريخ المرتجع')
+            except ValueError as e:
+                cursor.close(); return jsonify({'success': False, 'message': _safe_user_error(e, 'تاريخ المرتجع غير صحيح.')}), 400
+        if is_period_closed(cursor, db_type, return_date):
+            cursor.close(); return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة'}), 400
+
+        cursor.execute(f"""SELECT * FROM inventory_movements WHERE company_id = {p} AND reference_doc_id = {p}
+            AND movement_type = 'out' AND COALESCE(reference_type,'') IN ('pos_sale','pos_recipe') ORDER BY id""",
+            (current_user['company_id'], sale_id))
+        original_inventory = dict_fetchall(cursor, db_type)
+
+        return_number = data.get('return_number') or data.get('credit_note_number') or _unique_number('CN')
+        reason = str(data.get('reason') or data.get('notes') or 'مرتجع مبيعات').strip()
+        return_lines = []
+        for original_id, requested_qty in requested_by_line.items():
+            original = original_by_id[original_id]
+            money = _sales_return_line_money(original, sale, original_lines, requested_qty)
+            return_lines.append({'sale_item_id': original_id, 'line_type': original.get('line_type') or 'item',
+                                 'item_id': original.get('item_id'), 'recipe_id': original.get('recipe_id'),
+                                 'quantity': requested_qty, 'unit_price': float(original.get('unit_price') or 0),
+                                 'unit_cost': float(original.get('unit_cost') or 0), 'original': original, **money})
+
+        return_total_amount = round(sum(x['total_price'] for x in return_lines), 2)
+        return_net_amount = round(sum(x['net_amount'] for x in return_lines), 2)
+        return_vat_amount = round(sum(x['vat_amount'] for x in return_lines), 2)
+        return_total_cost = round(sum(x['total_cost'] for x in return_lines), 2)
+        if abs(return_total_amount - return_net_amount - return_vat_amount) > 0.01:
+            return_vat_amount = round(return_total_amount - return_net_amount, 2)
+
+        _idem_reserved = False
+        if _idem_key:
+            try:
+                cursor.execute(f"INSERT INTO idempotency_keys (company_id,idem_key,entity_type,entity_id) VALUES ({p},{p},'sales_return',NULL)",
+                               (current_user['company_id'], _idem_key))
+                _idem_reserved = True
+            except Exception:
+                conn.rollback()
+                _found, _eid = _doc_idem_lookup(cursor, db_type, current_user['company_id'], _idem_key, 'sales_return')
+                cursor.close()
+                if _found and _eid:
+                    return jsonify({'success': True, 'id': _eid, 'return_id': _eid, 'duplicate': True, 'credit_note': True})
+                return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس المرتجع'}), 409
+
+        common_return = [return_number, sale_id, sale.get('customer_id'), sale.get('cost_center_id'), return_date, reason,
+                         return_total_amount, return_net_amount, return_vat_amount, return_total_cost,
+                         (sale.get('payment_method') or 'cash'), 'posted', current_user.get('username'), current_user['company_id']]
+        if db_type == 'postgres':
+            cursor.execute(f"""INSERT INTO sales_returns (return_number,sale_id,customer_id,cost_center_id,return_date,reason,total_amount,net_amount,vat_amount,total_cost,payment_method,status,created_by,company_id)
+                VALUES ({','.join([p] * 14)}) RETURNING id""", tuple(common_return))
+            return_id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"""INSERT INTO sales_returns (return_number,sale_id,customer_id,cost_center_id,return_date,reason,total_amount,net_amount,vat_amount,total_cost,payment_method,status,created_by,company_id)
+                VALUES ({','.join([p] * 14)})""", tuple(common_return))
+            return_id = cursor.lastrowid
+        if _idem_reserved:
+            cursor.execute(f"UPDATE idempotency_keys SET entity_id = {p} WHERE company_id = {p} AND idem_key = {p} AND entity_type = 'sales_return'", (return_id, current_user['company_id'], _idem_key))
+
+        for line in return_lines:
+            cursor.execute(f"""INSERT INTO sales_return_items (return_id,sale_item_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost,net_amount,vat_amount)
+                VALUES ({','.join([p] * 12)})""",
+                (return_id, line['sale_item_id'], line['line_type'], line['item_id'], line['recipe_id'], line['quantity'],
+                 line['unit_price'], line['unit_cost'], line['total_price'], line['total_cost'], line['net_amount'], line['vat_amount']))
+            _restore_sales_return_stock(cursor, db_type, current_user, sale, line['original'], line['quantity'], return_id, return_number, return_date, original_inventory)
+
+        cost_center_id = sale.get('cost_center_id')
+        if return_total_amount > 0.005:
+            source_account = _pos_debit_account(sale.get('payment_method') or 'cash')
+            sale_reversal = [
+                {'account_code': '4110', 'debit': round(return_net_amount, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number},
+            ]
+            if return_vat_amount > 0.005:
+                sale_reversal.append({'account_code': '2130', 'debit': round(return_vat_amount, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number})
+            sale_reversal.append({'account_code': source_account, 'debit': 0, 'credit': round(return_total_amount, 2), 'cost_center_id': cost_center_id, 'description': return_number})
+            post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
+                         f"Sales return {return_number} - Credit note", 'sales_return', return_id, sale_reversal)
+        if return_total_cost > 0.005:
+            cost_account = '5130' if sale.get('sale_type') in ('complimentary', 'staff_meal') else '5110'
+            post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
+                         f"Sales return COGS {return_number}", 'sales_return_cogs', return_id,
+                         [{'account_code': '1310', 'debit': round(return_total_cost, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number},
+                          {'account_code': cost_account, 'debit': 0, 'credit': round(return_total_cost, 2), 'cost_center_id': cost_center_id, 'description': return_number}])
+        audit_insert(cursor, db_type, current_user, 'sales_return', 'sales_return', return_id, None,
+                     {'sale_id': sale_id, 'return_number': return_number, 'total_amount': return_total_amount,
+                      'vat_amount': return_vat_amount, 'total_cost': return_total_cost, 'lines': len(return_lines)})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': return_id, 'return_id': return_id, 'return_number': return_number,
+                        'credit_note_number': return_number, 'credit_note': True, 'sale_id': sale_id,
+                        'total_amount': return_total_amount, 'net_amount': return_net_amount, 'vat_amount': return_vat_amount,
+                        'total_cost': return_total_cost, 'reason': reason, 'return_date': return_date})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر تسجيل المرتجع بدون تغيير المخزون أو القيود.')}), 400
+
+
+@app.route('/api/sales-returns', methods=['GET'])
+@token_required
+def get_sales_returns(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"""SELECT sr.*, ps.sale_number, ps.sale_date, c.name_ar AS customer_name, cc.name_ar AS center_name
+        FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id
+        LEFT JOIN customers c ON c.id = sr.customer_id LEFT JOIN cost_centers cc ON cc.id = sr.cost_center_id
+        WHERE sr.company_id = {p} ORDER BY sr.id DESC""", (current_user['company_id'],))
+    rows = dict_fetchall(cursor, db_type)
+    return_ids = [r['id'] for r in rows if r.get('id') is not None]
+    items_by_return = {}
+    if return_ids:
+        marks = ','.join([p] * len(return_ids))
+        cursor.execute(f"SELECT * FROM sales_return_items WHERE return_id IN ({marks}) ORDER BY id", tuple(return_ids))
+        for item in dict_fetchall(cursor, db_type):
+            items_by_return.setdefault(item.get('return_id'), []).append(item)
+    for row in rows:
+        row['items'] = items_by_return.get(row.get('id'), [])
+        row['credit_note'] = True
+        row['credit_note_number'] = row.get('return_number')
+        for key in ('total_amount','net_amount','vat_amount','total_cost'):
+            row[key] = round(float(row.get(key) or 0), 2)
+    cursor.close()
+    return jsonify({'success': True, 'sales_returns': rows, 'returns': rows, 'credit_notes': rows})
+
+
+@app.route('/api/sales-returns', methods=['POST'])
+@app.route('/api/pos-sales/<int:sale_id>/returns', methods=['POST'])
+@require_roles('admin', 'store_keeper', 'cost_controller', 'executive_chef', 'general_manager')
+def add_sales_return(current_user, sale_id=None):
+    """Partial/full sales return + credit note + inventory + reverse journal."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب فارغ أو غير صالح.'}), 400
+    if sale_id is None:
+        sale_id = data.get('sale_id') or data.get('pos_sale_id') or data.get('original_sale_id')
+    return _process_sales_return(current_user, sale_id, data)
+
 
 @app.route('/api/internal-transfers', methods=['GET'])
 @token_required
@@ -4227,6 +4557,25 @@ def flash_report(current_user):
             if s.get('sale_type') in ('food', 'beverage'):
                 fb_revenue += rev; fb_cost += cst
         total_cost += cst
+    # Subtract sales returns / credit notes in their return period.
+    cursor.execute(f"""SELECT sr.cost_center_id, cc.name_ar AS center_name, ps.sale_type,
+        COALESCE(SUM(sr.net_amount),0) AS revenue_return, COALESCE(SUM(sr.total_cost),0) AS cost_return
+        FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id LEFT JOIN cost_centers cc ON sr.cost_center_id = cc.id
+        WHERE sr.company_id = {p} AND sr.return_date >= {p} AND sr.return_date < {p}
+        GROUP BY sr.cost_center_id, cc.name_ar, ps.sale_type""", (current_user['company_id'], date_q, _next_day))
+    for s in dict_fetchall(cursor, db_type):
+        rev_ret = float(s.get('revenue_return') or 0); cost_ret = float(s.get('cost_return') or 0)
+        key = s.get('center_name') or f"Center {s.get('cost_center_id')}"
+        b = by_center.setdefault(key, {'center': key, 'revenue': 0.0, 'cost': 0.0})
+        b['cost'] -= cost_ret; total_cost -= cost_ret
+        if s.get('sale_type') == 'complimentary':
+            comp_cost -= cost_ret
+        elif s.get('sale_type') == 'staff_meal':
+            staff_cost -= cost_ret
+        else:
+            b['revenue'] -= rev_ret; total_revenue -= rev_ret
+            if s.get('sale_type') in ('food', 'beverage'):
+                fb_revenue -= rev_ret; fb_cost -= cost_ret
     cursor.execute(f"""SELECT cc.name_ar AS center_name, COALESCE(SUM(ce.amount),0) AS amt FROM cost_entries ce
         LEFT JOIN cost_centers cc ON ce.cost_center_id = cc.id
         WHERE ce.company_id = {p} AND ce.entry_date >= {p} AND ce.entry_date < {p} GROUP BY cc.name_ar""", (current_user['company_id'], date_q, _next_day))
@@ -4439,6 +4788,36 @@ def departmental_pl(current_user):
             revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
         if s.get('cost_center_id'):
             cogs[s['cost_center_id']] = cogs.get(s['cost_center_id'], 0) + sale_cost
+    # Credit notes / sales returns reduce revenue + COGS in the return period.
+    return_q = f"""SELECT sr.cost_center_id, COALESCE(SUM(sr.net_amount),0) AS revenue_return,
+        COALESCE(SUM(sr.total_cost),0) AS cost_return FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id
+        WHERE sr.company_id = {p} AND sr.cost_center_id IS NOT NULL AND ps.sale_type NOT IN ('complimentary','staff_meal')"""
+    return_params = [current_user['company_id']]
+    if _from_d:
+        return_q += f" AND sr.return_date >= {p}"; return_params.append(_from_d.isoformat())
+    if _to_excl:
+        return_q += f" AND sr.return_date < {p}"; return_params.append(_to_excl)
+    return_q += " GROUP BY sr.cost_center_id"
+    cursor.execute(return_q, tuple(return_params))
+    for r in dict_fetchall(cursor, db_type):
+        cid = r.get('cost_center_id')
+        revenue[cid] = revenue.get(cid, 0) - float(r.get('revenue_return') or 0)
+        cogs[cid] = cogs.get(cid, 0) - float(r.get('cost_return') or 0)
+    # Complimentary/staff returns affect cost, not revenue. They carry
+    # net_amount=0 but need their original cost bucket corrected rather than COGS.
+    return_comp_q = f"""SELECT sr.cost_center_id, COALESCE(SUM(sr.total_cost),0) AS cost_return
+        FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id
+        WHERE sr.company_id = {p} AND sr.cost_center_id IS NOT NULL AND ps.sale_type IN ('complimentary','staff_meal')"""
+    return_comp_params = [current_user['company_id']]
+    if _from_d:
+        return_comp_q += f" AND sr.return_date >= {p}"; return_comp_params.append(_from_d.isoformat())
+    if _to_excl:
+        return_comp_q += f" AND sr.return_date < {p}"; return_comp_params.append(_to_excl)
+    return_comp_q += " GROUP BY sr.cost_center_id"
+    cursor.execute(return_comp_q, tuple(return_comp_params))
+    for r in dict_fetchall(cursor, db_type):
+        cid = r.get('cost_center_id')
+        comp_costs[cid] = comp_costs.get(cid, 0) - float(r.get('cost_return') or 0)
     direct = {}
     q2 = f"SELECT ce.cost_center_id, COALESCE(SUM(ce.amount),0) AS amt FROM cost_entries ce WHERE ce.company_id = {p} AND ce.cost_center_id IS NOT NULL"
     prm2 = [current_user['company_id']]
@@ -5585,9 +5964,19 @@ def cleanup_test_data(current_user):
         journal_lines_all = _all('journal_lines')
         ing_all = _all('recipe_ingredients')
         journals = _all('journal_entries')
+        sales_returns_all = _all_opt('sales_returns')
+        sales_return_items_all = _all_opt('sales_return_items')
+        sales_return_ids = _ids(sales_returns_all, ('return_number', 'reason'))
+        for _sr in sales_returns_all:
+            if _sr.get('sale_id') in set(sale_ids) or _sr.get('customer_id') in set(customer_ids):
+                if _sr.get('id') not in sales_return_ids: sales_return_ids.append(_sr['id'])
+        for _sri in sales_return_items_all:
+            if (_sri.get('item_id') in set(item_ids) or _sri.get('recipe_id') in set(recipe_ids)) and _sri.get('return_id') not in sales_return_ids:
+                sales_return_ids.append(_sri['return_id'])
         _ref_map = {'pos_sale': sale_ids, 'pos_cogs': sale_ids, 'spoilage': spoilage_ids, 'petty_cash': petty_ids,
                     'asset_purchase': asset_ids, 'depreciation': asset_ids, 'inventory_movement': movement_ids,
                     'goods_receipt': grn_ids, 'item_writeoff': item_ids,
+                    'sales_return': sales_return_ids, 'sales_return_cogs': sales_return_ids,
                     'opening_inventory': list(item_ids) + list(movement_ids)}
         journal_ids = [r['id'] for r in journals
                        if _is_test(r.get('description')) or r.get('reference_id') in _ref_map.get(r.get('reference_type'), [])]
@@ -5621,6 +6010,8 @@ def cleanup_test_data(current_user):
         journal_lines = [r for r in journal_lines_all if r.get('journal_id') in set(journal_ids)]
         _purge('journal_lines', journal_lines, f"DELETE FROM journal_lines WHERE journal_id = {p}", [(j,) for j in journal_ids])
         _purge('journal_entries', _by_ids(journals, journal_ids), f"DELETE FROM journal_entries WHERE id = {p}", [(i,) for i in journal_ids])
+        _purge('sales_return_items', [r for r in sales_return_items_all if r.get('return_id') in set(sales_return_ids)], f"DELETE FROM sales_return_items WHERE id = {p}", [(r['id'],) for r in sales_return_items_all if r.get('return_id') in set(sales_return_ids)])
+        _purge('sales_returns', _by_ids(sales_returns_all, sales_return_ids), f"DELETE FROM sales_returns WHERE id = {p}", [(i,) for i in sales_return_ids])
         _purge('pos_sale_items', [r for r in sale_items if r.get('sale_id') in set(sale_ids)], f"DELETE FROM pos_sale_items WHERE sale_id = {p}", [(i,) for i in sale_ids])
         _psi_ref_rows = [r for r in sale_items if r.get('sale_id') not in set(sale_ids) and (r.get('item_id') in set(item_ids) or r.get('recipe_id') in set(recipe_ids))]
         _purge('pos_sale_items_by_ref', _psi_ref_rows, f"DELETE FROM pos_sale_items WHERE id = {p}", [(r['id'],) for r in _psi_ref_rows])
@@ -5796,7 +6187,30 @@ def vat_report(current_user):
     q2 += " GROUP BY gr.vat_rate, gr.supplier_name"
     cursor.execute(q2, tuple(params2))
     input_rows = dict_fetchall(cursor, db_type)
+    # Sales returns reverse output VAT in the return period (including returns
+    # on sales originally invoiced in an earlier period).
+    rdate = "to_char(sr.return_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(sr.return_date AS TEXT),1,10)"
+    return_query = f"""SELECT COALESCE(ps.vat_rate,0) AS rate,
+        COALESCE(SUM(sr.total_amount),0) AS gross_return, COALESCE(SUM(sr.vat_amount),0) AS vat_return
+        FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id WHERE sr.company_id = {p}"""
+    return_params = [current_user['company_id']]
+    if from_date:
+        return_query += f" AND {rdate} >= {p}"; return_params.append(from_date)
+    if to_date:
+        return_query += f" AND {rdate} <= {p}"; return_params.append(to_date)
+    return_query += " GROUP BY COALESCE(ps.vat_rate,0)"
+    cursor.execute(return_query, tuple(return_params))
+    return_rows = dict_fetchall(cursor, db_type)
     cursor.close()
+    for ret in return_rows:
+        rate = float(ret.get('rate') or 0); gross_ret = float(ret.get('gross_return') or 0); vat_ret = float(ret.get('vat_return') or 0)
+        for out_row in output_by_rate:
+            if abs(float(out_row.get('rate') or 0) - rate) < 0.0001:
+                out_row['gross'] = float(out_row.get('gross') or 0) - gross_ret
+                out_row['vat'] = float(out_row.get('vat') or 0) - vat_ret
+                break
+        else:
+            output_by_rate.append({'rate': rate, 'gross': -gross_ret, 'vat': -vat_ret})
     output_vat = sum(float(r['vat'] or 0) for r in output_by_rate)
     output_gross = sum(float(r['gross'] or 0) for r in output_by_rate)
     input_details = []
@@ -5817,6 +6231,29 @@ def vat_report(current_user):
                               'net': round(input_gross - input_vat, 2), 'details': input_details},
                     'net_vat_payable': round(output_vat - input_vat, 2)})
 
+@app.route('/api/export/sales-returns.xlsx', methods=['GET'])
+@token_required
+def export_sales_returns_xlsx(current_user):
+    """Credit notes + returned lines; printable/exportable alongside POS and VAT."""
+    data = _call_view_json(get_sales_returns, current_user)
+    source = data.get('sales_returns') or data.get('returns') or []
+    rows = []
+    for r in source:
+        rows.append({
+            'credit_note_number': r.get('return_number') or r.get('credit_note_number'),
+            'original_sale': r.get('sale_number'),
+            'return_date': str(r.get('return_date') or ''),
+            'customer': r.get('customer_name') or '', 'center': r.get('center_name') or '',
+            'reason': r.get('reason') or '', 'payment_method': r.get('payment_method') or '',
+            'total_amount': round(float(r.get('total_amount') or 0), 2),
+            'net_amount': round(float(r.get('net_amount') or 0), 2),
+            'vat_amount': round(float(r.get('vat_amount') or 0), 2),
+            'total_cost': round(float(r.get('total_cost') or 0), 2),
+            'returned_lines': len(r.get('items') or []),
+        })
+    return _xlsx_response(rows, 'sales-returns.xlsx')
+
+
 @app.route('/api/export/vat.xlsx', methods=['GET'])
 @token_required
 def export_vat_xlsx(current_user):
@@ -5833,13 +6270,19 @@ def export_vat_xlsx(current_user):
     cursor.execute(f"SELECT COALESCE(SUM(vat_amount),0) AS vat, COALESCE(SUM(total_amount),0) AS gross FROM pos_sales ps WHERE ps.company_id = {p} AND {sdate} >= {p} AND {sdate} <= {p}",
                    (current_user['company_id'], from_date, to_date))
     out = dict_fetchone(cursor, db_type) or {}
+    rdate = "to_char(sr.return_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(sr.return_date AS TEXT),1,10)"
+    cursor.execute(f"SELECT COALESCE(SUM(total_amount),0) AS returned_gross, COALESCE(SUM(vat_amount),0) AS returned_vat FROM sales_returns sr WHERE sr.company_id = {p} AND {rdate} >= {p} AND {rdate} <= {p}",
+                   (current_user['company_id'], from_date, to_date))
+    returned = dict_fetchone(cursor, db_type) or {}
     cursor.execute(f"""SELECT gr.supplier_name, gr.vat_rate, COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS gross
         FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
         WHERE gr.company_id = {p} AND {gdate} >= {p} AND {gdate} <= {p} GROUP BY gr.supplier_name, gr.vat_rate""",
         (current_user['company_id'], from_date, to_date))
     ins = dict_fetchall(cursor, db_type)
     cursor.close()
-    rows = [{'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': round(float(out.get('gross') or 0), 2), 'vat': round(float(out.get('vat') or 0), 2)}]
+    output_gross = float(out.get('gross') or 0) - float(returned.get('returned_gross') or 0)
+    output_vat = float(out.get('vat') or 0) - float(returned.get('returned_vat') or 0)
+    rows = [{'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': round(output_gross, 2), 'vat': round(output_vat, 2)}]
     for r in ins:
         gross = float(r['gross'] or 0); rate = float(r.get('vat_rate') or 0)
         rows.append({'type': 'input_vat', 'description': r.get('supplier_name') or '', 'gross': round(gross, 2), 'vat': round(gross - gross / (1 + rate / 100.0) if rate > 0 else 0, 2)})
@@ -7351,8 +7794,8 @@ def import_pos_confirm(current_user):
                                (sale_number, center_id, g['sale_type'], g['date'], total_amount, vat_amount, vat_rate, grp_treatment, net_amount, grp_method, '', cust_id, settings.get('base_currency') or 'SAR', 1, 'imported', current_user['company_id']))
                 sale_id = cursor.lastrowid
             for pl in plans:
-                cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost']))
+                cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost,net_amount,vat_amount) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost'], pl.get('net_total', 0), pl.get('vat_total', 0)))
                 if pl['line_type'] == 'item':
                     irow = get_item_cost_row(cursor, db_type, pl['item_id'])
                     record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], (irow or {}).get('current_cost'),
@@ -8022,7 +8465,11 @@ def add_customer_settlement(current_user):
                        (current_user['company_id'], customer_id))
         paid_row = dict_fetchone(cursor, db_type) or {}
         paid = float(paid_row.get('paid') or 0)
-        outstanding = max(0.0, round(charged - paid, 2))
+        cursor.execute(f"SELECT COALESCE(SUM(total_amount),0) AS returned FROM sales_returns WHERE company_id = {p} AND customer_id = {p}",
+                       (current_user['company_id'], customer_id))
+        returned_row = dict_fetchone(cursor, db_type) or {}
+        returned = float(returned_row.get('returned') or 0)
+        outstanding = max(0.0, round(charged - paid - returned, 2))
         if amount > outstanding + 0.005:
             conn.rollback(); cursor.close()
             return jsonify({'success': False,
@@ -8057,13 +8504,16 @@ def receivables_report(current_user):
     sales = dict_fetchall(cursor, db_type)
     cursor.execute(f"SELECT customer_id, COALESCE(SUM(amount),0) AS paid FROM customer_settlements WHERE company_id = {p} GROUP BY customer_id", (current_user['company_id'],))
     paid = {(r.get('customer_id')): float(r['paid'] or 0) for r in dict_fetchall(cursor, db_type)}
+    cursor.execute(f"SELECT customer_id, COALESCE(SUM(total_amount),0) AS returned FROM sales_returns WHERE company_id = {p} AND customer_id IS NOT NULL GROUP BY customer_id", (current_user['company_id'],))
+    returned = {(r.get('customer_id')): float(r['returned'] or 0) for r in dict_fetchall(cursor, db_type)}
     cursor.close()
     rows = []
     for srow in sales:
         cid = srow.get('customer_id')
+        paid_amt = paid.get(cid, 0); returned_amt = returned.get(cid, 0)
         rows.append({'customer_id': cid, 'customer_name': srow.get('customer_name') or 'بدون عميل محدد',
-                     'charged': round(float(srow['charged'] or 0), 2), 'paid': round(paid.get(cid, 0), 2),
-                     'outstanding': round(float(srow['charged'] or 0) - paid.get(cid, 0), 2)})
+                     'charged': round(float(srow['charged'] or 0), 2), 'paid': round(paid_amt, 2), 'returns': round(returned_amt, 2),
+                     'outstanding': round(float(srow['charged'] or 0) - paid_amt - returned_amt, 2)})
     return jsonify({'receivables': rows, 'total_outstanding': round(sum(r['outstanding'] for r in rows), 2)})
 
 @app.route('/api/recipes/<int:recipe_id>', methods=['DELETE'])
@@ -8152,6 +8602,46 @@ def serve_sw():
 # ============================================================
 # RUN APP
 # ============================================================
+# Platform-wide defense in depth. Individual routes also call _platform_guard;
+# this outer boundary makes a forgotten per-route check safe. The only
+# exception is the scheduled trial-reminder cron secret for that one operation.
+@app.before_request
+def _platform_api_request_guard():
+    path = request.path or ''
+    if path != '/api/platform' and not path.startswith('/api/platform/'):
+        return None
+    cron_path = path == '/api/platform/trial-reminders/run'
+    if cron_path:
+        secret = os.environ.get('CRON_SECRET', '').strip()
+        provided = (request.headers.get('X-Cron-Secret') or '').strip()
+        if secret and provided == secret:
+            return None
+    conn = None; cursor = None
+    try:
+        token = ''
+        auth_header = request.headers.get('Authorization', '') or ''
+        if auth_header.startswith('Bearer '):
+            token = auth_header.split(' ', 1)[1].strip()
+        decoded = jwt.decode(token, app.config['SECRET_KEY'], algorithms=['HS256']) if token else {}
+        current_user = {
+            'id': decoded.get('user_id'), 'username': decoded.get('username', ''),
+            'role': decoded.get('role', ''), 'company_id': decoded.get('company_id', 1),
+        }
+        conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+        if not _is_platform_owner(cursor, db_type, current_user):
+            return jsonify({'success': False, 'message': 'هذه الصلاحية لمالك المنصة (الحساب الرئيسي) فقط'}), 403
+    except Exception:
+        return jsonify({'success': False, 'message': 'هذه الصلاحية لمالك المنصة (الحساب الرئيسي) فقط'}), 403
+    finally:
+        if cursor is not None:
+            try: cursor.close()
+            except Exception: pass
+        if conn is not None:
+            try: conn.rollback()
+            except Exception: pass
+    return None
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     debug = os.environ.get('FLASK_DEBUG', 'true').lower() == 'true'
