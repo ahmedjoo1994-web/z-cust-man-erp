@@ -168,7 +168,7 @@ with m.app.app_context():
     conn = m.get_db(); cur = conn.cursor(); cur.execute("SELECT COUNT(*) FROM accounting_periods WHERE period=? AND company_id=1", (period,)); has_period = cur.fetchone()[0]; cur.close()
 # Use API close only when no row exists; isolated test DB.
 if not has_period:
-    c.post("/api/periods/close", json={"period": period}, headers=H)
+    c.post("/api/periods/close", json={"period": period, "reason": "TEST close period"}, headers=H)
 closed = c.delete(f"/api/documents/work_order/{wo_closed}", json={"reason": "TEST closed period delete"}, headers=H); check("production work order closed period hard delete rejected atomically", closed.status_code == 400 and closed.get_json().get("period_closed") is True, (closed.status_code, closed.get_json()))
 with m.app.app_context():
     conn = m.get_db(); cur = conn.cursor(); cur.execute("SELECT COUNT(*) FROM work_orders WHERE id=?", (wo_closed,)); exists = cur.fetchone()[0]; cur.close()

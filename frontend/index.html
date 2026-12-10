@@ -448,42 +448,42 @@
                         <div class="hidden lg:flex items-center justify-center gap-1 text-sm">
                             <button onclick="showSection('dashboard')" class="nav-link active text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-bold transition px-3 py-2 rounded-xl"><i class="fa-solid fa-chart-pie ml-1"></i> الرئيسية</button>
 
-                            <div class="relative group">
-                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-gears"></i> التشغيل <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
-                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                            <div class="relative nav-dropdown" id="operations-nav-dropdown">
+                                <button type="button" class="nav-dropdown-toggle nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1" aria-expanded="false" aria-controls="operations-nav-dropdown-panel" onclick="toggleNavDropdown(event)"><i class="fa-solid fa-gears"></i> التشغيل <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div id="operations-nav-dropdown-panel" class="nav-dropdown-panel absolute right-0 top-full pt-2 hidden z-50">
                                     <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
-                                        <button onclick="showSection('inventory')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-arrows-left-right text-brand-500"></i> المخزون وكارت الصنف</button>
-                                        <button onclick="showSection('purchasing')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-brand-500"></i> المشتريات والاستلام</button>
-                                        <button onclick="showSection('sales')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cash-register text-brand-500"></i> المبيعات POS</button>
-                                        <button onclick="showSection('diving')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-water text-brand-500"></i> الغوص والصيانة</button>
-                                        <button onclick="showSection('kitchen')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-utensils text-brand-500"></i> المطبخ F&B</button>
-                                        <button onclick="showSection('housing')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-bed text-brand-500"></i> الإسكان وCPOR</button>
+                                        <button type="button" onclick="showSection('inventory'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-arrows-left-right text-brand-500"></i> المخزون وكارت الصنف</button>
+                                        <button type="button" onclick="showSection('purchasing'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-brand-500"></i> المشتريات والاستلام</button>
+                                        <button type="button" onclick="showSection('sales'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cash-register text-brand-500"></i> المبيعات POS</button>
+                                        <button type="button" onclick="showSection('diving'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-water text-brand-500"></i> الغوص والصيانة</button>
+                                        <button type="button" onclick="showSection('kitchen'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-utensils text-brand-500"></i> المطبخ F&B</button>
+                                        <button type="button" onclick="showSection('housing'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-bed text-brand-500"></i> الإسكان وCPOR</button>
                                     </div>
                                 </div>
                             </div>
 
-                            <div class="relative group">
-                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-coins"></i> المالية والتكاليف <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
-                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                            <div class="relative nav-dropdown" id="financial-nav-dropdown">
+                                <button type="button" class="nav-dropdown-toggle nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1" aria-expanded="false" aria-controls="financial-nav-dropdown-panel" onclick="toggleNavDropdown(event)"><i class="fa-solid fa-coins"></i> المالية والتكاليف <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div id="financial-nav-dropdown-panel" class="nav-dropdown-panel absolute right-0 top-full pt-2 hidden z-50">
                                     <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
-                                        <button onclick="showSection('centers')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-building text-brand-500"></i> مراكز التكلفة والأرباح</button>
-                                        <button onclick="showSection('costs')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-money-bill-wave text-brand-500"></i> قيود التكاليف</button>
-                                        <button onclick="showSection('accounting')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-book text-brand-500"></i> المحاسبة والضريبة</button>
-                                        <button onclick="showSection('reports')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-chart-bar text-brand-500"></i> التقارير والتحليلات</button>
+                                        <button type="button" onclick="showSection('centers'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-building text-brand-500"></i> مراكز التكلفة والأرباح</button>
+                                        <button type="button" onclick="showSection('costs'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-money-bill-wave text-brand-500"></i> قيود التكاليف</button>
+                                        <button type="button" onclick="showSection('accounting'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-book text-brand-500"></i> المحاسبة والضريبة</button>
+                                        <button type="button" onclick="showSection('reports'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-chart-bar text-brand-500"></i> التقارير والتحليلات</button>
                                     </div>
                                 </div>
                             </div>
 
-                            <div class="relative group">
-                                <button class="nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1"><i class="fa-solid fa-sliders"></i> عام <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
-                                <div class="absolute right-0 top-full pt-2 hidden group-hover:block z-50">
+                            <div class="relative nav-dropdown" id="general-nav-dropdown">
+                                <button type="button" class="nav-dropdown-toggle nav-link text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-medium transition px-3 py-2 rounded-xl flex items-center gap-1" aria-expanded="false" aria-controls="general-nav-dropdown-panel" onclick="toggleNavDropdown(event)"><i class="fa-solid fa-sliders"></i> عام <i class="fa-solid fa-chevron-down text-[10px]"></i></button>
+                                <div id="general-nav-dropdown-panel" class="nav-dropdown-panel absolute right-0 top-full pt-2 hidden z-50">
                                     <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 w-56 overflow-hidden">
-                                        <button onclick="showSection('items')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-box text-brand-500"></i> دليل الأصناف</button>
-                                        <button onclick="showSection('production')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cube text-brand-500"></i> الإنتاج وأوامر العمل</button>
-                                        <button onclick="showSection('controls')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-shield-halved text-brand-500"></i> الرقابة والهالك والعهد</button>
-                                        <button data-admin-only style="display:none" onclick="showSection('users')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-users-gear text-brand-500"></i> المستخدمون (المدير فقط)</button>
-                                        <button data-platform-owner style="display:none" onclick="showSection('platform')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 items-center gap-2"><i class="fa-solid fa-crown text-amber-500"></i> إدارة المنصة (المالك) <span id="platform-badge" class="hidden bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 mr-1">0</span></button>
-                                        <button onclick="showSection('settings')" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-globe text-brand-500"></i> الدولة والعملة والمنشأة</button>
+                                        <button type="button" onclick="showSection('items'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-box text-brand-500"></i> دليل الأصناف</button>
+                                        <button type="button" onclick="showSection('production'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-cube text-brand-500"></i> الإنتاج وأوامر العمل</button>
+                                        <button type="button" onclick="showSection('controls'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-shield-halved text-brand-500"></i> الرقابة والهالك والعهد</button>
+                                        <button data-admin-only style="display:none" type="button" onclick="showSection('users'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-users-gear text-brand-500"></i> المستخدمون (المدير فقط)</button>
+                                        <button data-platform-owner style="display:none" type="button" onclick="showSection('platform'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 items-center gap-2"><i class="fa-solid fa-crown text-amber-500"></i> إدارة المنصة (المالك) <span id="platform-badge" class="hidden bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 mr-1">0</span></button>
+                                        <button type="button" onclick="showSection('settings'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-globe text-brand-500"></i> الدولة والعملة والمنشأة</button>
                                     </div>
                                 </div>
                             </div>
@@ -1336,7 +1336,7 @@
                             <button class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium col-span-2"><i class="fa-solid fa-plus mr-1"></i> إضافة حساب إلى الشجرة</button>
                         </form>
                         <button onclick="runBackfill()" class="bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium mb-3"><i class="fa-solid fa-landmark ml-1"></i> ترحيل القيود الناقصة (افتتاحي / مبيعات / هالك)</button>
-                        <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرصيد المدين/الدائن + طبيعة</th><th class="px-3 py-2 text-xs">حذف</th></tr></thead><tbody id="accounts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
 
@@ -1364,6 +1364,32 @@
                         </div>
                         <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th></tr></thead><tbody id="tb-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-6" id="accounting-periods-card">
+                    <h3 class="font-bold text-gray-900 mb-3">إقفال الفترات + أرصدة افتتاحية</h3>
+                    <div class="flex flex-wrap gap-2 mb-3">
+                        <input type="month" id="period-close-input" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800" aria-label="الفترة">
+                        <button type="button" onclick="closeAccountingPeriod()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium">إقفال فترة محاسبية</button>
+                        <button type="button" onclick="loadAccountingPeriods()" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium">تحديث</button>
+                        <button type="button" onclick="printElements('الفترات المحاسبية',['periods-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium">طباعة</button>
+                    </div>
+                    <div class="table-responsive max-h-60 overflow-y-auto mb-4"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الفترة</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">التاريخ</th></tr></thead><tbody id="periods-table-body"></tbody></table></div>
+                    <h4 class="font-semibold mb-2">رصيد افتتاحي متوازن (مدين = دائن)</h4>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
+                        <input type="month" id="ob-period" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800" aria-label="فترة الرصيد الافتتاحي">
+                        <input type="date" lang="ar-EG" id="ob-date" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800" aria-label="تاريخ الرصيد الافتتاحي">
+                        <input id="ob-reason" required minlength="3" maxlength="500" placeholder="سبب الرصيد الافتتاحي" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
+                        <select id="ob-account" class="p-2 border border-gray-300 rounded-lg bg-white col-span-1"></select>
+                        <input id="ob-debit" type="number" step="0.01" min="0" placeholder="مدين" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
+                        <input id="ob-credit" type="number" step="0.01" min="0" placeholder="دائن" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
+                        <button type="button" onclick="obAddLine()" class="bg-gray-700 text-white px-3 py-2 rounded-lg">+ سطر</button>
+                    </div>
+                    <div id="ob-lines" class="text-sm space-y-1 mb-2"></div>
+                    <div id="ob-status" class="text-xs mb-2" aria-live="polite"></div>
+                    <button type="button" onclick="obSubmit()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg font-medium">ترحيل الرصيد الافتتاحي</button>
                 </div>
 
                 <div class="grid grid-cols-1 gap-6">
@@ -1396,7 +1422,21 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mt-6" id="general-ledger-card">
+                    <div class="flex flex-wrap gap-2 items-center mb-3">
+                        <h3 class="font-bold text-gray-900 flex-1">دفتر الأستاذ — كشف حساب لكل حساب</h3>
+                        <input type="date" lang="ar-EG" id="ledger-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="ledger-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <select id="ledger-account" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                        <button type="button" onclick="loadGeneralLedger()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                        <button type="button" onclick="downloadExport('ledger', {from:_val('ledger-from'), to:_val('ledger-to'), account_id:_val('ledger-account')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm">Excel</button>
+                        <button type="button" onclick="printElements('دفتر الأستاذ',['ledger-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">طباعة</button>
+                    </div>
+                    <div id="ledger-summary" class="text-sm mb-3"></div>
+                    <div class="table-responsive max-h-96 overflow-y-auto"><table id="ledger-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود + الحساب</th><th class="px-3 py-2 text-xs">افتتاحي</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">ختامي</th><th class="px-3 py-2 text-xs">سطر المصدر + رقم القيد + تاريخ + مرجع + سطر</th></tr></thead><tbody id="ledger-table-body"></tbody></table></div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">الميزانية العمومية</h3>
                         <div class="flex gap-2 mb-3">
@@ -4375,19 +4415,25 @@
                 const data = await fetchAPI('/accounts');
                 window._accounts = data.accounts || [];
                 setOptions('je-account', window._accounts, a => `${a.code} - ${a.name_ar}`, 'اختر الحساب');
+                setOptions('ob-account', window._accounts, a => `${a.code} - ${a.name_ar}`, 'اختر الحساب');
+                setOptions('ledger-account', window._accounts, a => `${a.code} - ${a.name_ar}`, 'كل الحسابات');
                 setOptions('acc-parent', window._accounts, a => `${a.code} - ${a.name_ar}`, 'بدون حساب أب');
                 const tb = document.getElementById('accounts-table-body');
                 tb.innerHTML = '';
                 const typeLabels = { asset: ['أصول', 'badge-info'], liability: ['التزامات', 'badge-warning'], equity: ['حقوق ملكية', 'badge-purple'], income: ['إيرادات', 'badge-success'], expense: ['مصروفات', 'badge-danger'] };
                 window._accounts.forEach(a => {
                     const bal = parseFloat(a.balance || 0);
+                    const normal = parseFloat(a.normal_balance ?? Math.abs(bal));
+                    const absolute = parseFloat(a.absolute_balance ?? Math.abs(bal));
+                    const direction = a.balance_direction === 'credit' ? 'دائن' : a.balance_direction === 'debit' ? 'مدين' : 'صفر';
+                    const normalDirection = a.normal_direction === 'credit' || a.normal_balance_direction === 'credit' ? 'طبيعة دائنة' : 'طبيعة مدينة';
                     const tl = typeLabels[a.account_type] || [a.account_type, 'badge-info'];
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2"><span class="badge ${tl[1]}">${tl[0]}</span></td><td class="px-3 py-2">${bal.toFixed(2)}</td><td class="px-3 py-2"><button onclick="deleteAccount(${a.id}, '${a.code}')" class="bg-red-50 text-red-600 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium">حذف</button></td>`;
+                    tr.innerHTML = `<td class="px-3 py-2 font-medium">${a.code}</td><td class="px-3 py-2">${a.name_ar}</td><td class="px-3 py-2"><span class="badge ${tl[1]}">${tl[0]}</span></td><td class="px-3 py-2"><div>${absolute.toFixed(2)} ${direction}</div><div class="text-xs text-gray-500">بالطبيعة ${normal.toFixed(2)} · ${normalDirection}</div><div class="text-xs ${a.is_abnormal ? 'text-red-600' : 'text-green-600'}">${a.is_abnormal ? 'طبيعة غير معتادة' : 'طبيعة سليمة'} · ${a.currency || 'SAR'}</div><div class="text-xs text-gray-400">مدين ${(a.debit_balance || 0).toFixed(2)} · دائن ${(a.credit_balance || 0).toFixed(2)} · raw ${bal.toFixed(2)}</div></td><td class="px-3 py-2"><button onclick="deleteAccount(${a.id}, '${a.code}')" class="bg-red-50 text-red-600 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium">حذف</button></td>`;
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
-            loadTrialBalance(); loadIncomeStatement(); loadChangesInEquity(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
+            loadAccountingPeriods(); loadTrialBalance(); loadIncomeStatement(); loadChangesInEquity(); loadGeneralLedger(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
             loadPayables(); loadDeposits(); loadLabor(); loadBudgets();
         }
 
@@ -4582,6 +4628,76 @@
             } catch (e) { _statementMessageCell('equity-statement-body', 4, e.message || 'فشل تحميل قائمة تغير حقوق الملكية', true); showToast('فشل تحميل قائمة تغير حقوق الملكية', 'danger'); }
         }
 
+        async function loadAccountingPeriods() {
+            const tbody = document.getElementById('periods-table-body'); if (!tbody) return;
+            try {
+                const data = await fetchAPI('/periods'); const periods = data.periods || data.accounting_periods || []; tbody.replaceChildren();
+                if (!periods.length) { _statementMessageCell('periods-table-body', 4, 'لا توجد فترات محاسبية'); return; }
+                periods.slice(0, 200).forEach(period => {
+                    const tr = document.createElement('tr');
+                    tr.appendChild(_statementCell(period.period)); tr.appendChild(_statementCell(period.closed ? 'مقفولة' : 'مفتوحة'));
+                    tr.appendChild(_statementCell(period.closed_by || '-')); tr.appendChild(_statementCell(String(period.created_at || period.closed_at || '-').slice(0, 10))); tbody.appendChild(tr);
+                });
+            } catch (e) { _statementMessageCell('periods-table-body', 4, e.message || 'فشل تحميل الفترات', true); }
+        }
+        async function closeAccountingPeriod() {
+            const period = _val('period-close-input') || (_riyadhToday().slice(0, 7)); const status = document.getElementById('ob-status');
+            if (!period) { showToast('اختر الفترة', 'danger'); return; }
+            if (!window.confirm('هل تريد إقفال الفترة ' + period + '؟ أي تعديل داخلها سيُرفض؛ يمكن عمل قيود تصحيح في فترة مفتوحة.')) return;
+            const reason = window.prompt('سبب إقفال الفترة (3 أحرف على الأقل):', 'إقفال محاسبي بعد المطابقة');
+            if (!reason || reason.trim().length < 3 || reason.trim().length > 500) { showToast('سبب إقفال الفترة إلزامي', 'danger'); return; }
+            try {
+                const res = await fetchAPI('/periods/close', { method: 'POST', body: JSON.stringify({ period, reason: reason.trim() }) });
+                if (res.success === false) throw new Error(res.message || 'فشل الإقفال'); showToast('تم إقفال الفترة'); await loadAccountingPeriods(); await loadAccounting();
+            } catch (e) { showToast(e.message || 'فشل إقفال الفترة', 'danger'); }
+            void status;
+        }
+
+        window._obLines = [];
+        function obAddLine() {
+            const accId = document.getElementById('ob-account')?.value; const debit = Number(document.getElementById('ob-debit')?.value || 0); const credit = Number(document.getElementById('ob-credit')?.value || 0);
+            if (!accId || (!debit && !credit) || (debit > 0 && credit > 0) || debit < 0 || credit < 0) { showToast('اختر الحساب + مدين أو دائن فقط', 'danger'); return; }
+            window._obLines.push({ account_id: parseInt(accId, 10), debit, credit, description: 'Opening balance' }); obRender();
+            document.getElementById('ob-debit').value = ''; document.getElementById('ob-credit').value = '';
+        }
+        function obRender() {
+            const host = document.getElementById('ob-lines'); if (!host) return; host.replaceChildren(); let dr = 0; let cr = 0;
+            (window._obLines || []).forEach((line, i) => { dr += Number(line.debit || 0); cr += Number(line.credit || 0); const acc = (window._accounts || []).find(a => a.id === line.account_id);
+                const row = document.createElement('div'); const text = document.createElement('span'); text.textContent = `${i + 1}. ${acc ? acc.code + ' - ' + acc.name_ar : line.account_id} — مدين ${Number(line.debit).toFixed(2)} / دائن ${Number(line.credit).toFixed(2)} `;
+                const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '✕'; remove.onclick = () => { window._obLines.splice(i, 1); obRender(); }; row.appendChild(text); row.appendChild(remove); host.appendChild(row); });
+            const totals = document.getElementById('ob-status'); if (totals) { totals.textContent = `مدين ${dr.toFixed(2)} / دائن ${cr.toFixed(2)} / الفرق ${(dr - cr).toFixed(2)}`; totals.className = Math.abs(dr - cr) < .01 ? 'text-xs mb-2 text-green-600' : 'text-xs mb-2 text-red-600'; }
+        }
+        async function obSubmit() {
+            const period = _val('ob-period'); const entry_date = _val('ob-date'); const reason = _val('ob-reason').trim(); const lines = window._obLines || [];
+            if (!period || !entry_date || reason.length < 3 || lines.length < 2) { showToast('الفترة + التاريخ + سبب + سطرين مطلوبون', 'danger'); return; }
+            const dr = lines.reduce((s, x) => s + Number(x.debit || 0), 0); const cr = lines.reduce((s, x) => s + Number(x.credit || 0), 0);
+            if (Math.abs(dr - cr) > .01) { showToast('الرصيد الافتتاحي غير متوازن', 'danger'); return; }
+            try { const res = await fetchAPI('/periods/opening-balance', { method: 'POST', body: JSON.stringify({ period, entry_date, reason, lines }) }); if (res.success === false) throw new Error(res.message || 'فشل الترحيل');
+                showToast('تم ترحيل الأرصدة الافتتاحية'); window._obLines = []; obRender(); await loadAccounting(); } catch (e) { showToast(e.message || 'فشل ترحيل الرصيد الافتتاحي', 'danger'); }
+        }
+
+        async function loadGeneralLedger() {
+            const tbody = document.getElementById('ledger-table-body'); if (!tbody) return; _statementDateDefaults('ledger-from', 'ledger-to');
+            try {
+                const q = new URLSearchParams(); const from = _val('ledger-from'); const to = _val('ledger-to'); const accountId = _val('ledger-account');
+                if (from) q.set('from', from); if (to) q.set('to', to); if (accountId) q.set('account_id', accountId);
+                const data = await fetchAPI(`/reports/ledger?${q.toString()}`); const accounts = data.accounts || data.ledger || []; tbody.replaceChildren();
+                if (!accounts.length) { _statementMessageCell('ledger-table-body', 6, 'لا توجد حسابات'); return; }
+                let sourceCount = 0;
+                accounts.forEach(account => {
+                    const sourceRows = account.lines || account.sources || []; sourceCount += sourceRows.length;
+                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
+                    tr.appendChild(_statementCell(account.code + ' — ' + (account.name_ar || account.name || '')));
+                    tr.appendChild(_statementCell(_statementMoney(account.opening_balance || 0))); tr.appendChild(_statementCell(_statementMoney(account.period_debit || 0)));
+                    tr.appendChild(_statementCell(_statementMoney(account.period_credit || 0))); tr.appendChild(_statementCell(_statementMoney(account.closing_balance || 0)));
+                    const sourceCell = _statementCell(''); sourceCell.className = 'px-3 py-2 text-xs whitespace-pre-line'; sourceCell.style.maxWidth = '480px';
+                    const sourceLines = sourceRows.map(line => `${line.journal_number || '-'} · ${line.journal_date || '-'} · ${line.journal_description || '-'} · ${line.line_description || '-'} · مدين ${_statementMoney(line.debit || 0)} · دائن ${_statementMoney(line.credit || 0)} · جاري ${_statementMoney(line.running_balance || 0)} · ${line.reference_type || '-'}:${line.reference_id || '-'} · سطر ${line.line_id || '-'}`);
+                    sourceCell.textContent = `${sourceRows.length} سطر · ${account.reconciliation ? 'مطابق' : 'مراجعة'}` + (sourceLines.length ? `\n${sourceLines.join('\n')}` : '');
+                    tr.appendChild(sourceCell); tbody.appendChild(tr);
+                });
+                const summary = document.createElement('div'); summary.textContent = `${accounts.length} حساب · ${sourceCount} سطر مصدر · جميع المصادر + الرصيد الجاري + المطابقة`; document.getElementById('ledger-summary').replaceChildren(summary);
+            } catch (e) { _statementMessageCell('ledger-table-body', 6, e.message || 'فشل تحميل دفتر الأستاذ', true); }
+        }
         async function loadReportsTB() {
             try {
                 const from = document.getElementById('rtb-from')?.value || '';
@@ -5066,6 +5182,34 @@
                 closePlatNotifications();
             }
         }
+
+        function closeNavDropdowns(except) {
+            document.querySelectorAll('.nav-dropdown').forEach(dd => {
+                if (except && dd === except) return;
+                const panel = dd.querySelector('.nav-dropdown-panel');
+                const toggle = dd.querySelector('.nav-dropdown-toggle');
+                if (panel) panel.classList.add('hidden');
+                if (toggle) toggle.setAttribute('aria-expanded', 'false');
+            });
+        }
+        function toggleNavDropdown(ev) {
+            if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+            const trigger = ev?.currentTarget || ev?.target?.closest('.nav-dropdown-toggle'); if (!trigger) return;
+            const dd = trigger.closest('.nav-dropdown'); if (!dd) return;
+            const panel = dd.querySelector('.nav-dropdown-panel'); if (!panel) return;
+            const opening = panel.classList.contains('hidden');
+            closeNavDropdowns(opening ? dd : null);
+            panel.classList[opening ? 'remove' : 'add']('hidden');
+            trigger.setAttribute('aria-expanded', opening ? 'true' : 'false');
+        }
+        document.addEventListener('click', (e) => {
+            const dd = e.target.closest?.('.nav-dropdown');
+            if (!dd) { closeNavDropdowns(); return; }
+            if (e.target.closest?.('.nav-dropdown-panel button')) closeNavDropdowns();
+        });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNavDropdowns(); });
+        document.addEventListener('mousedown', (e) => { const a = document.activeElement; if (a?.tagName === 'SELECT' && !a.contains(e.target)) a.blur(); }, true);
+        document.addEventListener('click', (e) => { const a = document.activeElement; if (a?.tagName === 'SELECT' && !a.contains(e.target)) a.blur(); }, true); // capture before outside handlers
 
         document.addEventListener('click', (e) => {
             const wrap = document.getElementById('platform-bell-wrap');

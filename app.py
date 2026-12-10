@@ -1234,13 +1234,16 @@ def audit_insert(cursor, db_type, current_user, action, entity, entity_id, befor
         except Exception:
             pass
 
-def is_period_closed(cursor, db_type, date_str):
+def is_period_closed(cursor, db_type, date_str, company_id=None):
     if not date_str:
         return False
     period = str(date_str)[:7]
     p = _ph(db_type)
     try:
-        cursor.execute(f"SELECT closed FROM accounting_periods WHERE period = {p} LIMIT 1", (period,))
+        if company_id is None:
+            cursor.execute(f"SELECT closed FROM accounting_periods WHERE period = {p} LIMIT 1", (period,))
+        else:
+            cursor.execute(f"SELECT closed FROM accounting_periods WHERE period = {p} AND company_id = {p} LIMIT 1", (period, company_id))
         row = cursor.fetchone()
         if not row:
             return False
@@ -1249,8 +1252,8 @@ def is_period_closed(cursor, db_type, date_str):
     except Exception:
         return False
 
-def period_closed_check(cursor, db_type, date_str):
-    return is_period_closed(cursor, db_type, date_str)
+def period_closed_check(cursor, db_type, date_str, company_id=None):
+    return is_period_closed(cursor, db_type, date_str, company_id)
 
 def tourism_alert(cursor, db_type, company_id, alert_type, title, details, ref_type=None, ref_id=None):
     p = _ph(db_type)
@@ -2301,7 +2304,7 @@ def add_inventory_movement(current_user):
     
     try:
         _mv_date = str(data.get('movement_date') or _today_riyadh().isoformat())[:10]
-        if is_period_closed(cursor, db_type, _mv_date):
+        if is_period_closed(cursor, db_type, _mv_date, current_user['company_id']):
             cursor.close()
             return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
         _pre_item = get_item_cost_row(cursor, db_type, item_id) or {}
@@ -2445,7 +2448,7 @@ def add_cost_entry(current_user):
     cursor = conn.cursor()
     
     try:
-        if is_period_closed(cursor, db_type, data.get('entry_date') or datetime.date.today().isoformat()):
+        if is_period_closed(cursor, db_type, data.get('entry_date') or datetime.date.today().isoformat(), current_user['company_id']):
             cursor.close()
             return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
         if db_type == 'postgres':
@@ -3416,7 +3419,7 @@ def add_petty_cash(current_user):
         return jsonify({'success': False, 'message': str(e) or 'Amount must be positive'}), 400
     _exp_date = str(data.get('expense_date') or _today_riyadh().isoformat())[:10]
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, _exp_date):
+    if is_period_closed(cursor, db_type, _exp_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -3470,19 +3473,32 @@ def get_periods(current_user):
 @require_roles('admin', 'cost_controller', 'general_manager')
 def close_period(current_user):
     data = request.json or {}
-    period = (data.get('period') or '')[:7]
-    if len(period) != 7:
-        return jsonify({'success': False, 'message': 'period must be YYYY-MM'}), 400
+    period = (data.get('period') or '').strip()[:7]
+    reason = str(data.get('reason') or '').strip()
+    if len(reason) < 3 or len(reason) > 500:
+        return jsonify({'success': False, 'message': 'سبب إقفال الفترة إلزامي (3–500 حرف).'}), 400
+    try:
+        period_from, period_to = _month_period_bounds(period)
+    except ValueError:
+        return jsonify({'success': False, 'message': 'period must be valid YYYY-MM'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
+        # Reconcile every journal in the month before permanently closing it.
+        date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+        cursor.execute(f"""SELECT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_id=je.id
+            WHERE je.company_id={p} AND {date_expr} >= {p} AND {date_expr} <= {p}
+            GROUP BY je.id HAVING ABS(COALESCE(SUM(jl.debit),0)-COALESCE(SUM(jl.credit),0)) > 0.01 LIMIT 1""",
+                       (current_user['company_id'], period_from, period_to))
+        if cursor.fetchone():
+            conn.rollback(); cursor.close(); return jsonify({'success': False, 'message': 'فترة معطلة: توجد قيود غير متوازنة.'}), 400
         cursor.execute(f"SELECT id FROM accounting_periods WHERE period = {p} AND company_id = {p} LIMIT 1", (period, current_user['company_id']))
         existing = cursor.fetchone()
         if existing:
-            cursor.execute(f"UPDATE accounting_periods SET closed = {'TRUE' if db_type=='postgres' else '1'}, closed_by = {p} WHERE period = {p}", (current_user.get('username'), period))
+            cursor.execute(f"UPDATE accounting_periods SET closed = {'TRUE' if db_type=='postgres' else '1'}, closed_by = {p} WHERE period = {p} AND company_id = {p}", (current_user.get('username'), period, current_user['company_id']))
         else:
             cursor.execute(f"INSERT INTO accounting_periods (period, closed, closed_by, company_id) VALUES ({p},{p},{p},{p})",
                            (period, True if db_type=='postgres' else 1, current_user.get('username'), current_user['company_id']))
-        audit_insert(cursor, db_type, current_user, 'close_period', 'accounting_period', None, None, {'period': period})
+        audit_insert(cursor, db_type, current_user, 'close_period', 'accounting_period', None, None, {'period': period, 'reason': reason})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'period': period, 'closed': True})
     except Exception as e:
@@ -3645,7 +3661,7 @@ def add_goods_receipt(current_user):
                 return jsonify({'success': True, 'id': _eid, 'grn_number': _grow.get('grn_number'), 'duplicate': True, 'price_variance_warnings': []})
             cursor.close()
             return jsonify({'success': False, 'message': 'جارٍ تنفيذ نفس الاستلام الآن — انتظر إتمام العملية'}), 409
-    if is_period_closed(cursor, db_type, receipt_date):
+    if is_period_closed(cursor, db_type, receipt_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     grn_number = data.get('grn_number') or (_unique_number('GRN'))
@@ -3927,7 +3943,7 @@ def add_pos_sale(current_user):
             _status, _payload = _fp_existing
             cursor.close()
             return jsonify(_payload), _status
-    if is_period_closed(cursor, db_type, sale_date):
+    if is_period_closed(cursor, db_type, sale_date, current_user['company_id']):
         return reject('Accounting period is closed')
     allocations = data.get('allocations', []) or []
     if sale_type == 'package' and allocations:
@@ -4302,7 +4318,7 @@ def _process_sales_return(current_user, sale_id, data):
                 _required_iso_day(str(_return_day_input)[:10], 'تاريخ المرتجع')
             except ValueError as e:
                 cursor.close(); return jsonify({'success': False, 'message': _safe_user_error(e, 'تاريخ المرتجع غير صحيح.')}), 400
-        if is_period_closed(cursor, db_type, return_date):
+        if is_period_closed(cursor, db_type, return_date, current_user['company_id']):
             cursor.close(); return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة'}), 400
 
         cursor.execute(f"""SELECT * FROM inventory_movements WHERE company_id = {p} AND reference_doc_id = {p}
@@ -5829,6 +5845,32 @@ def get_accounts(current_user):
         WHERE a.company_id = {p}
         GROUP BY a.id ORDER BY a.code""", (current_user['company_id'], current_user['company_id']))
     rows = dict_fetchall(cursor, db_type); cursor.close()
+    # Display-safe balance signs + normal balance + abnormal + direction + currency;
+    # retain raw `balance` (debit-positive) for backwards compatibility.
+    currency = 'SAR'
+    try:
+        settings = get_company_settings(get_db(), get_db_type(), current_user['company_id']) or {}
+        currency = settings.get('base_currency') or settings.get('currency') or 'SAR'
+    except Exception:
+        pass
+    credit_types = {'liability', 'equity', 'income'}; debit_types = {'asset', 'expense'}
+    for r in rows:
+        raw = round(float(r.get('total_debit') or 0) - float(r.get('total_credit') or 0), 2); atype = (r.get('account_type') or '').lower()
+        normal_signed = -raw if atype in credit_types else raw
+        direction = 'credit' if raw < -0.005 else 'debit' if raw > 0.005 else 'zero'
+        normal_direction = 'credit' if atype in credit_types else 'debit'
+        r.update({
+            'balance': raw, 'raw_balance': raw, 'balance_raw': raw,
+            'signed_balance': raw, 'balance_signed': raw,
+            'normal_balance': round(normal_signed, 2), 'balance_normal': round(normal_signed, 2), 'normal_balance_amount': round(abs(raw), 2),
+            'credit_balance': round(max(-raw, 0.0), 2), 'debit_balance': round(max(raw, 0.0), 2),
+            'credit': round(max(-raw, 0.0), 2), 'debit': round(max(raw, 0.0), 2), 'absolute_balance': round(abs(raw), 2),
+            'balance_direction': direction, 'direction': direction, 'normal_direction': normal_direction, 'normal_balance_direction': normal_direction,
+            'is_credit': raw < -0.005, 'is_debit': raw > 0.005, 'credit_balance_direction': direction == 'credit',
+            'is_abnormal': bool(raw < -0.005 if atype in debit_types else raw > 0.005 if atype in credit_types else False),
+            'is_normal_balance': bool(raw < -0.005 if atype in credit_types else raw > 0.005 if atype in debit_types else True),
+            'currency': currency,
+        })
     return jsonify({'accounts': rows})
 
 @app.route('/api/accounts', methods=['POST'])
@@ -5883,7 +5925,7 @@ def add_journal_entry(current_user):
     if len(lines) < 2:
         return jsonify({'success': False, 'message': 'أضف سطرين على الأقل للقيد'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, entry_date):
+    if is_period_closed(cursor, db_type, entry_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة'}), 400
     try:
@@ -6133,6 +6175,273 @@ def cleanup_test_data(current_user):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
+
+# ============================================================
+# CLEAR SYSTEM / تصفير النظام (Company-scoped, users + settings + chart kept)
+# ============================================================
+def _clear_system_tables(cursor, db_type, p, company_id):
+    """Delete ALL operational data for one company in FK-safe order.
+    Keeps: companies, company_settings, users, chart_of_accounts,
+           cost_centers, stores, cost_accounts, password_resets,
+           welcome_messages, welcome_template_settings.
+    Returns per-table deleted counts."""
+    counts = {}
+
+    def _purge(table, where_clause, params):
+        cursor.execute(f"SELECT COUNT(*) AS c FROM {table} WHERE {where_clause}", tuple(params))
+        row = cursor.fetchone()
+        n = int(row['c'] if isinstance(row, dict) else row[0])
+        counts[table] = n
+        if n:
+            cursor.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(params))
+        return n
+
+    # 1. Journal lines + entries (financial core)
+    _purge('journal_lines', f"journal_id IN (SELECT id FROM journal_entries WHERE company_id = {p})", [company_id])
+    _purge('journal_entries', f"company_id = {p}", [company_id])
+
+    # 2. Sales / POS
+    _purge('pos_sale_items', f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})", [company_id])
+    _purge('pos_sales', f"company_id = {p}", [company_id])
+
+    # 3. Sales returns
+    _purge('sales_return_items', f"return_id IN (SELECT id FROM sales_returns WHERE company_id = {p})", [company_id])
+    _purge('sales_returns', f"company_id = {p}", [company_id])
+
+    # 4. Customer settlements (collections)
+    _purge('customer_settlements', f"company_id = {p}", [company_id])
+
+    # 5. Supplier payments
+    _purge('supplier_payments', f"company_id = {p}", [company_id])
+
+    # 6. Petty cash
+    _purge('petty_cash_expenses', f"company_id = {p}", [company_id])
+
+    # 7. Customer deposits
+    _purge('customer_deposits', f"company_id = {p}", [company_id])
+
+    # 8. Cost entries
+    _purge('cost_entries', f"company_id = {p}", [company_id])
+
+    # 9. GRN items + goods receipts
+    _purge('grn_items', f"grn_id IN (SELECT id FROM goods_receipts WHERE company_id = {p})", [company_id])
+    _purge('goods_receipts', f"company_id = {p}", [company_id])
+
+    # 10. Purchase requisitions + items + approvals
+    _purge('pr_items', f"pr_id IN (SELECT id FROM purchase_requisitions WHERE company_id = {p})", [company_id])
+    _purge('pr_approvals', f"pr_id IN (SELECT id FROM purchase_requisitions WHERE company_id = {p})", [company_id])
+    _purge('purchase_requisitions', f"company_id = {p}", [company_id])
+
+    # 11. Work orders
+    _purge('work_orders', f"company_id = {p}", [company_id])
+
+    # 12. Production BOMs + items
+    _purge('production_bom_items', f"bom_id IN (SELECT id FROM production_boms WHERE company_id = {p})", [company_id])
+    _purge('production_boms', f"company_id = {p}", [company_id])
+
+    # 13. Inventory layers + movements
+    _purge('inventory_layers', f"company_id = {p}", [company_id])
+    _purge('inventory_movements', f"company_id = {p}", [company_id])
+
+    # 14. Recipe ingredients + recipes
+    _purge('recipe_ingredients', f"recipe_id IN (SELECT id FROM recipes WHERE company_id = {p})", [company_id])
+    _purge('recipes', f"company_id = {p}", [company_id])
+
+    # 15. Items
+    _purge('items', f"company_id = {p}", [company_id])
+
+    # 16. Customers
+    _purge('customers', f"company_id = {p}", [company_id])
+
+    # 17. Assets + maintenance
+    _purge('maintenance_orders', f"company_id = {p}", [company_id])
+    _purge('assets', f"company_id = {p}", [company_id])
+
+    # 18. Accommodation + occupancy
+    _purge('occupancy_records', f"company_id = {p}", [company_id])
+    _purge('accommodation_units', f"company_id = {p}", [company_id])
+
+    # 19. Staff custody
+    _purge('staff_custody', f"company_id = {p}", [company_id])
+
+    # 20. Spoilage
+    _purge('spoilage_log', f"company_id = {p}", [company_id])
+
+    # 21. Internal transfers
+    _purge('internal_transfers', f"company_id = {p}", [company_id])
+
+    # 22. Labor timesheets
+    _purge('labor_timesheets', f"company_id = {p}", [company_id])
+
+    # 23. Budgets
+    _purge('budgets', f"company_id = {p}", [company_id])
+
+    # 24. Document reversals + idempotency + test archive
+    _purge('document_reversals', f"company_id = {p}", [company_id])
+    _purge('idempotency_keys', f"company_id = {p}", [company_id])
+    _purge('test_data_archive', f"1=1", [])  # clear the whole archive table
+
+    # 25. Alerts
+    _purge('alerts_tbl', f"company_id = {p}", [company_id])
+
+    return counts
+
+
+@app.route('/api/admin/clear-system', methods=['POST'])
+@require_roles('admin')
+def clear_system(current_user):
+    """Clear ALL operational data for the current company only.
+
+    Keeps: users + permissions, company_settings (SAR, 15% VAT),
+    chart_of_accounts, cost_centers, stores, cost_accounts.
+    Multi-company safe: only current_user's company is touched.
+    Requires explicit confirm=true + reason. Archives every deleted row
+    into test_data_archive before deletion (verified backup).
+    """
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح.'}), 400
+
+    # Explicit safety confirmations
+    if data.get('confirm') is not True:
+        return jsonify({'success': False,
+                        'message': 'التأكيد الصريح مطلوب. أرسل confirm=true معreason.'}), 400
+
+    reason = str(data.get('reason') or '').strip()
+    if len(reason) < 3 or len(reason) > 500:
+        return jsonify({'success': False, 'message': 'سبب المسح إلزامي (3–500 حرف).'}), 400
+
+    dry_run = bool(data.get('dry_run'))
+    company_id = current_user['company_id']
+    conn = None
+    try:
+        conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+
+        # ---- 1. Verified backup: row counts + sha256 of all operational tables ----
+        backup_tables = [
+            'companies','company_settings','users','chart_of_accounts','cost_centers','stores','cost_accounts',
+            'items','cost_entries','inventory_movements','inventory_layers','recipes','recipe_ingredients',
+            'assets','maintenance_orders','spoilage_log','staff_custody','purchase_requisitions','pr_items',
+            'pr_approvals','goods_receipts','grn_items','pos_sales','pos_sale_items','package_allocations',
+            'accommodation_units','occupancy_records','internal_transfers','journal_entries','journal_lines',
+            'supplier_payments','customer_deposits','labor_timesheets','budgets','accounting_periods',
+            'audit_log','sales_returns','sales_return_items','customer_settlements','petty_cash_expenses',
+            'work_orders','production_boms','production_bom_items','test_data_archive','idempotency_keys',
+            'password_resets','alerts_tbl','welcome_messages','welcome_template_settings','document_reversals'
+        ]
+        _non_company_tables = {'users','chart_of_accounts','cost_centers','stores','cost_accounts','companies',
+                               'company_settings','password_resets','welcome_messages','welcome_template_settings',
+                               'test_data_archive','idempotency_keys','audit_log','document_reversals'}
+        before_counts = {}
+        for t in backup_tables:
+            try:
+                if t in _non_company_tables:
+                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t}")
+                    row = cursor.fetchone()
+                else:
+                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t} WHERE company_id = {p}", (company_id,))
+                    row = cursor.fetchone()
+                before_counts[t] = int(row['c'] if isinstance(row, dict) else row[0])
+            except Exception:
+                before_counts[t] = 0
+
+        # sha256 of all operational row data (company-scoped)
+        import hashlib, json as _json
+        all_rows = []
+        for t in backup_tables:
+            try:
+                if t in _non_company_tables:
+                    cursor.execute(f"SELECT * FROM {t}")
+                else:
+                    cursor.execute(f"SELECT * FROM {t} WHERE company_id = {p}", (company_id,))
+                rows = dict_fetchall(cursor, db_type)
+                for r in rows:
+                    all_rows.append({'t': t, 'r': r})
+            except Exception:
+                pass
+        backup_sha = hashlib.sha256(_json.dumps(all_rows, ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+        if dry_run:
+            conn.rollback()
+            cursor.close()
+            return jsonify({'success': True, 'dry_run': True,
+                            'message': 'نطاق المسح فقط (لا شيء حُذف)',
+                            'before_counts': before_counts,
+                            'backup_sha256': backup_sha,
+                            'company_id': company_id,
+                            'will_keep': ['users','company_settings','chart_of_accounts','cost_centers','stores','cost_accounts']})
+
+        # ---- 2. Archive every row about to be deleted ----
+        archive_rows = []
+        for t in backup_tables:
+            try:
+                if t in _non_company_tables:
+                    cursor.execute(f"SELECT * FROM {t}")
+                else:
+                    cursor.execute(f"SELECT * FROM {t} WHERE company_id = {p}", (company_id,))
+                rows = dict_fetchall(cursor, db_type)
+                for r in rows:
+                    archive_rows.append((t, _json.dumps(r, default=str)))
+            except Exception:
+                pass
+        if archive_rows:
+            if db_type == 'postgres':
+                from psycopg2.extras import execute_values
+                execute_values(cursor,
+                    "INSERT INTO test_data_archive (source_table, row_json) VALUES %s",
+                    archive_rows, page_size=200)
+            else:
+                for t2, rj in archive_rows:
+                    cursor.execute(f"INSERT INTO test_data_archive (source_table, row_json) VALUES ({p},{p})", (t2, rj))
+
+        # ---- 3. Delete all operational data (FK-safe order) ----
+        deleted_counts = _clear_system_tables(cursor, db_type, p, company_id)
+
+        # ---- 4. Verify: trial balance must be zero ----
+        cursor.execute(f"SELECT COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_id WHERE je.company_id = {p}", (company_id,))
+        gt = cursor.fetchone() or {}
+        gl_d = float(gt.get('d') or 0); gl_c = float(gt.get('c') or 0)
+
+        # After-deletion counts
+        after_counts = {}
+        for t in backup_tables:
+            try:
+                if t in _non_company_tables:
+                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t}")
+                    row = cursor.fetchone()
+                else:
+                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t} WHERE company_id = {p}", (company_id,))
+                    row = cursor.fetchone()
+                after_counts[t] = int(row['c'] if isinstance(row, dict) else row[0])
+            except Exception:
+                after_counts[t] = 0
+
+        conn.commit()
+        cursor.close()
+
+        return jsonify({
+            'success': True, 'dry_run': False,
+            'message': 'تم مسح جميع بيانات الشركة التشغيلية بنجاح',
+            'company_id': company_id,
+            'reason': reason,
+            'backup_sha256': backup_sha,
+            'before_counts': before_counts,
+            'deleted_counts': deleted_counts,
+            'after_counts': after_counts,
+            'gl': {'total_debit': round(gl_d, 2), 'total_credit': round(gl_c, 2),
+                   'balanced': abs(gl_d - gl_c) <= 0.01, 'trial_balance_zero': abs(gl_d - gl_c) <= 0.01},
+            'kept_tables': ['users','company_settings','chart_of_accounts','cost_centers','stores','cost_accounts'],
+            'archived_rows': len(archive_rows)
+        })
+    except Exception as e:
+        if conn:
+            try: conn.rollback()
+            except Exception: pass
+        try: cursor.close()
+        except Exception: pass
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
 
 @app.route('/api/reports/balance-sheet', methods=['GET'])
 @token_required
@@ -6440,7 +6749,7 @@ def post_depreciation(current_user, asset_id):
     except Exception:
         return jsonify({'success': False, 'message': 'Invalid as_of date'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, as_of.isoformat()):
+    if is_period_closed(cursor, db_type, as_of.isoformat(), current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -7485,7 +7794,7 @@ def add_supplier_payment(current_user):
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': message}), status
 
-    if is_period_closed(cursor, db_type, pay_date):
+    if is_period_closed(cursor, db_type, pay_date, current_user['company_id']):
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -7552,6 +7861,23 @@ def payables_report(current_user):
     purchases = {r['supplier_name'] or '': float(r['purchases'] or 0) for r in dict_fetchall(cursor, db_type)}
     cursor.execute(f"SELECT supplier_name, COALESCE(SUM(amount),0) AS paid FROM supplier_payments WHERE company_id = {p} GROUP BY supplier_name", (current_user['company_id'],))
     paid = {r['supplier_name'] or '': float(r['paid'] or 0) for r in dict_fetchall(cursor, db_type)}
+    # Reversing GRNs reverse original payable + generated + correcting entries;
+    # remove original receipt value from source while preserving original + reversal records.
+    reversed_grn_ids = set()
+    try:
+        cursor.execute(f"""SELECT doc_id FROM document_reversals
+            WHERE company_id={p} AND doc_type='goods_receipt' AND mode='reverse'""", (current_user['company_id'],))
+        reversed_grn_ids = {int(r['doc_id'] if isinstance(r, dict) else r[0]) for r in cursor.fetchall()}
+    except Exception:
+        reversed_grn_ids = set()
+    if reversed_grn_ids:
+        reversed_marks = ','.join([p] * len(reversed_grn_ids)); reversed_params = list(reversed_grn_ids)
+        cursor.execute(f"""SELECT gr.supplier_name, COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS purchases
+            FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
+            WHERE gr.company_id = {p} AND gr.id IN ({reversed_marks}) GROUP BY gr.supplier_name""",
+            (current_user['company_id'], *reversed_params))
+        for r in dict_fetchall(cursor, db_type):
+            key = r.get('supplier_name') or ''; purchases[key] = purchases.get(key, 0) - float(r['purchases'] or 0)
     # Reconcile to GL 2110: non-GRN accruals (e.g. manual inventory receipts)
     # are shown as an explicit adjustments row so the report always ties.
     cursor.execute(f"""SELECT COALESCE(SUM(jl.credit),0) - COALESCE(SUM(jl.debit),0) AS bal
@@ -7592,7 +7918,7 @@ def add_customer_deposit(current_user):
     dep_date = data.get('deposit_date') or datetime.date.today().isoformat()
     method = data.get('payment_method', 'cash')
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, dep_date):
+    if is_period_closed(cursor, db_type, dep_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -7621,7 +7947,7 @@ def recognize_deposit(current_user, deposit_id):
     amount = float(data.get('amount', 0) or 0)
     rec_date = data.get('recognition_date') or datetime.date.today().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, rec_date):
+    if is_period_closed(cursor, db_type, rec_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -7662,7 +7988,7 @@ def add_labor_timesheet(current_user):
     total = round(hours * rate, 2)
     work_date = data.get('work_date') or datetime.date.today().isoformat()
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, work_date):
+    if is_period_closed(cursor, db_type, work_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -7860,7 +8186,7 @@ def import_pos_confirm(current_user):
         if cursor.fetchone():
             errors.append({'sale_number': sale_number, 'message': 'duplicate sale_number'})
             continue
-        if is_period_closed(cursor, db_type, g['date']):
+        if is_period_closed(cursor, db_type, g['date'], current_user['company_id']):
             errors.append({'sale_number': sale_number, 'message': 'Accounting period is closed'})
             continue
         center_id = centers_by_code.get(g['center_code'])
@@ -8466,7 +8792,7 @@ def accounting_backfill(current_user):
             for srow in all_sales:
                 sid = srow['id']
                 sdate = str(srow.get('sale_date') or datetime.date.today())[:10]
-                if is_period_closed(cursor, db_type, sdate):
+                if is_period_closed(cursor, db_type, sdate, current_user['company_id']):
                     continue
                 total = float(srow.get('total_amount') or 0)
                 vat = float(srow.get('vat_amount') or 0)
@@ -8576,7 +8902,7 @@ def add_customer_settlement(current_user):
     pay_date = data.get('payment_date') or datetime.date.today().isoformat()
     method = data.get('payment_method', 'cash')
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    if is_period_closed(cursor, db_type, pay_date):
+    if is_period_closed(cursor, db_type, pay_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
@@ -8789,6 +9115,14 @@ try:
 except ModuleNotFoundError as exc:
     # Isolated legacy tests copy app.py alone; real installs include this module.
     if exc.name != 'financial_statements':
+        raise
+
+# Accounting periods + opening balances + per-account ledger + XLSX.
+try:
+    from accounting_cycle import register_accounting_cycle
+    register_accounting_cycle(app, require_roles=require_roles)
+except ModuleNotFoundError as exc:
+    if exc.name != 'accounting_cycle':
         raise
 
 

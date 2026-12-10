@@ -163,12 +163,23 @@ def _mirror_journal(app_helpers, cursor, db_type, current_user, original, reason
                                     f"{description_prefix}: {original.get('description') or ''} — {reason}", ref_type, ref_id, lines)
 
 
-def _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, reference_types, reason, reversal_date):
+def _reference_originals(app_helpers, cursor, db_type, current_user, doc_id, reference_types):
     p = app_helpers._ph(db_type); company_id = current_user["company_id"]; marks = ",".join([p] * len(reference_types))
     cursor.execute(f"""SELECT * FROM journal_entries WHERE company_id={p} AND reference_id={p}
         AND reference_type IN ({marks}) AND COALESCE(reference_type,'') NOT LIKE '%_reversal' ORDER BY id""",
         (company_id, doc_id, *reference_types))
-    originals = app_helpers.dict_fetchall(cursor, db_type); reversal_ids = []
+    return app_helpers.dict_fetchall(cursor, db_type)
+
+
+def _require_reference(app_helpers, cursor, db_type, current_user, doc_id, reference_type, what):
+    originals = _reference_originals(app_helpers, cursor, db_type, current_user, doc_id, (reference_type,))
+    if not originals:
+        raise DocumentError("لا يمكن العكس: سند/قيد المصدر المولد غير موجود. " + what)
+    return originals
+
+
+def _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, reference_types, reason, reversal_date):
+    originals = _reference_originals(app_helpers, cursor, db_type, current_user, doc_id, reference_types); reversal_ids = []
     for original in originals:
         if str(original.get("reference_type") or "").endswith("_reversal"):
             continue
@@ -197,6 +208,7 @@ def _reverse_customer_settlement(app_helpers, cursor, db_type, current_user, doc
     amount = float(original.get("amount") or 0)
     if abs(amount) < 0.005:
         raise DocumentError("لا يوجد مبلغ يمكن عكسه.")
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "customer_settlement", "سند التحصيل غير مرحل بالقيد المولد.")
     reversal_ids = _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, ("customer_settlement",), reason, reversal_date)
     values = (original["customer_id"], -amount, reversal_date, original.get("payment_method") or "cash", "REVERSAL: " + reason, company_id, current_user.get("username"))
     sql = f"INSERT INTO customer_settlements (customer_id,amount,payment_date,payment_method,notes,company_id,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p})"
@@ -213,6 +225,7 @@ def _reverse_supplier_payment(app_helpers, cursor, db_type, current_user, doc_id
     amount = float(original.get("amount") or 0)
     if amount <= 0.005:
         raise DocumentError("لا يوجد مبلغ موجب يمكن عكسه.")
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "supplier_payment", "سند السداد غير مرحل بالقيد المولد.")
     reversal_ids = _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, ("supplier_payment",), reason, reversal_date)
     values = (original.get("supplier_name") or "", original.get("grn_id"), -amount, reversal_date,
               original.get("payment_method") or "cash", "REVERSAL: " + reason, company_id, current_user.get("username"))
@@ -228,6 +241,7 @@ def _reverse_petty(app_helpers, cursor, db_type, current_user, doc_id, reason, r
     original = _fetch_doc(app_helpers, cursor, db_type, "petty_cash", doc_id, current_user["company_id"])
     if abs(float(original.get("amount") or 0)) <= 0.000001:
         raise DocumentError("لا يوجد مبلغ يمكن عكسه.")
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "petty_cash", "النثرية غير مرحلة بالقيد المولد.")
     return _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, ("petty_cash",), reason, reversal_date), None
 
 
@@ -235,6 +249,7 @@ def _reverse_deposit(app_helpers, cursor, db_type, current_user, doc_id, reason,
     original = _fetch_doc(app_helpers, cursor, db_type, "customer_deposit", doc_id, current_user["company_id"])
     if float(original.get("amount") or 0) <= 0.005:
         raise DocumentError("لا يوجد مبلغ يمكن عكسه.")
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "customer_deposit", "العربون غير مرحل بالقيد المولد.")
     return _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, ("customer_deposit", "customer_deposit_recognition"), reason, reversal_date), None
 
 
@@ -358,6 +373,7 @@ def _reverse_goods_receipt(app_helpers, cursor, db_type, current_user, doc_id, r
     """Safe GRN reversal only when no payments/dependents and no inventory before/after this receipt."""
     p = app_helpers._ph(db_type); company_id = current_user["company_id"]
     _fetch_doc(app_helpers, cursor, db_type, "goods_receipt", doc_id, company_id)
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "goods_receipt", "الاستلام غير مرحل بالقيد المولد.")
     cursor.execute(f"SELECT COUNT(*) AS c FROM supplier_payments WHERE grn_id={p} AND company_id={p}", (doc_id, company_id))
     payment = app_helpers.dict_fetchone(cursor, db_type) or {}
     if int(payment.get("c") or payment.get("count") or 0):
@@ -394,6 +410,7 @@ def _reverse_sales_return(app_helpers, cursor, db_type, current_user, doc_id, re
     """Reverse restored inventory + generated return journals only when no later inventory exists."""
     p = app_helpers._ph(db_type); company_id = current_user["company_id"]
     _fetch_doc(app_helpers, cursor, db_type, "sales_return", doc_id, company_id)
+    _require_reference(app_helpers, cursor, db_type, current_user, doc_id, "sales_return", "المرتجع غير مرحل بالقيد المولد.")
     cursor.execute(f"""SELECT * FROM inventory_movements WHERE company_id={p} AND reference_doc_id={p}
         AND movement_type='in' AND COALESCE(reference_type,'')='sales_return' ORDER BY id""", (company_id, doc_id))
     inventory = app_helpers.dict_fetchall(cursor, db_type)
