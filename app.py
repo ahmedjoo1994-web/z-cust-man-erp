@@ -1412,6 +1412,26 @@ def init_tourism_db(cursor, db_type, conn):
             "CREATE TABLE IF NOT EXISTS alerts_tbl (id SERIAL PRIMARY KEY, alert_type VARCHAR(50), title VARCHAR(300), details TEXT, reference_type VARCHAR(50), reference_id INTEGER, is_read BOOLEAN DEFAULT FALSE, company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS audit_log (id SERIAL PRIMARY KEY, user_id INTEGER, username VARCHAR(100), action VARCHAR(100), entity VARCHAR(100), entity_id INTEGER, before_json TEXT, after_json TEXT, company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS accounting_periods (id SERIAL PRIMARY KEY, period VARCHAR(7) UNIQUE NOT NULL, closed BOOLEAN DEFAULT FALSE, closed_by VARCHAR(100), company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            """CREATE TABLE IF NOT EXISTS document_reversals (
+                id SERIAL PRIMARY KEY,
+                company_id INTEGER NOT NULL,
+                doc_type VARCHAR(50) NOT NULL,
+                doc_id INTEGER NOT NULL,
+                mode VARCHAR(20) NOT NULL DEFAULT 'reverse',
+                reversal_journal_ids TEXT NOT NULL DEFAULT '[]',
+                reversal_document_id INTEGER,
+                reason TEXT NOT NULL,
+                reversal_date DATE,
+                created_by VARCHAR(100),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, doc_type, doc_id, mode)
+            )""",
+            """CREATE TABLE IF NOT EXISTS test_data_archive (
+                id SERIAL PRIMARY KEY,
+                source_table VARCHAR(100) NOT NULL,
+                row_json TEXT NOT NULL,
+                archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )""",
             "CREATE TABLE IF NOT EXISTS petty_cash_expenses (id SERIAL PRIMARY KEY, employee_name VARCHAR(200), description VARCHAR(300), amount DECIMAL(18,2) NOT NULL, currency VARCHAR(10) DEFAULT 'SAR', cost_center_id INTEGER REFERENCES cost_centers(id), expense_date DATE, company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
         ]
     else:
@@ -1438,6 +1458,26 @@ def init_tourism_db(cursor, db_type, conn):
             "CREATE TABLE IF NOT EXISTS alerts_tbl (id INTEGER PRIMARY KEY AUTOINCREMENT, alert_type TEXT, title TEXT, details TEXT, reference_type TEXT, reference_id INTEGER, is_read BOOLEAN DEFAULT 0, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, action TEXT, entity TEXT, entity_id INTEGER, before_json TEXT, after_json TEXT, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS accounting_periods (id INTEGER PRIMARY KEY AUTOINCREMENT, period TEXT UNIQUE NOT NULL, closed BOOLEAN DEFAULT 0, closed_by TEXT, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+            """CREATE TABLE IF NOT EXISTS document_reversals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL,
+                doc_type VARCHAR(50) NOT NULL,
+                doc_id INTEGER NOT NULL,
+                mode VARCHAR(20) NOT NULL DEFAULT 'reverse',
+                reversal_journal_ids TEXT NOT NULL DEFAULT '[]',
+                reversal_document_id INTEGER,
+                reason TEXT NOT NULL,
+                reversal_date DATE,
+                created_by VARCHAR(100),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, doc_type, doc_id, mode)
+            )""",
+            """CREATE TABLE IF NOT EXISTS test_data_archive (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_table VARCHAR(100) NOT NULL,
+                row_json TEXT NOT NULL,
+                archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )""",
             "CREATE TABLE IF NOT EXISTS petty_cash_expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_name TEXT, description TEXT, amount DECIMAL(18,2) NOT NULL, currency TEXT DEFAULT 'SAR', cost_center_id INTEGER, expense_date DATE, company_id INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
         ]
     for stmt in DDL:
@@ -2439,25 +2479,26 @@ def add_cost_entry(current_user):
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
 @app.route('/api/cost-entries/<int:entry_id>', methods=['DELETE'])
-@token_required
+@require_roles('admin', 'general_manager', 'cost_controller', 'accountant')
 def delete_cost_entry(current_user, entry_id):
-    conn = get_db()
-    db_type = get_db_type()
-    cursor = conn.cursor()
-    
+    """Period-aware audited delete; reversal is available for posted costs."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح.'}), 400
     try:
-        if db_type == 'postgres':
-            cursor.execute("DELETE FROM cost_entries WHERE id = %s AND company_id = %s", (entry_id, current_user['company_id']))
-        else:
-            cursor.execute("DELETE FROM cost_entries WHERE id = ? AND company_id = ?", (entry_id, current_user['company_id']))
-        
-        conn.commit()
-        cursor.close()
-        return jsonify({'success': True, 'message': 'Cost entry deleted successfully'})
-    except Exception as e:
-        conn.rollback()
-        cursor.close()
-        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+        from document_reversal import DocumentError, delete_document
+        result = delete_document(sys.modules[__name__], 'cost_entry', entry_id, current_user, data)
+    except DocumentError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    except ModuleNotFoundError as exc:
+        if exc.name == 'document_reversal':
+            return jsonify({'success': False, 'message': 'وحدة العكس/الحذف غير متاحة.'}), 503
+        raise
+    except Exception as exc:
+        return jsonify({'success': False, 'message': _safe_user_error(exc)}), 400
+    if isinstance(result, tuple):
+        payload, status = result; return jsonify(payload), status
+    return jsonify(result)
 
 # ============================================================
 # BILLS OF MATERIALS (BOM)
@@ -2902,7 +2943,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.52'
+        'version': '3.4.53'
     })
 
 # ============================================================
@@ -4335,10 +4376,20 @@ def _process_sales_return(current_user, sale_id, data):
                          f"Sales return COGS {return_number}", 'sales_return_cogs', return_id,
                          [{'account_code': '1310', 'debit': round(return_total_cost, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number},
                           {'account_code': cost_account, 'debit': 0, 'credit': round(return_total_cost, 2), 'cost_center_id': cost_center_id, 'description': return_number}])
-        audit_insert(cursor, db_type, current_user, 'sales_return', 'sales_return', return_id, None,
-                     {'sale_id': sale_id, 'return_number': return_number, 'total_amount': return_total_amount,
-                      'vat_amount': return_vat_amount, 'total_cost': return_total_cost, 'lines': len(return_lines)})
-        conn.commit(); cursor.close()
+        _sales_return_audit = {'sale_id': sale_id, 'return_number': return_number, 'total_amount': return_total_amount,
+                      'vat_amount': return_vat_amount, 'total_cost': return_total_cost, 'lines': len(return_lines)}
+        if data.get('_document_reversal_transaction'):
+            cursor.execute(
+                f"INSERT INTO audit_log (user_id,username,action,entity,entity_id,before_json,after_json,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
+                (current_user.get('id'), current_user.get('username'), 'sales_return', 'sales_return', return_id, None,
+                 json.dumps(_sales_return_audit, default=str), current_user['company_id']))
+        else:
+            audit_insert(cursor, db_type, current_user, 'sales_return', 'sales_return', return_id, None, _sales_return_audit)
+        if data.get('_document_reversal_transaction'):
+            # Caller owns one transaction + will append document_reversals + audit + commit.
+            pass
+        else:
+            conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': return_id, 'return_id': return_id, 'return_number': return_number,
                         'credit_note_number': return_number, 'credit_note': True, 'sale_id': sale_id,
                         'total_amount': return_total_amount, 'net_amount': return_net_amount, 'vat_amount': return_vat_amount,
@@ -8640,6 +8691,17 @@ def _platform_api_request_guard():
             try: conn.rollback()
             except Exception: pass
     return None
+
+
+# Audited document deletion + reversal APIs (posted documents are preserved + corrected).
+try:
+    from document_reversal import register_document_reversal
+    register_document_reversal(app, require_roles=require_roles)
+except ModuleNotFoundError as exc:
+    # Tests that copy app.py into an isolated temp directory may not copy the
+    # optional extension module; real repository installs always include it.
+    if exc.name != 'document_reversal':
+        raise
 
 
 if __name__ == '__main__':

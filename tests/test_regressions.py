@@ -439,7 +439,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v38" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v39" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -825,8 +825,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.52<" in _fe_src and "<!-- Z Cust Man ERP v3.4.52 -->" in _fe_src and "'version': '3.4.52'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v38" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.53<" in _fe_src and "<!-- Z Cust Man ERP v3.4.53 -->" in _fe_src and "'version': '3.4.53'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v39" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -1041,6 +1041,24 @@ check("Saudi/SAR defaults replace Egypt/EGP assumptions",
       and 'id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ريال سعودي"' in _fe_src
       and 'placeholder="EGP"' not in _fe_src and 'placeholder="جنيه مصري"' not in _fe_src
       and "sel.value = 'SA';" in _fe_src and "DEFAULT 'EGP'" not in src)
+_doc_reversal_src = (ROOT / "document_reversal.py").read_text(encoding="utf-8")
+check("all document types have audited delete + reverse + mandatory reason + permission + period",
+      "renderDocumentActions" in _fe_src and "document-action-reason" in _fe_src and "document-action-confirm" in _fe_src
+      and "document-action-status" in _fe_src and "submitDocumentAction" in _fe_src
+      and "_period_closed" in _doc_reversal_src and "_audit" in _doc_reversal_src
+      and "_reason" in _doc_reversal_src)
+check("document backend registers every required document type",
+      all(('"' + name + '"') in _doc_reversal_src
+          for name in ['journal','pos_sale','goods_receipt','purchase_request','sales_return','customer_settlement','supplier_payment','petty_cash','customer_deposit','cost_entry']))
+check("document center lists every required document type + POS/GRN sources",
+      all(("type:'" + name + "'") in _fe_src for name in ['journal','invoice','purchase','purchase_request','sales_return','customer_settlement','supplier_payment','petty_cash','customer_deposit','cost_entry'])
+      and "api:'/pos-sales'" in _fe_src and "api:'/goods-receipts'" in _fe_src)
+check("document reversal backend routes + shared implementation",
+      'app.add_url_rule("/api/documents/<doc_type>/<int:doc_id>/reverse"' in _doc_reversal_src
+      and 'app.add_url_rule("/api/documents/<doc_type>/<int:doc_id>"' in _doc_reversal_src
+      and "require_roles(*ROLES)" in _doc_reversal_src and '"admin"' in _doc_reversal_src
+      and '"general_manager"' in _doc_reversal_src and '"cost_controller"' in _doc_reversal_src
+      and 'DOCUMENT_ACTION_ROLES' in _fe_src)
 check("dashboard shows selected currency name + symbol without extra language",
       'class="curr-name font-bold"' in _fe_src and 'class="curr-symbol"' in _fe_src
       and 'class="curr-code"' not in _fe_src and "document.querySelectorAll('.curr-code')" not in _fe_src

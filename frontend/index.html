@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.52 -->
+    <!-- Z Cust Man ERP v3.4.53 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.52</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.53</span></p>
         </div>
     </div>
 
@@ -1295,6 +1295,12 @@
             <section id="accounting" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-900">المحاسبة العامة — الدفتر والقيود والقوائم المالية والضريبة</h2>
 
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <h3 class="font-bold text-gray-900 mb-3">حذف + عكس المستندات (فواتير، قيود، مشتريات، استلامات، مرتجعات، تحصيل، سداد، نثرية، عربون)</h3>
+                    <p class="text-sm text-gray-500 mb-3">كل عملية تحتاج سببًا إلزاميًا + تأكيدًا + صلاحية؛ يُحفظ تدقيق. الحذف الصلب مسموح فقط للحالات الآمنة في فترة مفتوحة. في الفترة المغلقة لا يُحذف؛ اعكس بقيد في فترة مفتوحة. المرتجعات + السداد + التحصيل + النثرية + العربون + المخزون + الحسابات تُعكس بحسب إمكانية التحقق.</p>
+                    <div class="table-responsive max-h-96 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">الرقم</th><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">حذف + عكس</th></tr></thead><tbody id="document-actions-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
+
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">قيد يومية يدوي (متوازن: مدين = دائن)</h3>
@@ -1758,10 +1764,31 @@
 
         </main>
 
+
+    <div id="document-action-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="document-action-title">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="closeModal('document-action-modal')"></div>
+        <div class="fixed inset-0 overflow-y-auto">
+            <div class="flex min-h-full items-center justify-center p-4">
+                <div class="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl p-5" onclick="event.stopPropagation()">
+                    <div class="flex items-center justify-between mb-3"><h3 id="document-action-title" class="text-lg font-bold">عكس المستند</h3><button type="button" onclick="closeModal('document-action-modal')" aria-label="إغلاق" class="text-gray-400 hover:text-gray-700 text-xl">×</button></div>
+                    <p id="document-action-description" class="text-sm text-gray-600 mb-3"></p><p id="document-action-which" class="text-sm font-medium text-gray-800 mb-3"></p>
+                    <form id="document-action-form" class="space-y-3">
+                        <div><label for="document-action-reason" class="block text-sm font-medium mb-1">سبب الحذف/العكس (إلزامي)</label><textarea id="document-action-reason" required minlength="3" maxlength="500" rows="3" class="w-full p-2 border border-gray-300 rounded-lg"></textarea></div>
+                        <div><label for="document-action-date" class="block text-sm font-medium mb-1">تاريخ العكس / الحذف</label><input id="document-action-date" type="date" lang="ar-EG" class="w-full p-2 border border-gray-300 rounded-lg"></div>
+                        <label class="flex items-start gap-2 text-sm text-gray-700"><input id="document-action-confirm" type="checkbox" required class="mt-1"><span>أؤكد تنفيذ هذا الإجراء + إنشاء سجل تدقيق + التحقق من الفترة + الروابط + المحاسبة + المخزون عند الانطباق، وأن أي رفض لن يدّعي النجاح.</span></label>
+                        <p id="document-action-status" class="text-sm text-red-600" role="alert" aria-live="polite"></p>
+                        <button id="document-action-switch" type="button" class="hidden w-full bg-amber-50 text-amber-800 px-3 py-2 rounded-lg text-sm" onclick="switchDocumentActionMode('reverse')">حاول «عكس» بدل الحذف</button>
+                        <div class="flex gap-2 justify-end"><button type="button" onclick="closeModal('document-action-modal')" class="px-4 py-2 rounded-lg border">إلغاء</button><button id="document-action-submit" type="submit" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg">تأكيد</button></div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.52</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.53</span></p>
             </div>
         </footer>
 
@@ -2368,6 +2395,154 @@
         // ============================================
         // DASHBOARD
         // ============================================
+
+        // ============================================
+        // AUDITED DOCUMENT DELETION + REVERSAL
+        // ============================================
+        const DOCUMENT_ACTION_ROLES = ['admin', 'general_manager', 'cost_controller', 'accountant'];
+        const DOCUMENT_ACTION_LABELS = {
+            journal: 'قيد', invoice: 'فاتورة', pos_sale: 'فاتورة مبيعات', purchase: 'شراء', goods_receipt: 'استلام',
+            purchase_request: 'طلب شراء', sales_return: 'مرتجع', customer_settlement: 'تحصيل', supplier_payment: 'سداد',
+            petty_cash: 'نثرية', customer_deposit: 'عربون', cost_entry: 'تكلفة', cost: 'تكلفة', return: 'مرتجع'
+        };
+        window._documentActionContext = null;
+        window._documentActionMode = 'reverse';
+
+        function documentActionCanUse() {
+            const role = window._myRole || '';
+            return role === 'admin' || DOCUMENT_ACTION_ROLES.includes(role);
+        }
+
+        function renderDocumentActions(docType, id, label) {
+            const wrap = document.createElement('div');
+            wrap.className = 'flex flex-wrap gap-1 document-action-buttons';
+            wrap.dataset.documentType = String(docType);
+            wrap.dataset.documentId = String(id);
+            const canUse = documentActionCanUse();
+            const safeLabel = String(label || DOCUMENT_ACTION_LABELS[docType] || docType || 'مستند');
+            const deleteBtn = document.createElement('button');
+            deleteBtn.type = 'button'; deleteBtn.className = 'bg-red-50 text-red-700 hover:bg-red-100 px-2 py-1 rounded-lg text-xs font-medium';
+            deleteBtn.textContent = 'حذف'; deleteBtn.title = canUse ? 'حذف آمن — سبب إلزامي؛ في الفترة المغلقة اعكس بقيد' : 'لا تملك صلاحية حذف/عكس';
+            deleteBtn.disabled = !canUse; deleteBtn.setAttribute('aria-label', 'حذف ' + safeLabel);
+            deleteBtn.addEventListener('click', () => openDocumentAction(docType, id, safeLabel, 'delete'));
+            const reverseBtn = document.createElement('button');
+            reverseBtn.type = 'button'; reverseBtn.className = 'bg-amber-50 text-amber-800 hover:bg-amber-100 px-2 py-1 rounded-lg text-xs font-medium';
+            reverseBtn.textContent = 'عكس'; reverseBtn.title = canUse ? 'عكس بقيد تصحيح + مخزون/سداد/تحصيل + سبب + تدقيق' : 'لا تملك صلاحية حذف/عكس';
+            reverseBtn.disabled = !canUse; reverseBtn.setAttribute('aria-label', 'عكس ' + safeLabel);
+            reverseBtn.addEventListener('click', () => openDocumentAction(docType, id, safeLabel, 'reverse'));
+            wrap.appendChild(deleteBtn); wrap.appendChild(reverseBtn); return wrap;
+        }
+
+        function appendDocumentActions(tr, docType, id, label) {
+            const td = document.createElement('td'); td.className = 'px-3 py-2';
+            td.appendChild(renderDocumentActions(docType, id, label)); tr.appendChild(td); return td;
+        }
+
+        function documentActionRiyadhToday() {
+            try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+            catch (e) { return new Date().toISOString().slice(0, 10); }
+        }
+
+        function openDocumentAction(docType, id, label, mode) {
+            const modal = document.getElementById('document-action-modal'); if (!modal) return;
+            window._documentActionContext = { type: docType, id: parseInt(id, 10), label: label || DOCUMENT_ACTION_LABELS[docType] || 'مستند' };
+            window._documentActionMode = mode === 'delete' ? 'delete' : 'reverse';
+            const reversing = window._documentActionMode === 'reverse';
+            document.getElementById('document-action-title').textContent = reversing ? 'عكس المستند' : 'حذف المستند';
+            document.getElementById('document-action-description').textContent = reversing
+                ? 'سيُنشئ عكس قيد + تأثيرات مخزون/سداد/تحصيل + تدقيق؛ المستند الأصلي يُحفظ. في الفترة المغلقة يُستخدم تاريخ عكس في فترة مفتوحة.'
+                : 'الحذف الصلب مسموح فقط إذا كانت الفترة مفتوحة والمستند غير مُرحّل/آمن؛ المستندات المُرحّلة تستخدم «عكس»؛ في الفترة المغلقة لا يمكن الحذف.';
+            document.getElementById('document-action-which').textContent = `${DOCUMENT_ACTION_LABELS[docType] || docType}: ${label || ''} (#${id})`;
+            document.getElementById('document-action-reason').value = '';
+            document.getElementById('document-action-reason').required = true;
+            document.getElementById('document-action-reason').minLength = 3;
+            document.getElementById('document-action-confirm').checked = false;
+            document.getElementById('document-action-date').value = documentActionRiyadhToday();
+            document.getElementById('document-action-status').textContent = '';
+            document.getElementById('document-action-switch').classList.add('hidden');
+            document.getElementById('document-action-switch').textContent = 'حاول «عكس» بدل الحذف';
+            document.getElementById('document-action-submit').textContent = reversing ? 'تأكيد العكس' : 'تأكيد الحذف';
+            modal.classList.remove('hidden'); document.getElementById('document-action-reason').focus();
+        }
+
+        function switchDocumentActionMode(mode) {
+            const c = window._documentActionContext; if (!c) return;
+            openDocumentAction(c.type, c.id, c.label, mode);
+        }
+
+        async function refreshDocumentScreens() {
+            await Promise.allSettled([
+                typeof loadAccounting === 'function' ? loadAccounting() : Promise.resolve(),
+                typeof loadCosts === 'function' ? loadCosts() : Promise.resolve(),
+                typeof loadPurchasing === 'function' ? loadPurchasing() : Promise.resolve(),
+                typeof loadSalesSection === 'function' ? loadSalesSection() : Promise.resolve(),
+                typeof loadReports === 'function' ? loadReports() : Promise.resolve(),
+                typeof loadDashboard === 'function' ? loadDashboard() : Promise.resolve(),
+                typeof loadReceivables === 'function' ? loadReceivables() : Promise.resolve(),
+                typeof loadPayables === 'function' ? loadPayables() : Promise.resolve(),
+                typeof loadDeposits === 'function' ? loadDeposits() : Promise.resolve(),
+                typeof renderDocumentActionsCenter === 'function' ? renderDocumentActionsCenter() : Promise.resolve()
+            ]);
+        }
+
+        async function submitDocumentAction(event) {
+            event.preventDefault(); const c = window._documentActionContext; if (!c) return;
+            const status = document.getElementById('document-action-status');
+            const reason = document.getElementById('document-action-reason').value.trim();
+            if (reason.length < 3) { status.textContent = 'سبب الحذف أو العكس إلزامي (3 أحرف على الأقل).'; return; }
+            if (!document.getElementById('document-action-confirm').checked) { status.textContent = 'تأكيد صريح مطلوب.'; return; }
+            if (!documentActionCanUse()) { status.textContent = 'لا تملك صلاحية حذف/عكس.'; return; }
+            const mode = window._documentActionMode || 'reverse';
+            const payload = { reason, reversal_date: document.getElementById('document-action-date').value || documentActionRiyadhToday() };
+            const submit = document.getElementById('document-action-submit'); const original = submit.textContent; submit.disabled = true; submit.textContent = 'جارٍ التنفيذ...'; status.textContent = '';
+            try {
+                const base = `/documents/${encodeURIComponent(c.type)}/${c.id}`;
+                const res = await fetchAPI(mode === 'delete' ? base : base + '/reverse', { method: mode === 'delete' ? 'DELETE' : 'POST', body: JSON.stringify(payload) });
+                if (res.success) {
+                    showToast(res.duplicate ? 'المستند معكوس/محذوف سابقًا' : mode === 'delete' ? 'تم الحذف + التدقيق' : 'تم العكس + القيد + التدقيق', 'success');
+                    closeModal('document-action-modal'); await refreshDocumentScreens();
+                } else {
+                    status.textContent = res.message || 'تعذر تنفيذ العملية'; showToast(status.textContent, 'danger');
+                    const canReverse = mode === 'delete' && (res.reverse_available || res.period_closed);
+                    document.getElementById('document-action-switch').classList.toggle('hidden', !canReverse);
+                    if (res.period_closed || res.reversal_period_closed) status.textContent += ' اختر تاريخًا في فترة مفتوحة.';
+                }
+            } catch (err) {
+                status.textContent = err.serverMessage || err.message || 'تعذر الاتصال؛ لم تُدّعَ النجاح'; showToast(status.textContent, 'danger');
+            } finally { submit.disabled = false; submit.textContent = original || 'تأكيد'; }
+        }
+
+        async function renderDocumentActionsCenter() {
+            const tb = document.getElementById('document-actions-body'); if (!tb) return;
+            tb.innerHTML = ''; const sources = [
+                { type:'journal', api:'/journal-entries', array:'journal_entries', label:'قيد' },
+                { type:'invoice', api:'/pos-sales', array:'sales', label:'فاتورة' },
+                { type:'purchase', api:'/goods-receipts', array:'goods_receipts', label:'استلام شراء' },
+                { type:'purchase_request', api:'/purchase-requisitions', array:'purchase_requisitions', label:'طلب شراء' },
+                { type:'sales_return', api:'/sales-returns', array:'sales_returns', label:'مرتجع' },
+                { type:'customer_settlement', api:'/customer-settlements', array:'settlements', label:'تحصيل' },
+                { type:'supplier_payment', api:'/supplier-payments', array:'payments', label:'سداد' },
+                { type:'petty_cash', api:'/petty-cash', array:'expenses', label:'نثرية' },
+                { type:'customer_deposit', api:'/customer-deposits', array:'deposits', label:'عربون' },
+                { type:'cost_entry', api:'/cost-entries', array:'entries', label:'تكلفة' }
+            ]; const rows = [];
+            await Promise.allSettled(sources.map(async source => {
+                try { const data = await fetchAPI(source.api); const list = data[source.array] || data.sales || data.returns || data.credit_notes || []; list.slice(0, 200).forEach(x => rows.push({ source, x })); }
+                catch (e) { console.error('document actions', source.type, e); }
+            })); rows.sort((a,b) => (a.source.type + a.x.id).localeCompare(b.source.type + b.x.id));
+            if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 4; td.className = 'px-3 py-4 text-gray-400'; td.textContent = 'لا توجد مستندات'; tr.appendChild(td); tb.appendChild(tr); return; }
+            rows.forEach(({source,x}) => {
+                const number = x.entry_number || x.sale_number || x.return_number || x.credit_note_number || x.grn_number || x.pr_number || x.return_number || x.description || ('#' + x.id);
+                const typeLabel = source.label; const tr = document.createElement('tr');
+                const tdType = document.createElement('td'); tdType.className='px-3 py-2'; tdType.textContent=typeLabel;
+                const tdNum = document.createElement('td'); tdNum.className='px-3 py-2'; tdNum.textContent=String(number || '-');
+                const tdDate = document.createElement('td'); tdDate.className='px-3 py-2'; const date = x.entry_date || x.sale_date || x.receipt_date || x.return_date || x.payment_date || x.expense_date || x.deposit_date || x.created_at || '-'; tdDate.textContent=String(date).slice(0,10);
+                tr.appendChild(tdType); tr.appendChild(tdNum); tr.appendChild(tdDate); appendDocumentActions(tr, source.type, x.id, String(number || typeLabel)); tb.appendChild(tr);
+            });
+        }
+
+        document.getElementById('document-action-form')?.addEventListener('submit', submitDocumentAction);
+
         async function loadDashboard() {
             ['stat-items', 'stat-costs', 'stat-inventory', 'stat-orders'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '…'; });
             try {
@@ -2797,12 +2972,9 @@
                         <td class="px-6 py-4">${e.account_name || 'حساب'}</td>
                         <td class="px-6 py-4 whitespace-nowrap font-medium">${parseFloat(e.amount || 0).toFixed(2)}</td>
                         <td class="px-6 py-4">${e.description || '-'}</td>
-                        <td class="px-6 py-4 text-sm text-gray-500">${new Date(e.entry_date).toLocaleDateString('ar-SA')}</td>
-                        <td class="px-6 py-4 text-center">
-                            <button class="text-red-500 hover:text-red-700" onclick="deleteCostEntry(${e.id})" title="حذف"><i class="fa-solid fa-trash"></i></button>
-                        </td>
+                        <td class="px-6 py-4 text-sm text-gray-500">${new Date(e.entry_date || e.created_at).toLocaleDateString('ar-SA')}</td>
                     `;
-                    tbody.appendChild(tr);
+                    appendDocumentActions(tr, 'cost_entry', e.id, e.description || e.account_name || 'تكلفة'); tbody.appendChild(tr);
                 });
             } catch (err) {
                 console.error(err);
@@ -2838,17 +3010,7 @@
             }
         });
 
-        async function deleteCostEntry(id) {
-            if (!confirm('هل تريد حذف هذا القيد؟')) return;
-            try {
-                await fetchAPI(`/cost-entries/${id}`, { method: 'DELETE' });
-                loadCostEntries();
-                loadDashboard();
-                showToast('تم الحذف بنجاح');
-            } catch (err) {
-                showToast('فشل الحذف', 'danger');
-            }
-        }
+        async function deleteCostEntry(id) { openDocumentAction('cost_entry', id, 'قيد التكلفة', 'delete'); }
 
         // ============================================
         // PRODUCTION
@@ -3256,7 +3418,7 @@
                         <td class="px-4 py-3"><span class="badge ${pr.status === 'approved' ? 'badge-success' : 'badge-warning'}">${pr.status}</span></td>
                         <td class="px-4 py-3">${(pr.food_total || 0).toFixed(2)}</td><td class="px-4 py-3">${(pr.general_total || 0).toFixed(2)}</td>
                         <td class="px-4 py-3"><div class="flex flex-wrap gap-1">${pending ? `<button onclick="approvePR(${pr.id})" class="bg-brand-600 text-white px-3 py-1 rounded-lg text-sm">اعتماد الخطوة التالية</button>` : ''}<button onclick="downloadExport('purchase-requisition',{id:${pr.id}})" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded-lg text-sm" title="سحب ملف Excel لإرساله"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button><button onclick="printPR(${pr.id})" class="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1 rounded-lg text-sm" title="طباعة الطلب أو حفظه PDF"><i class="fa-solid fa-print mr-1"></i> طباعة / PDF</button></div></td>`;
-                    tb.appendChild(tr);
+                    appendDocumentActions(tr, 'purchase_request', pr.id, pr.pr_number || 'طلب شراء'); tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
         }
@@ -3328,7 +3490,7 @@
             tb.innerHTML = '';
             const rows = (window._salesReturns || []).slice(0, 100);
             if (!rows.length) {
-                const tr = document.createElement('tr'); const td = document.createElement('td'); td.className='px-3 py-3 text-gray-400'; td.colSpan=6; td.textContent='لا توجد مرتجعات'; tr.appendChild(td); tb.appendChild(tr); return;
+                const tr = document.createElement('tr'); const td = document.createElement('td'); td.className='px-3 py-3 text-gray-400'; td.colSpan=7; td.textContent='لا توجد مرتجعات'; tr.appendChild(td); tb.appendChild(tr); return;
             }
             rows.forEach(r => {
                 const tr = document.createElement('tr'); tr.className='hover:bg-gray-50';
@@ -3336,7 +3498,7 @@
                     (parseFloat(r.total_amount || 0)).toFixed(2), (parseFloat(r.vat_amount || 0)).toFixed(2),
                     r.return_date ? new Date(r.return_date).toLocaleString('ar-SA') : '-'];
                 values.forEach(v => { const td=document.createElement('td'); td.className='px-3 py-2'; td.textContent=String(v); tr.appendChild(td); });
-                tb.appendChild(tr);
+                appendDocumentActions(tr, 'sales_return', r.id || r.return_id, r.return_number || r.credit_note_number || 'مرتجع'); tb.appendChild(tr);
             });
         }
 
@@ -3355,7 +3517,7 @@
                         <td class="px-4 py-3">${s.sale_type}</td><td class="px-4 py-3">${(s.total_amount || 0).toFixed(2)}</td>
                         <td class="px-4 py-3">${saleCost.toFixed(2)}</td>
                         <td class="px-4 py-3">${s.sale_date ? new Date(s.sale_date).toLocaleDateString('ar-SA') : '-'}</td>`;
-                    tb.appendChild(tr);
+                    appendDocumentActions(tr, 'invoice', s.id, s.sale_number || 'فاتورة'); tb.appendChild(tr);
                 });
                 setOptions('return-sale', window._salesCache, s => `${s.sale_number || '-'} — ${(parseFloat(s.total_amount || 0)).toFixed(2)}`, window._salesCache.length ? 'اختر البيع' : 'لا توجد مبيعات للإرجاع');
                 renderReturnLineOptions();
@@ -4173,6 +4335,7 @@
         window._accounts = [];
 
         async function loadAccounting() {
+            renderDocumentActionsCenter();
             try {
                 const data = await fetchAPI('/accounts');
                 window._accounts = data.accounts || [];
@@ -4553,7 +4716,7 @@
                     const tr = document.createElement('tr');
                     tr.innerHTML = `<td class="px-3 py-2">${d.customer_name || '-'}</td><td class="px-3 py-2">${(d.amount || 0).toFixed(2)}</td><td class="px-3 py-2">${(d.recognized_amount || 0).toFixed(2)}</td><td class="px-3 py-2 font-medium">${(d.remaining || 0).toFixed(2)}</td>
                         <td class="px-3 py-2">${parseFloat(d.remaining || 0) > 0 ? `<button onclick="recognizeDeposit(${d.id})" class="bg-green-600 text-white px-2 py-1 rounded text-xs">تحقق إيراد</button>` : '-'}</td>`;
-                    tb.appendChild(tr);
+                    appendDocumentActions(tr, 'customer_deposit', d.id, d.customer_name || 'عربون'); tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
         }
