@@ -39,6 +39,9 @@ check("no falsy-value bug in _vat_treatment", "t = '' if raw is None" in src)
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="zcm_test_"))
 (tmp / "frontend").mkdir(parents=True)
 shutil.copy(ROOT / "app.py", tmp / "app.py")
+for _extension in ("document_reversal.py", "financial_statements.py"):
+    if (ROOT / _extension).exists():
+        shutil.copy(ROOT / _extension, tmp / _extension)
 shutil.copy(ROOT / "frontend" / "index.html", tmp / "frontend" / "index.html")
 if (ROOT / "frontend" / "sw.js").exists():
     shutil.copy(ROOT / "frontend" / "sw.js", tmp / "frontend" / "sw.js")
@@ -439,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v39" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v40" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -825,8 +828,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.53<" in _fe_src and "<!-- Z Cust Man ERP v3.4.53 -->" in _fe_src and "'version': '3.4.53'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v39" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.54<" in _fe_src and "<!-- Z Cust Man ERP v3.4.54 -->" in _fe_src and "'version': '3.4.54'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v40" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -1053,6 +1056,15 @@ check("document backend registers every required document type",
 check("document center lists every required document type + POS/GRN sources",
       all(("type:'" + name + "'") in _fe_src for name in ['journal','invoice','purchase','purchase_request','sales_return','customer_settlement','supplier_payment','petty_cash','customer_deposit','cost_entry'])
       and "api:'/pos-sales'" in _fe_src and "api:'/goods-receipts'" in _fe_src)
+_financial_statements_src = (ROOT / "financial_statements.py").read_text(encoding="utf-8")
+check("income statement + changes in equity period reports + sources + print + Excel",
+      "/api/reports/income-statement" in _financial_statements_src
+      and "/api/reports/changes-in-equity" in _financial_statements_src
+      and "/api/export/income-statement.xlsx" in _financial_statements_src
+      and "/api/export/changes-in-equity.xlsx" in _financial_statements_src
+      and "sources" in _financial_statements_src and "reconciliation" in _financial_statements_src
+      and "income-statement" in _fe_src and "changes-in-equity" in _fe_src and "printElements" in _fe_src
+      and "loadIncomeStatement" in _fe_src and "loadChangesInEquity" in _fe_src)
 check("document reversal backend routes + shared implementation",
       'app.add_url_rule("/api/documents/<doc_type>/<int:doc_id>/reverse"' in _doc_reversal_src
       and 'app.add_url_rule("/api/documents/<doc_type>/<int:doc_id>"' in _doc_reversal_src

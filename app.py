@@ -2943,7 +2943,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.53'
+        'version': '3.4.54'
     })
 
 # ============================================================
@@ -8701,6 +8701,15 @@ except ModuleNotFoundError as exc:
     # Tests that copy app.py into an isolated temp directory may not copy the
     # optional extension module; real repository installs always include it.
     if exc.name != 'document_reversal':
+        raise
+
+# Period Income Statement + Statement of Changes in Equity (GL source + XLSX + print support).
+try:
+    from financial_statements import register_financial_statements
+    register_financial_statements(app, require_roles=require_roles)
+except ModuleNotFoundError as exc:
+    # Isolated legacy tests copy app.py alone; real installs include this module.
+    if exc.name != 'financial_statements':
         raise
 
 

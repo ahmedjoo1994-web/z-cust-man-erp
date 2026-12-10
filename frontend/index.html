@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.53 -->
+    <!-- Z Cust Man ERP v3.4.54 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.53</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.54</span></p>
         </div>
     </div>
 
@@ -1366,6 +1366,36 @@
                     </div>
                 </div>
 
+                <div class="grid grid-cols-1 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5" id="income-statement-card">
+                        <div class="flex flex-wrap gap-2 items-center mb-3">
+                            <h3 class="font-bold text-gray-900 flex-1">قائمة الدخل (Income Statement)</h3>
+                            <input type="date" lang="ar-EG" id="is-from" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="بداية فترة قائمة الدخل">
+                            <input type="date" lang="ar-EG" id="is-to" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="نهاية فترة قائمة الدخل">
+                            <button type="button" onclick="loadIncomeStatement()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                            <button type="button" onclick="downloadExport('income-statement', {from:_val('is-from'), to:_val('is-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button type="button" onclick="printElements('قائمة الدخل',['income-statement-summary','income-statement-table'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة / PDF</button>
+                        </div>
+                        <div id="income-statement-summary" class="text-sm text-gray-700 leading-8 mb-3"></div>
+                        <div id="income-statement-reconciliation" class="text-xs mb-3" aria-live="polite"></div>
+                        <div class="table-responsive"><table id="income-statement-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">القسم</th><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">المبلغ</th><th class="px-3 py-2 text-xs">مصادر القيد</th></tr></thead><tbody id="income-statement-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5" id="changes-in-equity-card">
+                        <div class="flex flex-wrap gap-2 items-center mb-3">
+                            <h3 class="font-bold text-gray-900 flex-1">قائمة التغيرات في حقوق الملكية (Statement of Changes in Equity)</h3>
+                            <input type="date" lang="ar-EG" id="sce-from" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="بداية فترة تغير حقوق الملكية">
+                            <input type="date" lang="ar-EG" id="sce-to" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="نهاية فترة تغير حقوق الملكية">
+                            <button type="button" onclick="loadChangesInEquity()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">عرض</button>
+                            <button type="button" onclick="downloadExport('changes-in-equity', {from:_val('sce-from'), to:_val('sce-to')})" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+                            <button type="button" onclick="printElements('قائمة التغيرات في حقوق الملكية',['equity-statement-summary','equity-statement-table'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-print mr-1"></i> طباعة / PDF</button>
+                        </div>
+                        <div id="equity-statement-summary" class="text-sm text-gray-700 leading-8 mb-3"></div>
+                        <div id="equity-statement-reconciliation" class="text-xs mb-3" aria-live="polite"></div>
+                        <div class="table-responsive"><table id="equity-statement-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود</th><th class="px-3 py-2 text-xs">حساب حقوق الملكية</th><th class="px-3 py-2 text-xs">رصيد افتتاحي</th><th class="px-3 py-2 text-xs">التغيرات</th><th class="px-3 py-2 text-xs">رصيد ختامي</th><th class="px-3 py-2 text-xs">مصادر</th></tr></thead><tbody id="equity-statement-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    </div>
+                </div>
+
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                         <h3 class="font-bold text-gray-900 mb-3">الميزانية العمومية</h3>
@@ -1788,7 +1818,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.53</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.54</span></p>
             </div>
         </footer>
 
@@ -4352,7 +4382,7 @@
                     tb.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
-            loadTrialBalance(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
+            loadTrialBalance(); loadIncomeStatement(); loadChangesInEquity(); loadBalanceSheet(); loadCashFlow(); loadVAT(); loadDepreciationReport();
             loadPayables(); loadDeposits(); loadLabor(); loadBudgets();
         }
 
@@ -4447,6 +4477,104 @@
                     document.getElementById('tb-totals')?.closest('.bg-white')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
             } catch (e) { console.error(e); }
+        }
+
+        function _statementNumber(v) { const n = Number(v || 0); return Number.isFinite(n) ? n : 0; }
+        function _statementMoney(v) { return _statementNumber(v).toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function _statementCell(text, className) {
+            const td = document.createElement('td');
+            td.className = className || 'px-3 py-2';
+            td.textContent = text == null || text === '' ? '-' : String(text);
+            return td;
+        }
+        function _statementMessageCell(id, columns, message, error) {
+            const tb = document.getElementById(id); if (!tb) return;
+            const tr = document.createElement('tr'); const td = _statementCell(message); td.colSpan = columns;
+            td.className = 'px-3 py-3 ' + (error ? 'text-red-600' : 'text-gray-400'); tr.appendChild(td); tb.replaceChildren(tr);
+        }
+        function _renderStatementSummary(id, lines) {
+            const host = document.getElementById(id); if (!host) return; host.replaceChildren();
+            (lines || []).forEach(line => {
+                const row = document.createElement('div'); row.className = 'flex justify-between gap-3 border-b border-gray-100 last:border-0';
+                const label = document.createElement('span'); label.textContent = line[0];
+                const value = document.createElement('b'); value.textContent = line[1]; value.className = line[2] || '';
+                row.appendChild(label); row.appendChild(value); host.appendChild(row);
+            });
+        }
+        function _renderStatementStatus(id, ok, message) {
+            const el = document.getElementById(id); if (!el) return;
+            el.textContent = message || (ok ? 'المطابقة متوازنة ✓' : 'توجد فروقات — راجع سطور القيود'); el.className = 'text-xs mb-3 ' + (ok ? 'text-green-600 font-bold' : 'text-red-600 font-bold');
+        }
+        function _addStatementTotalRow(tbody, cells, sourceCount) {
+            const tr = document.createElement('tr'); tr.className = 'bg-gray-50 font-bold';
+            cells.forEach((v, i) => tr.appendChild(_statementCell(v, i === cells.length - 1 ? 'px-3 py-2 text-right' : 'px-3 py-2')));
+            tbody.appendChild(tr); return tr; void sourceCount;
+        }
+        function _statementDateDefaults(fromId, toId) {
+            const today = _riyadhToday(); const year = today.slice(0, 4);
+            const from = document.getElementById(fromId); const to = document.getElementById(toId);
+            if (from && !from.value) from.value = year + '-01-01'; if (to && !to.value) to.value = today;
+        }
+
+        async function loadIncomeStatement() {
+            const tb = document.getElementById('income-statement-body'); if (!tb) return;
+            _statementDateDefaults('is-from', 'is-to');
+            try {
+                const from = _val('is-from'); const to = _val('is-to');
+                const q = new URLSearchParams(); if (from) q.set('from', from); if (to) q.set('to', to);
+                const data = await fetchAPI(`/reports/income-statement?${q.toString()}`);
+                if (data.success === false) throw new Error(data.message || 'فشل تحميل قائمة الدخل');
+                _renderStatementSummary('income-statement-summary', [
+                    ['إجمالي الإيرادات', _statementMoney(data.revenue_total)],
+                    ['تكلفة البضاعة المباعة', _statementMoney(data.cost_of_goods_sold_total)],
+                    ['إجمالي الربح', _statementMoney(data.gross_profit)],
+                    ['مصروفات تشغيلية وأخرى', _statementMoney(data.operating_expenses_total)],
+                    ['صافي الربح / الخسارة', _statementMoney(data.net_profit), _statementNumber(data.net_profit) < 0 ? 'text-red-600' : 'text-green-600'],
+                    ['العملة', data.currency || 'SAR']
+                ]);
+                tb.replaceChildren();
+                const addAccounts = (section, rows) => (rows || []).forEach(r => {
+                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
+                    tr.appendChild(_statementCell(section)); tr.appendChild(_statementCell(r.code)); tr.appendChild(_statementCell(r.name_ar));
+                    tr.appendChild(_statementCell(_statementMoney(r.amount), 'px-3 py-2 font-mono'));
+                    const source = r.source_count || (r.journal_ids || []).length; tr.appendChild(_statementCell(source)); tb.appendChild(tr);
+                });
+                addAccounts('إيرادات', data.revenue); addAccounts('تكلفة البضاعة', data.cost_of_goods_sold); addAccounts('مصروفات تشغيلية', data.operating_expenses);
+                _addStatementTotalRow(tb, ['الإجمالي', '', 'صافي الربح', _statementMoney(data.net_profit), '']);
+                if (!tb.children.length || tb.children.length === 1) _statementMessageCell('income-statement-body', 5, 'لا توجد حركات إيرادات أو مصروفات في هذه الفترة');
+                const recon = data.reconciliation || {};
+                _renderStatementStatus('income-statement-reconciliation', !!recon.revenue_minus_expenses_equals_net_profit && !!recon.all_posted_journals_balanced,
+                    recon.all_posted_journals_balanced && recon.revenue_minus_expenses_equals_net_profit ? `المطابقة متوازنة ✓ — ${recon.source_lines || 0} سطر مصدر` : 'توجد فروقات — راجع سطور القيود');
+            } catch (e) { _statementMessageCell('income-statement-body', 5, e.message || 'فشل تحميل قائمة الدخل', true); showToast('فشل تحميل قائمة الدخل', 'danger'); }
+        }
+
+        async function loadChangesInEquity() {
+            const tb = document.getElementById('equity-statement-body'); if (!tb) return;
+            _statementDateDefaults('sce-from', 'sce-to');
+            try {
+                const from = _val('sce-from'); const to = _val('sce-to'); const q = new URLSearchParams();
+                if (from) q.set('from', from); if (to) q.set('to', to);
+                const data = await fetchAPI(`/reports/changes-in-equity?${q.toString()}`);
+                if (data.success === false) throw new Error(data.message || 'فشل تحميل قائمة تغير حقوق الملكية');
+                _renderStatementSummary('equity-statement-summary', [
+                    ['الرصيد الافتتاحي', _statementMoney(data.opening_total)],
+                    ['صافي الربح للفترة', _statementMoney(data.net_income)],
+                    ['حركات حقوق الملكية الأخرى', _statementMoney(data.other_movements)],
+                    ['الرصيد الختامي', _statementMoney(data.closing_total)],
+                    ['فرق المطابقة', _statementMoney((data.reconciliation || {}).difference || 0)]
+                ]);
+                tb.replaceChildren();
+                (data.accounts || []).forEach(r => {
+                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
+                    tr.appendChild(_statementCell(r.code)); tr.appendChild(_statementCell(r.name_ar)); tr.appendChild(_statementCell(_statementMoney(r.opening)));
+                    tr.appendChild(_statementCell(_statementMoney(r.movements))); tr.appendChild(_statementCell(_statementMoney(r.closing))); tr.appendChild(_statementCell(r.source_count || 0)); tb.appendChild(tr);
+                });
+                _addStatementTotalRow(tb, ['', 'الإجمالي', _statementMoney(data.opening_total), _statementMoney(data.movements), _statementMoney(data.closing_total), '']);
+                // Replace per-account total movement cell with explicitly reconciled breakdown totals.
+                const last = tb.lastElementChild; if (last && last.children.length >= 5) last.children[3].textContent = _statementMoney(data.movements);
+                if ((data.accounts || []).length === 0) _statementMessageCell('equity-statement-body', 4, 'لا توجد حسابات حقوق ملكية');
+                _renderStatementStatus('equity-statement-reconciliation', !!(data.reconciliation || {}).opening_plus_net_income_plus_other_movements_equals_closing && !!(data.reconciliation || {}).all_posted_journals_balanced);
+            } catch (e) { _statementMessageCell('equity-statement-body', 4, e.message || 'فشل تحميل قائمة تغير حقوق الملكية', true); showToast('فشل تحميل قائمة تغير حقوق الملكية', 'danger'); }
         }
 
         async function loadReportsTB() {
