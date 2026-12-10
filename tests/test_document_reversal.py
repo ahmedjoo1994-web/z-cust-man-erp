@@ -49,18 +49,18 @@ def db():
 
 
 def query_one(sql, args=()):
-    conn = db(); cur = conn.cursor(); cur.execute(sql, args); row = cur.fetchone(); cur.close(); conn.rollback(); 
+    conn = db(); cur = conn.cursor(); cur.execute(sql, args); row = cur.fetchone(); cur.close(); conn.rollback();
     if not row: return None
     return dict(row) if hasattr(row, "keys") else row
 
 
 def query_all(sql, args=()):
-    conn = db(); cur = conn.cursor(); cur.execute(sql, args); rows = cur.fetchall(); cur.close(); conn.rollback(); 
+    conn = db(); cur = conn.cursor(); cur.execute(sql, args); rows = cur.fetchall(); cur.close(); conn.rollback();
     return [dict(r) if hasattr(r, "keys") else r for r in rows]
 
 
 def execute(sql, args=()):
-    conn = db(); cur = conn.cursor(); cur.execute(sql, args); conn.commit(); cur.close(); 
+    conn = db(); cur = conn.cursor(); cur.execute(sql, args); conn.commit(); cur.close();
 
 
 def count(sql, args=()):
@@ -143,7 +143,7 @@ execute("INSERT INTO customer_settlements (id,customer_id,amount,payment_date,pa
 conn = db(); cur = conn.cursor()
 app_module.post_journal(cur, "sqlite", 1, "admin", TODAY, "TEST customer settlement", "customer_settlement", settlement_id,
                         [{"account_code": "1110", "debit": 120, "credit": 0}, {"account_code": "1210", "debit": 0, "credit": 120}])
-conn.commit(); cur.close(); 
+conn.commit(); cur.close();
 check("customer collection original + journal ready", bool(query_one("SELECT id FROM journal_entries WHERE reference_type='customer_settlement' AND reference_id=?", (settlement_id,))))
 r = reverse("customer_settlement", settlement_id, reason=REASON); payload = r.get_json(); check("customer collection reverse", r.status_code == 200 and payload.get("success") is True, payload)
 check("customer paid restored", round(sum(float(x.get("amount") or 0) for x in query_all("SELECT amount FROM customer_settlements WHERE customer_id=?", (customer_id,))), 2) == 0)
@@ -157,7 +157,7 @@ execute("INSERT INTO supplier_payments (id,supplier_name,amount,payment_date,pay
 conn = db(); cur = conn.cursor()
 app_module.post_journal(cur, "sqlite", 1, "admin", TODAY, "TEST supplier payment", "supplier_payment", supplier_payment_id,
                         [{"account_code": "2110", "debit": 80, "credit": 0}, {"account_code": "1110", "debit": 0, "credit": 80}])
-conn.commit(); cur.close(); 
+conn.commit(); cur.close();
 r = reverse("supplier_payment", supplier_payment_id, reason=REASON); check("supplier payment reverse", r.status_code == 200 and r.get_json().get("success") is True, r.get_json())
 check("supplier paid restored", round(sum(float(x.get("amount") or 0) for x in query_all("SELECT amount FROM supplier_payments WHERE supplier_name='TEST-SUP'")), 2) == 0)
 check("supplier + ledger reconciliation", balanced())
@@ -169,7 +169,7 @@ execute("INSERT INTO petty_cash_expenses (id,employee_name,description,amount,cu
 conn = db(); cur = conn.cursor()
 app_module.post_journal(cur, "sqlite", 1, "admin", TODAY, "TEST petty", "petty_cash", petty_id,
                         [{"account_code": "5130", "debit": 50, "credit": 0}, {"account_code": "1110", "debit": 0, "credit": 50}])
-conn.commit(); cur.close(); 
+conn.commit(); cur.close();
 r = reverse("petty_cash", petty_id, reason=REASON); check("petty reverse", r.status_code == 200 and r.get_json().get("success") is True, r.get_json())
 check("petty + ledger reconciliation", balanced())
 
@@ -182,7 +182,7 @@ app_module.post_journal(cur, "sqlite", 1, "admin", TODAY, "TEST customer deposit
                         [{"account_code": "1110", "debit": 90, "credit": 0}, {"account_code": "2140", "debit": 0, "credit": 90}])
 app_module.post_journal(cur, "sqlite", 1, "admin", TODAY, "TEST deposit recognition", "customer_deposit_recognition", deposit_id,
                         [{"account_code": "2140", "debit": 30, "credit": 0}, {"account_code": "4110", "debit": 0, "credit": 30}])
-conn.commit(); cur.close(); 
+conn.commit(); cur.close();
 r = reverse("customer_deposit", deposit_id, reason=REASON); payload = r.get_json(); check("customer deposit + recognition reverse", r.status_code == 200 and payload.get("success") is True, payload)
 check("customer deposit + ledger reconciliation", balanced())
 check("both original + reversal journals", len(payload.get("reversal_journal_ids") or []) == 2, payload)
