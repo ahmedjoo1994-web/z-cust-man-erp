@@ -2943,7 +2943,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.54'
+        'version': '3.4.55'
     })
 
 # ============================================================
@@ -3409,7 +3409,11 @@ def get_petty_cash(current_user):
 @token_required
 def add_petty_cash(current_user):
     data = request.json or {}
-    _amount = float(data.get('amount', 0) or 0)
+    try:
+        # Reject negative, zero, non-numeric, NaN and infinity; petty cash is a real disbursement only.
+        _amount = _positive_float(data.get('amount', 0), 'المبلغ')
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e) or 'Amount must be positive'}), 400
     _exp_date = str(data.get('expense_date') or _today_riyadh().isoformat())[:10]
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     if is_period_closed(cursor, db_type, _exp_date):
@@ -3426,12 +3430,12 @@ def add_petty_cash(current_user):
             new_id = cursor.lastrowid
         # GL follow-through: petty cash is a cash operating expense
         # Dr 5130 (by cost center) / Cr 1110 treasury (or 1120 bank).
-        if _amount > 0.005:
+        if _amount > 0:
             _cash_code = '1120' if str(data.get('payment_method') or 'cash').strip().lower() == 'bank' else '1110'
-            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _exp_date,
-                              f"Petty cash: {data.get('description','')}", 'petty_cash', new_id,
-                              [{'account_code': '5130', 'debit': round(_amount, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
-                               {'account_code': _cash_code, 'debit': 0, 'credit': round(_amount, 2)}])
+            post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _exp_date,
+                         f"Petty cash: {data.get('description','')}", 'petty_cash', new_id,
+                         [{'account_code': '5130', 'debit': _amount, 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
+                          {'account_code': _cash_code, 'debit': 0, 'credit': _amount}])
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
@@ -5982,6 +5986,8 @@ def cleanup_test_data(current_user):
         custody = _all('staff_custody')
         custody_ids = [r['id'] for r in custody if _is_test(r.get('employee_name')) or r.get('asset_id') in asset_ids]
         petty = _all('petty_cash_expenses'); petty_ids = _ids(petty, ('employee_name', 'description'))
+        supplier_payments_all = _all_opt('supplier_payments')
+        supplier_payment_ids = _ids(supplier_payments_all, ('supplier_name', 'notes'))
         cost_entries = _all('cost_entries'); cost_entry_ids = _ids(cost_entries, ('description',))
         boms = _all_opt('production_boms'); bom_ids = _ids(boms, ('code', 'name_ar'))
         work_orders_all = _all('work_orders')
@@ -5999,6 +6005,8 @@ def cleanup_test_data(current_user):
         occupancy = _all('occupancy_records'); occupancy_ids = [r['id'] for r in occupancy if r.get('unit_id') in unit_ids]
         maintenance = _all('maintenance_orders'); maintenance_ids = [r['id'] for r in maintenance if r.get('asset_id') in asset_ids]
         grn_items = _all_opt('grn_items'); grn_ids = sorted({r['grn_id'] for r in grn_items if r.get('item_id') in item_ids and r.get('grn_id') is not None})
+        grn_ids += [r['id'] for r in _all_opt('goods_receipts')
+                    if (_is_test(r.get('grn_number')) or _is_test(r.get('supplier_name')) or _is_test(r.get('notes'))) and r['id'] not in grn_ids]
         pr_items_all = _all_opt('pr_items')
         pr_ids = sorted({r['pr_id'] for r in pr_items_all if r.get('item_id') in item_ids and r.get('pr_id') is not None})
         prs_all = _all_opt('purchase_requisitions')
@@ -6010,6 +6018,7 @@ def cleanup_test_data(current_user):
         transfers_all = _all_opt('internal_transfers')
         transfer_ids = [r['id'] for r in transfers_all if r.get('item_id') in set(item_ids)]
         goods_all = _all_opt('goods_receipts')
+        supplier_payment_ids += [r['id'] for r in supplier_payments_all if r.get('grn_id') in grn_ids and r['id'] not in supplier_payment_ids]
         pr_approvals_all = _all_opt('pr_approvals')
         bom_items_all = _all_opt('production_bom_items')
         journal_lines_all = _all('journal_lines')
@@ -6028,6 +6037,9 @@ def cleanup_test_data(current_user):
                     'asset_purchase': asset_ids, 'depreciation': asset_ids, 'inventory_movement': movement_ids,
                     'goods_receipt': grn_ids, 'item_writeoff': item_ids,
                     'sales_return': sales_return_ids, 'sales_return_cogs': sales_return_ids,
+                    'supplier_payment': supplier_payment_ids, 'supplier_payment_reversal': supplier_payment_ids,
+                    'customer_settlement': settlement_ids, 'customer_settlement_reversal': settlement_ids,
+                    'customer_deposit': deposit_ids, 'customer_deposit_recognition': deposit_ids,
                     'opening_inventory': list(item_ids) + list(movement_ids)}
         journal_ids = [r['id'] for r in journals
                        if _is_test(r.get('description')) or r.get('reference_id') in _ref_map.get(r.get('reference_type'), [])]
@@ -6068,9 +6080,12 @@ def cleanup_test_data(current_user):
         _purge('pos_sale_items_by_ref', _psi_ref_rows, f"DELETE FROM pos_sale_items WHERE id = {p}", [(r['id'],) for r in _psi_ref_rows])
         _purge('pos_sales', _by_ids(sales_all, sale_ids), f"DELETE FROM pos_sales WHERE id = {p}", [(i,) for i in sale_ids])
         _purge('spoilage_log', _by_ids(spoilage, spoilage_ids), f"DELETE FROM spoilage_log WHERE id = {p}", [(i,) for i in spoilage_ids])
+        _purge('supplier_payments', _by_ids(supplier_payments_all, supplier_payment_ids), f"DELETE FROM supplier_payments WHERE id = {p}", [(i,) for i in supplier_payment_ids])
         _purge('inventory_layers', [r for r in layers if r.get('item_id') in set(item_ids)], f"DELETE FROM inventory_layers WHERE item_id = {p}", [(i,) for i in item_ids])
         _purge('inventory_movements', _by_ids(movements, movement_ids), f"DELETE FROM inventory_movements WHERE id = {p}", [(i,) for i in movement_ids])
-        _purge('grn_items', [r for r in grn_items if r.get('item_id') in set(item_ids)], f"DELETE FROM grn_items WHERE item_id = {p}", [(i,) for i in item_ids])
+        _purge('grn_items', [r for r in grn_items if r.get('item_id') in set(item_ids) or r.get('grn_id') in set(grn_ids)],
+               f"DELETE FROM grn_items WHERE id = {p}",
+               [(r['id'],) for r in grn_items if r.get('item_id') in set(item_ids) or r.get('grn_id') in set(grn_ids)])
         _purge('goods_receipts', _by_ids(goods_all, grn_ids), f"DELETE FROM goods_receipts WHERE id = {p}", [(i,) for i in grn_ids])
         _purge('pr_items', [r for r in pr_items_all if r.get('item_id') in set(item_ids) or r.get('pr_id') in set(pr_ids)], f"DELETE FROM pr_items WHERE id = {p}", [(r['id'],) for r in pr_items_all if r.get('item_id') in set(item_ids) or r.get('pr_id') in set(pr_ids)])
         _purge('pr_approvals', [r for r in pr_approvals_all if r.get('pr_id') in set(pr_ids)], f"DELETE FROM pr_approvals WHERE pr_id = {p}", [(i,) for i in pr_ids])
@@ -6195,6 +6210,28 @@ def cash_flow(current_user):
                     'financing': round(flows['financing'], 2), 'net_change': round(net_change, 2),
                     'opening_cash': round(opening, 2), 'closing_cash': round(opening + net_change, 2)})
 
+def _vat_ledger_amount(cursor, db_type, company_id, account_code, direction,
+                       from_date='', to_date='', reference_type=None):
+    """Signed VAT amount from actual posted journal lines, never source-only inference."""
+    p = _ph(db_type)
+    date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    q = f"""SELECT COALESCE(SUM(jl.debit),0) AS total_debit, COALESCE(SUM(jl.credit),0) AS total_credit
+        FROM journal_lines jl
+        JOIN journal_entries je ON je.id=jl.journal_id
+        JOIN chart_of_accounts a ON a.id=jl.account_id
+        WHERE je.company_id={p} AND a.company_id={p} AND a.code={p}"""
+    params = [company_id, company_id, account_code]
+    if from_date:
+        q += f" AND {date_expr} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {date_expr} <= {p}"; params.append(to_date)
+    if reference_type:
+        q += f" AND COALESCE(je.reference_type,'')={p}"; params.append(reference_type)
+    cursor.execute(q, tuple(params)); row = dict_fetchone(cursor, db_type) or {}
+    dr = float(row.get('total_debit') or 0); cr = float(row.get('total_credit') or 0)
+    return round((cr - dr) if direction == 'credit_debit' else (dr - cr), 2)
+
+
 @app.route('/api/reports/vat', methods=['GET'])
 @token_required
 def vat_report(current_user):
@@ -6203,8 +6240,8 @@ def vat_report(current_user):
     try:
         if period:
             period_from, period_to = _month_period_bounds(period)
-        from_raw = (request.args.get('from') or '').strip()
-        to_raw = (request.args.get('to') or '').strip()
+        from_raw = (request.args.get('from') or request.args.get('from_date') or request.args.get('start_date') or request.args.get('date_from') or '').strip()
+        to_raw = (request.args.get('to') or request.args.get('to_date') or request.args.get('end_date') or request.args.get('date_to') or request.args.get('as_of') or '').strip()
         from_date = from_raw or period_from
         to_date = to_raw or period_to
         from_day = _required_iso_day(from_date, 'تاريخ البداية') if from_date else None
@@ -6252,7 +6289,6 @@ def vat_report(current_user):
     return_query += " GROUP BY COALESCE(ps.vat_rate,0)"
     cursor.execute(return_query, tuple(return_params))
     return_rows = dict_fetchall(cursor, db_type)
-    cursor.close()
     for ret in return_rows:
         rate = float(ret.get('rate') or 0); gross_ret = float(ret.get('gross_return') or 0); vat_ret = float(ret.get('vat_return') or 0)
         for out_row in output_by_rate:
@@ -6262,17 +6298,33 @@ def vat_report(current_user):
                 break
         else:
             output_by_rate.append({'rate': rate, 'gross': -gross_ret, 'vat': -vat_ret})
-    output_vat = sum(float(r['vat'] or 0) for r in output_by_rate)
     output_gross = sum(float(r['gross'] or 0) for r in output_by_rate)
+    # VAT amounts are sourced from actual output/input VAT journal accounts;
+    # reversal + correcting entries therefore restore both output and input VAT.
+    output_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '2130', 'credit_debit', from_date, to_date)
     input_details = []
-    input_vat = 0.0; input_gross = 0.0
+    # Source rows retain supplier + rate detail; totals reconcile to journal VAT + reversal.
+    input_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '1130', 'debit_credit', from_date, to_date)
+    input_gross = 0.0
     for r in input_rows:
         rate = float(r.get('rate') or 0)
         gross = float(r['gross'] or 0)
         net = gross / (1 + rate / 100.0) if rate > 0 else gross
         vat = gross - net
         input_details.append({'supplier': r.get('supplier_name'), 'vat_rate': rate, 'gross': round(gross, 2), 'net': round(net, 2), 'vat': round(vat, 2)})
-        input_vat += vat; input_gross += gross
+        input_gross += gross
+    reversal_payable = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '2110', 'debit_credit',
+                                           from_date, to_date, reference_type='goods_receipt_reversal')
+    reversal_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '1130', 'credit_debit',
+                                       from_date, to_date, reference_type='goods_receipt_reversal')
+    if abs(reversal_payable) > 0.005 or abs(reversal_vat) > 0.005:
+        reversal_net = reversal_payable - reversal_vat
+        reversal_rate = (reversal_vat / reversal_net * 100.0) if reversal_net else 0.0
+        input_details.append({'supplier': 'عكس / تصحيح مشتريات', 'vat_rate': round(reversal_rate, 4),
+                              'gross': round(-reversal_payable, 2), 'net': round(-reversal_net, 2),
+                              'vat': round(-reversal_vat, 2), 'reversal': True})
+    input_gross -= reversal_payable
+    cursor.close()
     return jsonify({'from': from_date, 'to': to_date, 'period': period,
                     'currency': settings.get('base_currency'), 'default_vat_rate': settings.get('vat_rate'),
                     'output': {'gross': round(output_gross, 2), 'vat': round(output_vat, 2),
@@ -6308,35 +6360,19 @@ def export_sales_returns_xlsx(current_user):
 @app.route('/api/export/vat.xlsx', methods=['GET'])
 @token_required
 def export_vat_xlsx(current_user):
-    period = request.args.get('period') or datetime.date.today().strftime('%Y-%m')
+    period = (request.args.get('period') or datetime.date.today().strftime('%Y-%m')).strip()
     try:
-        from_date, to_date = _month_period_bounds(period)
-        period = period.strip()
+        _month_period_bounds(period)  # validate; aggregation itself is shared with vat_report
     except ValueError as e:
         return jsonify({'success': False, 'message': _safe_user_error(e, 'فترة تقرير الضريبة غير صحيحة.')}), 400
-    # Compute directly (same aggregation as vat_report)
-    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    gdate = "to_char(gr.receipt_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(gr.receipt_date AS TEXT),1,10)"
-    sdate = "to_char(ps.sale_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(ps.sale_date AS TEXT),1,10)"
-    cursor.execute(f"SELECT COALESCE(SUM(vat_amount),0) AS vat, COALESCE(SUM(total_amount),0) AS gross FROM pos_sales ps WHERE ps.company_id = {p} AND {sdate} >= {p} AND {sdate} <= {p}",
-                   (current_user['company_id'], from_date, to_date))
-    out = dict_fetchone(cursor, db_type) or {}
-    rdate = "to_char(sr.return_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(sr.return_date AS TEXT),1,10)"
-    cursor.execute(f"SELECT COALESCE(SUM(total_amount),0) AS returned_gross, COALESCE(SUM(vat_amount),0) AS returned_vat FROM sales_returns sr WHERE sr.company_id = {p} AND {rdate} >= {p} AND {rdate} <= {p}",
-                   (current_user['company_id'], from_date, to_date))
-    returned = dict_fetchone(cursor, db_type) or {}
-    cursor.execute(f"""SELECT gr.supplier_name, gr.vat_rate, COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS gross
-        FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
-        WHERE gr.company_id = {p} AND {gdate} >= {p} AND {gdate} <= {p} GROUP BY gr.supplier_name, gr.vat_rate""",
-        (current_user['company_id'], from_date, to_date))
-    ins = dict_fetchall(cursor, db_type)
-    cursor.close()
-    output_gross = float(out.get('gross') or 0) - float(returned.get('returned_gross') or 0)
-    output_vat = float(out.get('vat') or 0) - float(returned.get('returned_vat') or 0)
-    rows = [{'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': round(output_gross, 2), 'vat': round(output_vat, 2)}]
-    for r in ins:
-        gross = float(r['gross'] or 0); rate = float(r.get('vat_rate') or 0)
-        rows.append({'type': 'input_vat', 'description': r.get('supplier_name') or '', 'gross': round(gross, 2), 'vat': round(gross - gross / (1 + rate / 100.0) if rate > 0 else 0, 2)})
+    # Excel + screen + printable output all use exactly the same VAT source/reversal logic.
+    data = _call_view_json(vat_report, current_user) or {}
+    output = data.get('output') or {}; inp = data.get('input') or {}
+    rows = [
+        {'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': output.get('gross', 0), 'vat': output.get('vat', 0), 'net': output.get('net', 0)},
+        {'type': 'input_vat', 'description': 'Purchase VAT (input)', 'gross': inp.get('gross', 0), 'vat': inp.get('vat', 0), 'net': inp.get('net', 0)},
+        {'type': 'net_vat_payable', 'description': 'Net VAT payable', 'gross': '', 'vat': data.get('net_vat_payable', 0), 'net': ''},
+    ]
     return _xlsx_response(rows, f'vat-{period}.xlsx')
 
 def _add_months(d, months):
@@ -7434,28 +7470,71 @@ def get_supplier_payments(current_user):
 @require_roles('admin', 'cost_controller', 'purchasing_manager')
 def add_supplier_payment(current_user):
     data = request.json or {}
-    amount = float(data.get('amount', 0) or 0)
-    if amount <= 0:
+    try:
+        amount = _positive_float(data.get('amount', 0), 'المبلغ')
+    except ValueError:
         return jsonify({'success': False, 'message': 'Amount must be positive'}), 400
     pay_date = data.get('payment_date') or datetime.date.today().isoformat()
     method = data.get('payment_method', 'cash')
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    company_id = current_user['company_id']
+    supplier_name = str(data.get('supplier_name') or '').strip()
+    grn_id = data.get('grn_id') or None
+
+    def reject(message, status=400):
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': message}), status
+
     if is_period_closed(cursor, db_type, pay_date):
-        cursor.close()
+        conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
     try:
+        if grn_id not in (None, ''):
+            try:
+                grn_id = int(grn_id)
+            except (TypeError, ValueError):
+                return reject('سند الاستلام المحدد غير صالح.')
+            if grn_id <= 0: return reject('سند الاستلام المحدد غير صالح.')
+            cursor.execute(f"SELECT * FROM goods_receipts WHERE id={p} AND company_id={p} LIMIT 1", (grn_id, company_id))
+            receipt = dict_fetchone(cursor, db_type)
+            if not receipt: return reject('سند الاستلام غير موجود أو لا يخص هذه الشركة.')
+            if not supplier_name: supplier_name = str(receipt.get('supplier_name') or '').strip()
+            if receipt.get('supplier_name') and supplier_name.strip().casefold() != str(receipt.get('supplier_name')).strip().casefold():
+                return reject('اسم المورد لا يطابق سند الاستلام المحدد.')
+        else:
+            grn_id = None
+        if not supplier_name: return reject('اسم المورد إلزامي.')
+
+        # Re-read payables + payments + correcting entries under a per-supplier lock;
+        # no payment may push a supplier above its verified outstanding balance.
+        if db_type == 'postgres':
+            lock_key = f"{company_id}:{supplier_name.casefold()}"
+            cursor.execute(f"SELECT pg_advisory_xact_lock(hashtext({p}))", (lock_key,))
+        payables_data = _call_view_json(payables_report, current_user) or {}
+        payable_rows = payables_data.get('payables') or []
+        supplier_key = supplier_name.casefold()
+        payable = next((r for r in payable_rows if str(r.get('supplier') or '').strip().casefold() == supplier_key), None)
+        outstanding = float((payable or {}).get('outstanding') or 0)
+        already_recorded = payable is not None
+        if not already_recorded:
+            return reject('المورد لا يملك مستحقات قابلة للسداد. لا يمكن السداد الزائد.')
+        if outstanding <= 0.005:
+            return reject('لا يوجد مبلغ مستحق لهذا المورد. لا يمكن السداد الزائد.')
+        if amount > outstanding + 0.005:
+            return reject(f'المبلغ أكبر من المستحق. الحد الأقصى المسموح الآن: {round(outstanding, 2)}.')
+
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO supplier_payments (supplier_name,grn_id,amount,payment_date,payment_method,notes,company_id,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data.get('supplier_name',''), data.get('grn_id'), amount, pay_date, method, data.get('notes',''), current_user['company_id'], current_user.get('username')))
+                           (supplier_name, grn_id, amount, pay_date, method, data.get('notes',''), company_id, current_user.get('username')))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO supplier_payments (supplier_name,grn_id,amount,payment_date,payment_method,notes,company_id,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
-                           (data.get('supplier_name',''), data.get('grn_id'), amount, pay_date, method, data.get('notes',''), current_user['company_id'], current_user.get('username')))
+                           (supplier_name, grn_id, amount, pay_date, method, data.get('notes',''), company_id, current_user.get('username')))
             new_id = cursor.lastrowid
-        safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), pay_date,
-                          f"Supplier payment {data.get('supplier_name','')}", 'supplier_payment', new_id,
-                          [{'account_code': '2110', 'debit': amount, 'credit': 0},
-                           {'account_code': '1120' if method == 'bank' else '1110', 'debit': 0, 'credit': amount}])
+        post_journal(cursor, db_type, company_id, current_user.get('username'), pay_date,
+                     f"Supplier payment {supplier_name}", 'supplier_payment', new_id,
+                     [{'account_code': '2110', 'debit': amount, 'credit': 0},
+                      {'account_code': '1120' if method == 'bank' else '1110', 'debit': 0, 'credit': amount}])
         audit_insert(cursor, db_type, current_user, 'create', 'supplier_payment', new_id, None, data)
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})

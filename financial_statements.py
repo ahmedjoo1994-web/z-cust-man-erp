@@ -341,16 +341,23 @@ def changes_in_equity_data(cursor, db_type, company_id, from_date, to_date, curr
 
 def _period(require_from=False):
     from flask import request
-    from app import _today_riyadh, _safe_user_error
+    from app import _today_riyadh, _safe_user_error, _month_period_bounds
     try:
-        to_raw = (request.args.get("to") or request.args.get("as_of") or "").strip()
+        args = request.args
+        to_raw = (args.get("to") or args.get("to_date") or args.get("end_date") or args.get("date_to") or
+                  args.get("as_of") or "").strip()
+        from_raw = (args.get("from") or args.get("from_date") or args.get("start_date") or args.get("date_from") or "").strip()
+        period = (args.get("period") or "").strip()
+        period_from = period_to = ""
+        if period:
+            period_from, period_to = _month_period_bounds(period)
+        to_raw = to_raw or period_to
+        from_raw = from_raw or period_from
         today = _today_riyadh().isoformat()
         to_day = _iso_day(to_raw or today, "تاريخ النهاية")
         if require_from:
-            from_raw = (request.args.get("from") or "").strip()
             from_day = _iso_day(from_raw or to_day.replace(month=1, day=1).isoformat(), "تاريخ البداية")
         else:
-            from_raw = (request.args.get("from") or "").strip()
             from_day = _iso_day(from_raw, "تاريخ البداية") if from_raw else None
         if from_day and from_day > to_day:
             raise ValueError("تاريخ البداية لا يمكن أن يكون بعد تاريخ النهاية.")

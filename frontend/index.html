@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.54 -->
+    <!-- Z Cust Man ERP v3.4.55 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -421,7 +421,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.54</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.55</span></p>
         </div>
     </div>
 
@@ -1818,7 +1818,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.54</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.55</span></p>
             </div>
         </footer>
 
@@ -2433,7 +2433,8 @@
         const DOCUMENT_ACTION_LABELS = {
             journal: 'قيد', invoice: 'فاتورة', pos_sale: 'فاتورة مبيعات', purchase: 'شراء', goods_receipt: 'استلام',
             purchase_request: 'طلب شراء', sales_return: 'مرتجع', customer_settlement: 'تحصيل', supplier_payment: 'سداد',
-            petty_cash: 'نثرية', customer_deposit: 'عربون', cost_entry: 'تكلفة', cost: 'تكلفة', return: 'مرتجع'
+            petty_cash: 'نثرية', customer_deposit: 'عربون', cost_entry: 'تكلفة', cost: 'تكلفة', return: 'مرتجع',
+            work_order: 'أمر إنتاج', production_order: 'أمر إنتاج'
         };
         window._documentActionContext = null;
         window._documentActionMode = 'reverse';
@@ -2511,6 +2512,7 @@
                 typeof loadReceivables === 'function' ? loadReceivables() : Promise.resolve(),
                 typeof loadPayables === 'function' ? loadPayables() : Promise.resolve(),
                 typeof loadDeposits === 'function' ? loadDeposits() : Promise.resolve(),
+                typeof loadWorkOrders === 'function' ? loadWorkOrders() : Promise.resolve(),
                 typeof renderDocumentActionsCenter === 'function' ? renderDocumentActionsCenter() : Promise.resolve()
             ]);
         }
@@ -2554,7 +2556,8 @@
                 { type:'supplier_payment', api:'/supplier-payments', array:'payments', label:'سداد' },
                 { type:'petty_cash', api:'/petty-cash', array:'expenses', label:'نثرية' },
                 { type:'customer_deposit', api:'/customer-deposits', array:'deposits', label:'عربون' },
-                { type:'cost_entry', api:'/cost-entries', array:'entries', label:'تكلفة' }
+                { type:'cost_entry', api:'/cost-entries', array:'entries', label:'تكلفة' },
+                { type:'work_order', api:'/work-orders', array:'work_orders', label:'أمر إنتاج' }
             ]; const rows = [];
             await Promise.allSettled(sources.map(async source => {
                 try { const data = await fetchAPI(source.api); const list = data[source.array] || data.sales || data.returns || data.credit_notes || []; list.slice(0, 200).forEach(x => rows.push({ source, x })); }
@@ -2562,11 +2565,11 @@
             })); rows.sort((a,b) => (a.source.type + a.x.id).localeCompare(b.source.type + b.x.id));
             if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 4; td.className = 'px-3 py-4 text-gray-400'; td.textContent = 'لا توجد مستندات'; tr.appendChild(td); tb.appendChild(tr); return; }
             rows.forEach(({source,x}) => {
-                const number = x.entry_number || x.sale_number || x.return_number || x.credit_note_number || x.grn_number || x.pr_number || x.return_number || x.description || ('#' + x.id);
+                const number = x.entry_number || x.sale_number || x.return_number || x.credit_note_number || x.grn_number || x.pr_number || x.wo_number || x.return_number || x.description || ('#' + x.id);
                 const typeLabel = source.label; const tr = document.createElement('tr');
                 const tdType = document.createElement('td'); tdType.className='px-3 py-2'; tdType.textContent=typeLabel;
                 const tdNum = document.createElement('td'); tdNum.className='px-3 py-2'; tdNum.textContent=String(number || '-');
-                const tdDate = document.createElement('td'); tdDate.className='px-3 py-2'; const date = x.entry_date || x.sale_date || x.receipt_date || x.return_date || x.payment_date || x.expense_date || x.deposit_date || x.created_at || '-'; tdDate.textContent=String(date).slice(0,10);
+                const tdDate = document.createElement('td'); tdDate.className='px-3 py-2'; const date = x.entry_date || x.sale_date || x.receipt_date || x.return_date || x.payment_date || x.expense_date || x.deposit_date || x.actual_start || x.planned_start || x.created_at || '-'; tdDate.textContent=String(date).slice(0,10);
                 tr.appendChild(tdType); tr.appendChild(tdNum); tr.appendChild(tdDate); appendDocumentActions(tr, source.type, x.id, String(number || typeLabel)); tb.appendChild(tr);
             });
         }
@@ -3052,7 +3055,7 @@
                 tbody.innerHTML = '';
                 (data.work_orders || []).forEach(wo => {
                     const statusClass = wo.status === 'completed' ? 'badge-success' : wo.status === 'in_progress' ? 'badge-info' : 'badge-warning';
-                    const statusText = wo.status === 'completed' ? 'مكتمل' : wo.status === 'in_progress' ? 'قيد التنفيذ' : 'مخطط';
+                    const statusText = wo.status === 'completed' ? 'مكتمل' : wo.status === 'in_progress' ? 'قيد التنفيذ' : wo.status === 'reversed' ? 'معكوس' : wo.status === 'cancelled' || wo.status === 'canceled' ? 'ملغي' : 'مخطط';
                     const tr = document.createElement('tr');
                     tr.className = 'hover:bg-gray-50 transition';
                     tr.innerHTML = `
@@ -3062,10 +3065,12 @@
                         <td class="px-6 py-4 whitespace-nowrap">${wo.quantity_planned || 0}</td>
                         <td class="px-6 py-4 whitespace-nowrap">${wo.quantity_completed || 0}</td>
                         <td class="px-6 py-4 whitespace-nowrap font-medium">${parseFloat(wo.total_cost || 0).toFixed(2)}</td>
-                        <td class="px-6 py-4 text-center">
-                            <button class="text-brand-600 hover:text-brand-800" title="تعديل"><i class="fa-solid fa-pen"></i></button>
-                        </td>
+                        <td class="px-6 py-4 text-center"></td>
                     `;
+                    const actionsCell = tr.querySelector('td:last-child');
+                    if (actionsCell && typeof renderDocumentActions === 'function') {
+                        actionsCell.replaceChildren(renderDocumentActions('work_order', wo.id, wo.wo_number || ('#' + wo.id)));
+                    }
                     tbody.appendChild(tr);
                 });
                 // Preload BOMs so the work-order form dropdown is never empty.

@@ -24,17 +24,20 @@ ALIASES = {
     "deposit": "customer_deposit", "customer_deposit": "customer_deposit",
     "cost": "cost_entry", "cost_entry": "cost_entry", "expense": "cost_entry",
     "purchase_request": "purchase_request", "purchase_requisition": "purchase_request", "pr": "purchase_request",
+    "work_order": "work_order", "production_order": "work_order", "production_work_order": "work_order",
+    "work-order": "work_order", "production": "work_order",
 }
 TABLES = {
     "journal": "journal_entries", "pos_sale": "pos_sales", "goods_receipt": "goods_receipts",
     "sales_return": "sales_returns", "customer_settlement": "customer_settlements", "supplier_payment": "supplier_payments",
     "petty_cash": "petty_cash_expenses", "customer_deposit": "customer_deposits", "cost_entry": "cost_entries",
-    "purchase_request": "purchase_requisitions",
+    "purchase_request": "purchase_requisitions", "work_order": "work_orders",
 }
 DATE_FIELDS = {
     "journal": "entry_date", "pos_sale": "sale_date", "goods_receipt": "receipt_date", "sales_return": "return_date",
     "customer_settlement": "payment_date", "supplier_payment": "payment_date", "petty_cash": "expense_date",
     "customer_deposit": "deposit_date", "cost_entry": "created_at", "purchase_request": "created_at",
+    "work_order": "created_at",
 }
 
 
@@ -223,7 +226,7 @@ def _reverse_supplier_payment(app_helpers, cursor, db_type, current_user, doc_id
 
 def _reverse_petty(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date):
     original = _fetch_doc(app_helpers, cursor, db_type, "petty_cash", doc_id, current_user["company_id"])
-    if abs(float(original.get("amount") or 0)) < 0.005:
+    if abs(float(original.get("amount") or 0)) <= 0.000001:
         raise DocumentError("لا يوجد مبلغ يمكن عكسه.")
     return _reverse_reference(app_helpers, cursor, db_type, current_user, doc_id, ("petty_cash",), reason, reversal_date), None
 
@@ -250,6 +253,51 @@ def _reverse_cost(app_helpers, cursor, db_type, current_user, doc_id, reason, re
     else:
         cursor.execute(sql, values); reversal_doc_id = cursor.lastrowid
     return reversal_ids, reversal_doc_id
+
+
+def _work_order_generated_effects(app_helpers, cursor, db_type, current_user, doc_id):
+    """Return verified generated effects; never infer safe reversal from status alone."""
+    p = app_helpers._ph(db_type); company_id = current_user["company_id"]
+    cursor.execute(f"""SELECT COUNT(*) AS c FROM inventory_movements
+        WHERE company_id={p} AND reference_doc_id={p}
+          AND (COALESCE(reference_type,'') LIKE 'work_order%' OR COALESCE(reference_type,'') LIKE 'production%')""",
+                   (company_id, doc_id))
+    inventory_row = app_helpers.dict_fetchone(cursor, db_type) or {}
+    inventory_count = int(inventory_row.get("c") or inventory_row.get("count") or 0)
+    cursor.execute(f"""SELECT COUNT(*) AS c FROM journal_entries
+        WHERE company_id={p} AND reference_id={p}
+          AND (COALESCE(reference_type,'') LIKE 'work_order%' OR COALESCE(reference_type,'') LIKE 'production%')""",
+                   (company_id, doc_id))
+    journal_row = app_helpers.dict_fetchone(cursor, db_type) or {}
+    journal_count = int(journal_row.get("c") or journal_row.get("count") or 0)
+    return {"inventory_movements": inventory_count, "journal_entries": journal_count,
+            "has_generated_effects": bool(inventory_count or journal_count)}
+
+
+def _reverse_work_order(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date):
+    """Safe reversal/cancellation only when production has not created inventory or GL effects.
+
+    Current Z Cust Man work orders are scheduling records. A completed order with
+    actual quantity/cost, actual dates, inventory or production journals is
+    rejected atomically; actual generated effects must be corrected/reversed at
+    their source before reversing the order. Nothing is silently disabled and no
+    fictitious correcting journal is invented.
+    """
+    p = app_helpers._ph(db_type); company_id = current_user["company_id"]
+    original = _fetch_doc(app_helpers, cursor, db_type, "work_order", doc_id, company_id)
+    status = str(original.get("status") or "planned").strip().lower()
+    if status in {"reversed", "reversal", "cancelled", "canceled", "cancelled_reversal"}:
+        raise DocumentError("أمر الإنتاج ملغي/معكوس سابقًا.")
+    quantity_completed = float(original.get("quantity_completed") or 0)
+    total_cost = float(original.get("total_cost") or 0)
+    actual_work = bool(original.get("actual_start") or original.get("actual_end"))
+    if abs(quantity_completed) > 0.000001 or abs(total_cost) > 0.005 or actual_work or status in {"completed", "done", "closed", "finished"}:
+        raise DocumentError("أمر الإنتاج لديه منفذ/تكلفة/حركات خاصة. يلزم عكس الأثر الفعلي أولاً؛ لا يمكن الإلغاء كأمر غير مُرحّل.")
+    effects = _work_order_generated_effects(app_helpers, cursor, db_type, current_user, doc_id)
+    if effects["has_generated_effects"]:
+        raise DocumentError("أمر الإنتاج له قيود أو مخزون مولد. يلزم عكس المصدر + المخزون + القيود أولاً.")
+    cursor.execute(f"UPDATE work_orders SET status='reversed' WHERE id={p} AND company_id={p}", (doc_id, company_id))
+    return [], None
 
 
 def _reverse_purchase_request(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date):
@@ -406,6 +454,8 @@ def reverse_document(app_helpers, doc_type, doc_id, current_user, data):
             reversal_ids, reversal_document_id = _reverse_cost(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date)
         elif doc_type == "purchase_request":
             reversal_ids, reversal_document_id = _reverse_purchase_request(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date)
+        elif doc_type == "work_order":
+            reversal_ids, reversal_document_id = _reverse_work_order(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date)
         elif doc_type == "goods_receipt":
             reversal_ids, reversal_document_id = _reverse_goods_receipt(app_helpers, cursor, db_type, current_user, doc_id, reason, reversal_date)
         elif doc_type == "sales_return":
@@ -422,7 +472,11 @@ def reverse_document(app_helpers, doc_type, doc_id, current_user, data):
 
 
 def _original_period(row, doc_type):
-    value = (row or {}).get(DATE_FIELDS.get(doc_type, "created_at")) or (row or {}).get("created_at") or ""
+    if doc_type == "work_order":
+        value = ((row or {}).get("actual_start") or (row or {}).get("planned_start") or
+                 (row or {}).get("created_at") or "")
+    else:
+        value = (row or {}).get(DATE_FIELDS.get(doc_type, "created_at")) or (row or {}).get("created_at") or ""
     return str(value)[:10]
 
 
@@ -443,7 +497,11 @@ def delete_document(app_helpers, doc_type, doc_id, current_user, data):
         if _reversal_exists(app_helpers, cursor, db_type, company_id, doc_type, doc_id, "reverse") or _reversal_exists(app_helpers, cursor, db_type, company_id, doc_type, doc_id, "delete"):
             return {"success": False, "message": "المستند معكوس/محذوف سابقًا.", "reverse_available": False}, 409
         original_period = _original_period(original, doc_type)
-        if _period_closed(app_helpers, cursor, db_type, company_id, original_period):
+        period_candidates = [original_period]
+        if doc_type == "work_order":
+            period_candidates += [str(original.get(field) or "")[:10] for field in ("created_at", "planned_start", "actual_start", "actual_end")]
+        period_candidates = sorted({day for day in period_candidates if day})
+        if any(_period_closed(app_helpers, cursor, db_type, company_id, day) for day in period_candidates):
             return {"success": False, "period_closed": True, "reverse_available": True,
                     "message": "الفترة مقفلة؛ لا يمكن الحذف. استخدم «عكس» بقيد في فترة مفتوحة."}, 400
 
@@ -476,6 +534,25 @@ def delete_document(app_helpers, doc_type, doc_id, current_user, data):
             _archive(cursor, p, "purchase_requisitions", original)
             # Dependent approvals + items + header, after checking no GRN references.
             cursor.execute(f"DELETE FROM pr_approvals WHERE pr_id={p}", (doc_id,)); cursor.execute(f"DELETE FROM pr_items WHERE pr_id={p}", (doc_id,)); cursor.execute(f"DELETE FROM purchase_requisitions WHERE id={p} AND company_id={p}", (doc_id, company_id))
+        elif doc_type == "work_order":
+            status = str(original.get("status") or "planned").strip().lower()
+            safe_statuses = {"planned", "draft", "requested", "approved", "released", "scheduled", "in_progress", "cancelled", "canceled"}
+            if status not in safe_statuses:
+                return {"success": False, "reverse_available": True, "message": "أمر الإنتاج ليس أمرًا غير مُرحّل آمنًا؛ استخدم «عكس» بعد التحقق من الأثر."}, 400
+            if (abs(float(original.get("quantity_completed") or 0)) > 0.000001 or abs(float(original.get("total_cost") or 0)) > 0.005
+                    or original.get("actual_start") or original.get("actual_end")):
+                return {"success": False, "reverse_available": True, "message": "أمر الإنتاج لديه منفذ/تكلفة/حركات. يلزم عكس الأثر الفعلي."}, 400
+            effects = _work_order_generated_effects(app_helpers, cursor, db_type, current_user, doc_id)
+            if effects["has_generated_effects"]:
+                return {"success": False, "reverse_available": True, "message": "أمر الإنتاج له مخزون أو قيود مولدة؛ لا يمكن الحذف."}, 400
+            if db_type != "postgres":
+                cursor.execute("PRAGMA foreign_key_check")
+                if cursor.fetchall(): return {"success": False, "reverse_available": True, "message": "فشل فحص FK؛ لا يمكن الحذف."}, 400
+            cursor.execute("SELECT COALESCE(SUM(debit),0) AS d,COALESCE(SUM(credit),0) AS c FROM journal_lines"); ledger = app_helpers.dict_fetchone(cursor, db_type) or {}
+            if abs(float(ledger.get("d") or 0) - float(ledger.get("c") or 0)) > 0.01:
+                return {"success": False, "reverse_available": True, "message": "الميزان غير متوازن؛ لا يمكن الحذف قبل المطابقة."}, 400
+            _archive(cursor, p, "work_orders", original)
+            cursor.execute(f"DELETE FROM work_orders WHERE id={p} AND company_id={p}", (doc_id, company_id))
         else:
             return {"success": False, "reverse_available": True, "period_open": True,
                     "message": "المستند مُرحّل. الحذف الصلب غير آمن؛ استخدم «عكس». في الفترة المغلقة يُرفض الحذف + تُعكس بقيد."}, 400

@@ -91,6 +91,8 @@ def main():
     custody = _all("staff_custody")
     custody_ids = [r["id"] for r in custody if _is_test(r.get("employee_name")) or r.get("asset_id") in asset_ids]
     petty = _all("petty_cash_expenses"); petty_ids = _ids(petty, ("employee_name", "description"))
+    supplier_payments_all = _all("supplier_payments")
+    supplier_payment_ids = _ids(supplier_payments_all, ("supplier_name", "notes"))
     cost_entries = _all("cost_entries"); cost_entry_ids = _ids(cost_entries, ("description",))
     boms = _all("production_boms"); bom_ids = _ids(boms, ("code", "name_ar"))
     work_orders_all = _all("work_orders")
@@ -120,6 +122,9 @@ def main():
     transfers = _all("internal_transfers")
     transfer_ids = [r["id"] for r in transfers if r.get("item_id") in set(item_ids)]
     goods_all = _all("goods_receipts")
+    grn_ids += [r["id"] for r in goods_all
+                if (_is_test(r.get("grn_number")) or _is_test(r.get("supplier_name")) or _is_test(r.get("notes"))) and r["id"] not in grn_ids]
+    supplier_payment_ids += [r["id"] for r in supplier_payments_all if r.get("grn_id") in grn_ids and r["id"] not in supplier_payment_ids]
     pr_approvals_all = _all("pr_approvals")
     bom_items_all = _all("production_bom_items")
     journal_lines_all = _all("journal_lines")
@@ -138,6 +143,8 @@ def main():
                 "asset_purchase": asset_ids, "depreciation": asset_ids, "inventory_movement": movement_ids,
                 "goods_receipt": grn_ids, "item_writeoff": item_ids,
                 "sales_return": sales_return_ids, "sales_return_cogs": sales_return_ids,
+                "supplier_payment": supplier_payment_ids, "supplier_payment_reversal": supplier_payment_ids,
+                "customer_settlement": settlement_ids, "customer_settlement_reversal": settlement_ids,
                 "customer_deposit": deposit_ids, "customer_deposit_recognition": deposit_ids,
                 "opening_inventory": list(item_ids) + list(movement_ids)}
     journal_ids = [r["id"] for r in journals
@@ -192,9 +199,10 @@ def main():
     _purge("pos_sale_items_by_ref", _psi_ref_rows, "DELETE FROM pos_sale_items WHERE id = %s", [(r["id"],) for r in _psi_ref_rows])
     _purge("pos_sales", _by_ids(sales_all, sale_ids), "DELETE FROM pos_sales WHERE id = %s", [(i,) for i in sale_ids])
     _purge("spoilage_log", _by_ids(spoilage, spoilage_ids), "DELETE FROM spoilage_log WHERE id = %s", [(i,) for i in spoilage_ids])
+    _purge("supplier_payments", _by_ids(supplier_payments_all, supplier_payment_ids), "DELETE FROM supplier_payments WHERE id = %s", [(i,) for i in supplier_payment_ids])
     _purge("inventory_layers", [r for r in layers if r.get("item_id") in set(item_ids)], "DELETE FROM inventory_layers WHERE item_id = %s", [(i,) for i in item_ids])
     _purge("inventory_movements", _by_ids(movements, movement_ids), "DELETE FROM inventory_movements WHERE id = %s", [(i,) for i in movement_ids])
-    _purge("grn_items", [r for r in grn_items if r.get("item_id") in set(item_ids)], "DELETE FROM grn_items WHERE item_id = %s", [(i,) for i in item_ids])
+    _purge("grn_items", [r for r in grn_items if r.get("item_id") in set(item_ids) or r.get("grn_id") in set(grn_ids)], "DELETE FROM grn_items WHERE id = %s", [(r["id"],) for r in grn_items if r.get("item_id") in set(item_ids) or r.get("grn_id") in set(grn_ids)])
     _purge("goods_receipts", _by_ids(goods_all, grn_ids), "DELETE FROM goods_receipts WHERE id = %s", [(i,) for i in grn_ids])
     _purge("pr_items", [r for r in pr_items_all if r.get("item_id") in set(item_ids) or r.get("pr_id") in set(pr_ids)],
            "DELETE FROM pr_items WHERE id = %s", [(r["id"],) for r in pr_items_all if r.get("item_id") in set(item_ids) or r.get("pr_id") in set(pr_ids)])
