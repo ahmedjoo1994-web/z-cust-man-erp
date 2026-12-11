@@ -1635,6 +1635,10 @@ def init_tourism_db(cursor, db_type, conn):
         ('pos_sales', 'payment_reference', 'TEXT', 'TEXT'),
         ('pos_sales', 'customer_id', 'INTEGER', 'INTEGER'),
         ('company_settings', 'allow_registration', 'INTEGER DEFAULT 1', 'INTEGER DEFAULT 1'),
+        ('company_settings', 'tax_number', 'VARCHAR(50)', 'TEXT'),
+        ('company_settings', 'city', 'VARCHAR(100)', 'TEXT'),
+        ('company_settings', 'postal_code', 'VARCHAR(20)', 'TEXT'),
+        ('company_settings', 'address', 'TEXT', 'TEXT'),
         ('users', 'must_change_password', 'BOOLEAN DEFAULT FALSE', 'BOOLEAN DEFAULT 0'),
         ('companies', 'plan', "VARCHAR(10) DEFAULT 'paid'", "TEXT DEFAULT 'paid'"),
         ('companies', 'trial_ends_at', 'VARCHAR(20)', 'TEXT'),
@@ -2543,27 +2547,28 @@ def add_cost_entry(current_user):
     cursor = conn.cursor()
     
     try:
-        if is_period_closed(cursor, db_type, data.get('entry_date') or datetime.date.today().isoformat(), current_user['company_id']):
+        _entry_day = _required_iso_day(data.get('entry_date') or _today_riyadh().isoformat(), 'تاريخ القيد').isoformat()
+        if is_period_closed(cursor, db_type, _entry_day, current_user['company_id']):
             cursor.close()
             return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
         if db_type == 'postgres':
             cursor.execute("""
-                INSERT INTO cost_entries (reference_id, reference_type, cost_account_id, amount, description, cost_center_id, company_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+                INSERT INTO cost_entries (reference_id, reference_type, cost_account_id, amount, description, cost_center_id, entry_date, company_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (
                 data.get('reference_id'), data.get('reference_type'),
                 data['cost_account_id'], data['amount'],
-                data.get('description', ''), data.get('cost_center_id'), current_user['company_id']
+                data.get('description', ''), data.get('cost_center_id'), _entry_day, current_user['company_id']
             ))
             entry_id = cursor.fetchone()['id']
         else:
             cursor.execute("""
-                INSERT INTO cost_entries (reference_id, reference_type, cost_account_id, amount, description, cost_center_id, company_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO cost_entries (reference_id, reference_type, cost_account_id, amount, description, cost_center_id, entry_date, company_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 data.get('reference_id'), data.get('reference_type'),
                 data['cost_account_id'], data['amount'],
-                data.get('description', ''), data.get('cost_center_id'), current_user['company_id']
+                data.get('description', ''), data.get('cost_center_id'), _entry_day, current_user['company_id']
             ))
             entry_id = cursor.lastrowid
 
@@ -3185,7 +3190,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.71'
+        'version': '3.4.72'
     })
 
 # ============================================================
@@ -4726,22 +4731,43 @@ def _process_sales_return(current_user, sale_id, data):
             _restore_sales_return_stock(cursor, db_type, current_user, sale, line['original'], line['quantity'], return_id, return_number, return_date, original_inventory)
 
         cost_center_id = sale.get('cost_center_id')
+        # Returns inherit the ORIGINAL sale's package allocation (if any) so
+        # reversal journals mirror the sale journals center by center.
+        cursor.execute(f"SELECT cost_center_id, percent FROM package_allocations WHERE sale_id = {p}", (sale_id,))
+        _ret_allocs = [a for a in dict_fetchall(cursor, db_type) if a.get('cost_center_id') and float(a.get('percent') or 0) > 0]
+        _ret_use = bool(_ret_allocs) and abs(sum(float(a.get('percent') or 0) for a in _ret_allocs) - 100) <= 0.01
+        def _ret_parts(amount):
+            if not _ret_use:
+                return [(round(float(amount), 2), cost_center_id)]
+            parts = []; remaining = round(float(amount), 2)
+            for i, a in enumerate(_ret_allocs):
+                if i == len(_ret_allocs) - 1:
+                    amt = remaining
+                else:
+                    amt = round(float(amount) * float(a.get('percent') or 0) / 100.0, 2); remaining = round(remaining - amt, 2)
+                parts.append((amt, a.get('cost_center_id')))
+            return parts
         if return_total_amount > 0.005:
             source_account = _pos_debit_account(sale.get('payment_method') or 'cash')
-            sale_reversal = [
-                {'account_code': '4110', 'debit': round(return_net_amount, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number},
-            ]
+            sale_reversal = []
+            for _amt, _cc in _ret_parts(return_net_amount):
+                if _amt > 0:
+                    sale_reversal.append({'account_code': '4110', 'debit': _amt, 'credit': 0, 'cost_center_id': _cc, 'description': return_number})
             if return_vat_amount > 0.005:
-                sale_reversal.append({'account_code': '2130', 'debit': round(return_vat_amount, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number})
+                for _amt, _cc in _ret_parts(return_vat_amount):
+                    if _amt > 0:
+                        sale_reversal.append({'account_code': '2130', 'debit': _amt, 'credit': 0, 'cost_center_id': _cc, 'description': return_number})
             sale_reversal.append({'account_code': source_account, 'debit': 0, 'credit': round(return_total_amount, 2), 'cost_center_id': cost_center_id, 'description': return_number})
             post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
                          f"Sales return {return_number} - Credit note", 'sales_return', return_id, sale_reversal)
         if return_total_cost > 0.005:
             cost_account = '5130' if sale.get('sale_type') in ('complimentary', 'staff_meal') else '5110'
+            _cogs_lines = [{'account_code': '1310', 'debit': round(return_total_cost, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number}]
+            for _amt, _cc in _ret_parts(return_total_cost):
+                if _amt > 0:
+                    _cogs_lines.append({'account_code': cost_account, 'debit': 0, 'credit': _amt, 'cost_center_id': _cc, 'description': return_number})
             post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
-                         f"Sales return COGS {return_number}", 'sales_return_cogs', return_id,
-                         [{'account_code': '1310', 'debit': round(return_total_cost, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number},
-                          {'account_code': cost_account, 'debit': 0, 'credit': round(return_total_cost, 2), 'cost_center_id': cost_center_id, 'description': return_number}])
+                         f"Sales return COGS {return_number}", 'sales_return_cogs', return_id, _cogs_lines)
         _sales_return_audit = {'sale_id': sale_id, 'return_number': return_number, 'total_amount': return_total_amount,
                       'vat_amount': return_vat_amount, 'total_cost': return_total_cost, 'lines': len(return_lines)}
         if data.get('_document_reversal_transaction'):
@@ -5217,7 +5243,7 @@ def departmental_pl(current_user):
         cursor.execute(f"SELECT sale_id, COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id IN ({marks}) GROUP BY sale_id", tuple(sale_ids))
         for _c in dict_fetchall(cursor, db_type):
             cost_by_sale[_c.get('sale_id')] = float(_c.get('tc') or 0)
-        package_ids = [s['id'] for s in sales if s.get('sale_type') == 'package' and s.get('id') is not None]
+        package_ids = [s['id'] for s in sales if s.get('id') is not None]  # any sale may carry allocations
         if package_ids:
             pmarks = ','.join([p] * len(package_ids))
             cursor.execute(f"SELECT sale_id, cost_center_id, percent FROM package_allocations WHERE sale_id IN ({pmarks})", tuple(package_ids))
@@ -5230,35 +5256,48 @@ def departmental_pl(current_user):
             if s.get('cost_center_id'):
                 comp_costs[s['cost_center_id']] = comp_costs.get(s['cost_center_id'], 0) + sale_cost
             continue
-        if s.get('sale_type') == 'package':
-            allocs = allocations_by_sale.get(s.get('id'), [])
-            if allocs:
-                for a in allocs:
-                    revenue[a['cost_center_id']] = revenue.get(a['cost_center_id'], 0) + amt * float(a.get('percent') or 0) / 100.0
-            elif s.get('cost_center_id'):
-                revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
+        if allocations_by_sale.get(s.get('id')):
+            for a in allocations_by_sale[s.get('id')]:
+                revenue[a['cost_center_id']] = revenue.get(a['cost_center_id'], 0) + amt * float(a.get('percent') or 0) / 100.0
         elif s.get('cost_center_id'):
             revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
-        if s.get('sale_type') == 'package' and allocations_by_sale.get(s.get('id')):
+        if allocations_by_sale.get(s.get('id')):
             for a in allocations_by_sale[s.get('id')]:
                 cogs[a['cost_center_id']] = cogs.get(a['cost_center_id'], 0) + sale_cost * float(a.get('percent') or 0) / 100.0
         elif s.get('cost_center_id'):
             cogs[s['cost_center_id']] = cogs.get(s['cost_center_id'], 0) + sale_cost
     # Credit notes / sales returns reduce revenue + COGS in the return period.
-    return_q = f"""SELECT sr.cost_center_id, COALESCE(SUM(sr.net_amount),0) AS revenue_return,
-        COALESCE(SUM(sr.total_cost),0) AS cost_return FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id
+    # Returns of allocated package sales inherit the ORIGINAL sale's allocation
+    # (same percentages as the sale journals), not the single return center.
+    return_q = f"""SELECT sr.id, sr.sale_id, sr.cost_center_id, sr.net_amount, sr.total_cost
+        FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id
         WHERE sr.company_id = {p} AND sr.cost_center_id IS NOT NULL AND ps.sale_type NOT IN ('complimentary','staff_meal')"""
     return_params = [current_user['company_id']]
     if _from_d:
         return_q += f" AND sr.return_date >= {p}"; return_params.append(_from_d.isoformat())
     if _to_excl:
         return_q += f" AND sr.return_date < {p}"; return_params.append(_to_excl)
-    return_q += " GROUP BY sr.cost_center_id"
     cursor.execute(return_q, tuple(return_params))
-    for r in dict_fetchall(cursor, db_type):
-        cid = r.get('cost_center_id')
-        revenue[cid] = revenue.get(cid, 0) - float(r.get('revenue_return') or 0)
-        cogs[cid] = cogs.get(cid, 0) - float(r.get('cost_return') or 0)
+    _ret_rows = dict_fetchall(cursor, db_type)
+    _ret_allocs = {}
+    _ret_sale_ids = sorted({r.get('sale_id') for r in _ret_rows if r.get('sale_id') is not None})
+    if _ret_sale_ids:
+        _rmarks = ','.join([p] * len(_ret_sale_ids))
+        cursor.execute(f"SELECT sale_id, cost_center_id, percent FROM package_allocations WHERE sale_id IN ({_rmarks})", tuple(_ret_sale_ids))
+        for _a in dict_fetchall(cursor, db_type):
+            _ret_allocs.setdefault(_a.get('sale_id'), []).append(_a)
+    for r in _ret_rows:
+        _allocs_r = _ret_allocs.get(r.get('sale_id')) or []
+        _use_r = bool(_allocs_r) and abs(sum(float(a.get('percent') or 0) for a in _allocs_r) - 100) <= 0.01
+        if _use_r:
+            for a in _allocs_r:
+                _cid = a.get('cost_center_id'); _pct = float(a.get('percent') or 0) / 100.0
+                revenue[_cid] = revenue.get(_cid, 0) - float(r.get('net_amount') or 0) * _pct
+                cogs[_cid] = cogs.get(_cid, 0) - float(r.get('total_cost') or 0) * _pct
+        else:
+            cid = r.get('cost_center_id')
+            revenue[cid] = revenue.get(cid, 0) - float(r.get('net_amount') or 0)
+            cogs[cid] = cogs.get(cid, 0) - float(r.get('total_cost') or 0)
     # Complimentary/staff returns affect cost, not revenue. They carry
     # net_amount=0 but need their original cost bucket corrected rather than COGS.
     return_comp_q = f"""SELECT sr.cost_center_id, COALESCE(SUM(sr.total_cost),0) AS cost_return
@@ -5465,7 +5504,7 @@ def _xl_print_setup(ws, title, ncols, header_row=4):
     ws.oddFooter.center.text = 'صفحة &P من &N'
     ws.oddFooter.right.text = '&D'
 
-def _xlsx_response(rows, filename, headers=None, title=None, totals=None):
+def _xlsx_response(rows, filename, headers=None, title=None, totals=None, plain=False):
     """Professional workbook: title + meta subtitle, dark-blue header row,
     banded bordered data, formatted numbers/dates, frozen panes, filters,
     fitted column widths, RTL sheet and print setup. `totals` lists column
@@ -5499,27 +5538,30 @@ def _xlsx_response(rows, filename, headers=None, title=None, totals=None):
     thin = Side(style='thin', color='BFBFBF')
     cell_border = Border(left=thin, right=thin, top=thin, bottom=thin)
     last_col = get_column_letter(ncols)
-    # --- Title + subtitle ---
-    ws.merge_cells(f'A1:{last_col}1')
-    c1 = ws['A1']; c1.value = title
-    c1.font = Font(name='Calibri', bold=True, size=16, color=dark)
-    c1.alignment = Alignment(horizontal='center', vertical='center')
-    ws.row_dimensions[1].height = 26
-    ws.merge_cells(f'A2:{last_col}2')
-    generated = _today_riyadh().strftime('%Y-%m-%d %H:%M')
-    meta = f'تم الإنشاء: {generated} | عدد السجلات: {len(rows)}'
-    _stem = str(filename or '').rsplit('/', 1)[-1]
-    if _stem.startswith('vat-') and len(_stem) > 9:
-        meta += f" | الفترة: {_stem[4:-5] if _stem.endswith('.xlsx') else _stem[4:]}"
-    elif _stem.startswith('flash-') and len(_stem) > 11:
-        meta += f" | تاريخ اليوم: {_stem[6:-5] if _stem.endswith('.xlsx') else _stem[6:]}"
-    c2 = ws['A2']; c2.value = meta
-    c2.font = Font(name='Calibri', size=10, color='595959')
-    c2.alignment = Alignment(horizontal='center', vertical='center')
-    ws.row_dimensions[2].height = 17
-    ws.row_dimensions[3].height = 6
-    # --- Header row (row 4) ---
-    header_row = 4
+    # Plain mode (import templates): header in row 1, no title/preamble rows,
+    # so the file round-trips through our own import preview unchanged.
+    header_row = 1 if plain else 4
+    if not plain:
+        # --- Title + subtitle ---
+        ws.merge_cells(f'A1:{last_col}1')
+        c1 = ws['A1']; c1.value = title
+        c1.font = Font(name='Calibri', bold=True, size=16, color=dark)
+        c1.alignment = Alignment(horizontal='center', vertical='center')
+        ws.row_dimensions[1].height = 26
+        ws.merge_cells(f'A2:{last_col}2')
+        generated = _today_riyadh().strftime('%Y-%m-%d %H:%M')
+        meta = f'تم الإنشاء: {generated} | عدد السجلات: {len(rows)}'
+        _stem = str(filename or '').rsplit('/', 1)[-1]
+        if _stem.startswith('vat-') and len(_stem) > 9:
+            meta += f" | الفترة: {_stem[4:-5] if _stem.endswith('.xlsx') else _stem[4:]}"
+        elif _stem.startswith('flash-') and len(_stem) > 11:
+            meta += f" | تاريخ اليوم: {_stem[6:-5] if _stem.endswith('.xlsx') else _stem[6:]}"
+        c2 = ws['A2']; c2.value = meta
+        c2.font = Font(name='Calibri', size=10, color='595959')
+        c2.alignment = Alignment(horizontal='center', vertical='center')
+        ws.row_dimensions[2].height = 17
+        ws.row_dimensions[3].height = 6
+    # --- Header row ---
     for ci, label in enumerate(labels, start=1):
         cell = ws.cell(row=header_row, column=ci, value=label)
         cell.font = Font(name='Calibri', bold=True, size=11, color='FFFFFF')
@@ -5927,6 +5969,130 @@ def export_receivables_xlsx(current_user):
              'المتبقي': r.get('outstanding')} for r in data.get('receivables', [])]
     return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المرتجعات', 'المتبقي'], totals=['المُحمّل', 'المحصّل', 'المرتجعات', 'المتبقي'])
 
+@app.route('/api/export/customer-statement.xlsx', methods=['GET'])
+@token_required
+def export_customer_statement_xlsx(current_user):
+    """Chronological customer statement of account with running balance;
+    closing balance ties to the receivables report outstanding."""
+    cid_raw = request.args.get('customer_id')
+    if not cid_raw:
+        return jsonify({'success': False, 'message': 'customer_id مطلوب.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        customer_id = int(cid_raw)
+        cursor.execute(f"SELECT id, name_ar FROM customers WHERE id = {p} AND company_id = {p} LIMIT 1", (customer_id, current_user['company_id']))
+        cust = dict_fetchone(cursor, db_type)
+        if not cust:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'العميل غير موجود.'}), 404
+        events = []
+        cursor.execute(f"SELECT sale_date AS dt, sale_number AS ref, total_amount AS amt, id AS seq FROM pos_sales WHERE company_id = {p} AND customer_id = {p} AND payment_method IN ('room_charge','credit')", (current_user['company_id'], customer_id))
+        for r in dict_fetchall(cursor, db_type):
+            events.append({'date': str(r.get('dt') or '')[:10], 'desc': 'فاتورة بيع آجلة', 'ref': r.get('ref'), 'debit': float(r.get('amt') or 0), 'credit': 0.0})
+        cursor.execute(f"SELECT return_date AS dt, return_number AS ref, total_amount AS amt FROM sales_returns WHERE company_id = {p} AND customer_id = {p}", (current_user['company_id'], customer_id))
+        for r in dict_fetchall(cursor, db_type):
+            events.append({'date': str(r.get('dt') or '')[:10], 'desc': 'مرتجع مبيعات', 'ref': r.get('ref'), 'debit': 0.0, 'credit': float(r.get('amt') or 0)})
+        cursor.execute(f"SELECT payment_date AS dt, amount AS amt FROM customer_settlements WHERE company_id = {p} AND customer_id = {p}", (current_user['company_id'], customer_id))
+        for r in dict_fetchall(cursor, db_type):
+            events.append({'date': str(r.get('dt') or '')[:10], 'desc': 'تحصيل', 'ref': '', 'debit': 0.0, 'credit': float(r.get('amt') or 0)})
+        events.sort(key=lambda e: e['date'])
+        rows = []; running = 0.0
+        for e in events:
+            running = round(running + e['debit'] - e['credit'], 2)
+            rows.append({'التاريخ': e['date'], 'البيان': e['desc'], 'المرجع': e['ref'] or '',
+                         'مدين': round(e['debit'], 2) if e['debit'] else '', 'دائن': round(e['credit'], 2) if e['credit'] else '',
+                         'الرصيد': running})
+        return _xlsx_response(rows, f"customer-statement-{customer_id}.xlsx", title=f"كشف حساب — {cust.get('name_ar') or customer_id}",
+                              totals=['مدين', 'دائن'])
+    finally:
+        try: conn.rollback()
+        except Exception: pass
+        cursor.close()
+
+@app.route('/api/export/supplier-statement.xlsx', methods=['GET'])
+@token_required
+def export_supplier_statement_xlsx(current_user):
+    """Chronological supplier statement (receipts gross + payments) with
+    running payable balance tying to the payables report."""
+    supplier = str(request.args.get('supplier') or '').strip()
+    if not supplier:
+        return jsonify({'success': False, 'message': 'اسم المورد مطلوب.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        events = []
+        cursor.execute(f"""SELECT gr.receipt_date AS dt, gr.grn_number AS ref,
+            COALESCE(SUM(gi.quantity_purchase * gi.unit_cost_purchase),0) AS amt
+            FROM goods_receipts gr JOIN grn_items gi ON gi.grn_id = gr.id
+            WHERE gr.company_id = {p} AND gr.supplier_name = {p}
+            GROUP BY gr.id, gr.receipt_date, gr.grn_number""", (current_user['company_id'], supplier))
+        for r in dict_fetchall(cursor, db_type):
+            events.append({'date': str(r.get('dt') or '')[:10], 'desc': 'استلام مشتريات', 'ref': r.get('ref'), 'debit': float(r.get('amt') or 0), 'credit': 0.0})
+        cursor.execute(f"SELECT payment_date AS dt, amount AS amt FROM supplier_payments WHERE company_id = {p} AND supplier_name = {p}", (current_user['company_id'], supplier))
+        for r in dict_fetchall(cursor, db_type):
+            events.append({'date': str(r.get('dt') or '')[:10], 'desc': 'دفعة مورد', 'ref': '', 'debit': 0.0, 'credit': float(r.get('amt') or 0)})
+        events.sort(key=lambda e: e['date'])
+        rows = []; running = 0.0
+        for e in events:
+            running = round(running + e['debit'] - e['credit'], 2)
+            rows.append({'التاريخ': e['date'], 'البيان': e['desc'], 'المرجع': e['ref'] or '',
+                         'مشتريات': round(e['debit'], 2) if e['debit'] else '', 'مدفوع': round(e['credit'], 2) if e['credit'] else '',
+                         'المتبقي': running})
+        return _xlsx_response(rows, 'supplier-statement.xlsx', title=f"كشف حساب مورد — {supplier}",
+                              totals=['مشتريات', 'مدفوع'])
+    finally:
+        try: conn.rollback()
+        except Exception: pass
+        cursor.close()
+
+@app.route('/api/payroll/pay-salaries', methods=['POST'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def pay_salaries(current_user):
+    """Pay accrued salaries (2150) from treasury; amount defaults to the
+    full accrued balance and can never exceed it."""
+    data = request.json or {}
+    try:
+        pay_day = _required_iso_day(data.get('payment_date') or _today_riyadh().isoformat(), 'تاريخ الصرف')
+    except Exception as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تاريخ الصرف غير صحيح.')}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        if is_period_closed(cursor, db_type, pay_day.isoformat(), current_user['company_id']):
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة'}), 400
+        accrued = round(-_cash_account_balance(cursor, db_type, current_user['company_id'], '2150'), 2)
+        if accrued <= 0.005:
+            cursor.close()
+            return jsonify({'success': True, 'already_paid': True, 'amount_paid': 0, 'remaining_accrued': 0})
+        if data.get('amount') not in (None, ''):
+            try:
+                amount = _positive_float(data.get('amount'), 'مبلغ الصرف')
+            except ValueError as e:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': str(e)}), 400
+        else:
+            amount = accrued
+        amount = round(float(amount), 2)
+        if amount > accrued + 0.005:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': f'المبلغ يتجاوز الرواتب المستحقة. المستحق الآن: {accrued:.2f}.',
+                            'accrued_salaries': accrued}), 400
+        _ok, _override, _err = _cash_guard(cursor, db_type, current_user['company_id'], '1110', amount, data, current_user)
+        if not _ok:
+            conn.rollback(); cursor.close()
+            return jsonify(_err), 400
+        jid = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), pay_day.isoformat(),
+                           'Salary payment', 'salary_payment', None,
+                           [{'account_code': '2150', 'debit': amount, 'credit': 0},
+                            {'account_code': '1110', 'debit': 0, 'credit': amount}])
+        audit_insert(cursor, db_type, current_user, 'pay_salaries', 'salary_payment', jid, None,
+                     {'amount': amount, 'journal_id': jid, 'cash_override': _override, 'payment_date': pay_day.isoformat()})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'amount_paid': amount, 'remaining_accrued': round(accrued - amount, 2),
+                        'journal_id': jid, 'cash_override': _override})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
 @app.route('/api/export/payables.xlsx', methods=['GET'])
 @token_required
 def export_payables_xlsx(current_user):
@@ -5975,9 +6141,18 @@ def _parse_tabular(upload):
     all_rows = list(ws.iter_rows(values_only=True))
     if not all_rows:
         return [], []
-    columns = [str(c).strip() if c is not None else f'col{i}' for i, c in enumerate(all_rows[0])]
+    # Skip title/preamble rows (professional exports) until the real header:
+    # first row within the first 6 holding at least two known header tokens.
+    _known = {_norm_header(k) for k in list(_IMPORT_CANONICAL) + ['unit_code', 'record_date', 'occupied_nights', 'guests', 'guest_name', 'checkin_date', 'checkout_date', 'amount']}
+    _known |= {a for _vals in _IMPORT_ALIASES.values() for a in _vals}
+    _hi = 0
+    for _i, _row in enumerate(all_rows[:6]):
+        _toks = {_norm_header(c) for c in (_row or []) if c is not None}
+        if len(_toks & _known) >= 2:
+            _hi = _i; break
+    columns = [str(c).strip() if c is not None else f'col{i}' for i, c in enumerate(all_rows[_hi])]
     rows = []
-    for vals in all_rows[1:]:
+    for vals in all_rows[_hi + 1:]:
         if vals is None or all(v is None for v in vals):
             continue
         rows.append({columns[i]: ('' if v is None else v) for i, v in enumerate(vals) if i < len(columns)})
@@ -5999,7 +6174,7 @@ _IMPORT_CANONICAL = ['sku', 'name_ar', 'name_en', 'category', 'type', 'purchase_
                      'current_cost', 'standard_cost', 'current_stock']
 _IMPORT_ALIASES = {
     'sku': ['itemcode', 'code', 'كود', 'كودالصنف', 'رقم', 'رقمالصنف', 'الكود', 'كودالمخزن'],
-    'name_ar': ['itemname', 'name', 'اسم', 'الصنف', 'اسمصنف', 'اسمالصنف', 'اسمّالصنف', 'بیان', 'بيان', 'البيان', 'وصفالصنف', 'الوصف', 'وصف', 'اسمالمخزون'],
+    'name_ar': ['itemname', 'name', 'اسم', 'الاسم', 'الصنف', 'اسمصنف', 'اسمالصنف', 'اسمّالصنف', 'بیان', 'بيان', 'البيان', 'وصفالصنف', 'الوصف', 'وصف', 'اسمالمخزون'],
     'name_en': ['englishname', 'الاسماالاجنبي', 'الاسماالإنجليزي'],
     'category': ['group', 'المجموعة', 'المجموعه', 'الفئة', 'الفئه', 'التصنيف'],
     'type': ['النوع', 'نوعالصنف'],
@@ -6010,12 +6185,12 @@ _IMPORT_ALIASES = {
     'conversion_factor': ['معاملالتحويل'],
     'yield_percent': ['العائد', 'نسبةالعائد', 'نسبهالعائد'],
     'reorder_point': ['حدإعادةالطلب', 'حداعادةالطلب', 'نقطةإعادةالطلب', 'نقطهاعادهالطلب'],
-    'max_stock': ['الحدالأقصى', 'الحدالاقصى', 'الحدالأعلي'],
+    'max_stock': ['الحدالأقصى', 'الحدالاقصى', 'الحدالأعلي', 'الحدالأقصىللمخزون', 'الحدالاقصىللمخزون', 'الحدالأقصي', 'اقصىحد', 'الحدالاعلىللرصيد'],
     'execution_type': ['نوعالتنفيذ'],
 }
 
 def _norm_header(h):
-    return ''.join(ch for ch in str(h).strip().lower() if ch not in (' ', '_', '-', '　'))
+    return ''.join(ch for ch in str(h).strip().lower() if ch not in (' ', '_', '-', '　', '%', '(', ')'))
 
 def _sku_str(v):
     if v is None:
@@ -6054,6 +6229,38 @@ def _alias_row(row):
         out['issue_uom'] = out['uom']
     return out
 
+_OCCUPANCY_ALIASES = {
+    'unit_code': ('كود الوحدة', 'كودالوحدة', 'unitcode', 'code', 'الكود'),
+    'record_date': ('التاريخ', 'تاريخالإشغال', 'recorddate', 'date', 'تاريخ'),
+    'occupied_nights': ('ليالي مشغولة', 'لياليمشغولة', 'occupiednights', 'nights', 'اليالي'),
+    'guests': ('النزلاء', 'guests', 'الضيوف', 'عددالنزلاء'),
+}
+
+def _alias_occupancy_row(row):
+    """Map occupancy import rows (Arabic/English headers) to canonical keys."""
+    norm = {}
+    for k, v in (row or {}).items():
+        if k is None:
+            continue
+        nk = _norm_header(k)
+        if nk and nk not in norm:
+            norm[nk] = v
+    out = {}
+    for canon, names in _OCCUPANCY_ALIASES.items():
+        if (row or {}).get(canon) not in (None, ''):
+            out[canon] = row.get(canon)
+            continue
+        for n in names:
+            nv = _norm_header(n)
+            if nv in norm and norm[nv] not in (None, ''):
+                out[canon] = norm[nv]
+                break
+    if 'record_date' in out and hasattr(out['record_date'], 'isoformat'):
+        out['record_date'] = out['record_date'].isoformat()[:10]
+    elif isinstance(out.get('record_date'), str):
+        out['record_date'] = out['record_date'][:10]
+    return out
+
 @app.route('/api/import/preview', methods=['POST'])
 @token_required
 def import_preview(current_user):
@@ -6068,6 +6275,8 @@ def import_preview(current_user):
     total_rows = len(rows)
     if kind == 'items':
         rows = [_alias_row(r) for r in rows]
+    if kind == 'occupancy':
+        rows = [_alias_occupancy_row(r) for r in rows]
     errors = []
     numeric_fields = ['conversion_factor', 'yield_percent', 'reorder_point', 'max_stock', 'current_cost', 'standard_cost', 'current_stock', 'quantity', 'occupied_nights', 'unit_price', 'amount']
     for idx, row in enumerate(rows, start=2):
@@ -6326,6 +6535,7 @@ def import_occupancy_confirm(current_user):
     inserted = 0; errors = []
     for idx, row in enumerate(rows, start=2):
         try:
+            row = _alias_occupancy_row(row)
             unit_code = str(row.get('unit_code') or '').strip()
             unit_id = row.get('unit_id')
             if not unit_id and unit_code:
@@ -6426,19 +6636,25 @@ def update_settings(current_user):
         'currency_name_ar': data.get('currency_name_ar') or merged.get('currency_name_ar', base_currency),
         'currency_symbol': data.get('currency_symbol') or merged.get('currency_symbol', base_currency),
         'vat_rate': float(data['vat_rate']) if data.get('vat_rate') is not None else float(merged.get('vat_rate', 0) or 0),
+        'tax_number': str(data.get('tax_number') if data.get('tax_number') is not None else (merged.get('tax_number') or '')).strip(),
+        'city': str(data.get('city') if data.get('city') is not None else (merged.get('city') or '')).strip(),
+        'postal_code': str(data.get('postal_code') if data.get('postal_code') is not None else (merged.get('postal_code') or '')).strip(),
+        'address': str(data.get('address') if data.get('address') is not None else (merged.get('address') or '')).strip(),
     })
     try:
         cursor.execute(f"SELECT company_id FROM company_settings WHERE company_id = {p} LIMIT 1", (current_user['company_id'],))
         existing = cursor.fetchone()
         if existing:
             cursor.execute(f"""UPDATE company_settings SET country_code={p}, country_name_ar={p}, base_currency={p},
-                currency_name_ar={p}, currency_symbol={p}, vat_rate={p} WHERE company_id={p}""",
+                currency_name_ar={p}, currency_symbol={p}, vat_rate={p}, tax_number={p}, city={p}, postal_code={p}, address={p} WHERE company_id={p}""",
                 (merged['country_code'], merged['country_name_ar'], merged['base_currency'], merged['currency_name_ar'],
-                 merged['currency_symbol'], merged['vat_rate'], current_user['company_id']))
+                 merged['currency_symbol'], merged['vat_rate'], merged['tax_number'], merged['city'],
+                 merged['postal_code'], merged['address'], current_user['company_id']))
         else:
-            cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate) VALUES ({p},{p},{p},{p},{p},{p},{p})",
+            cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate,tax_number,city,postal_code,address) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (current_user['company_id'], merged['country_code'], merged['country_name_ar'], merged['base_currency'],
-                            merged['currency_name_ar'], merged['currency_symbol'], merged['vat_rate']))
+                            merged['currency_name_ar'], merged['currency_symbol'], merged['vat_rate'],
+                            merged['tax_number'], merged['city'], merged['postal_code'], merged['address']))
         cursor.execute(f"UPDATE companies SET currency = {p} WHERE id = {p}", (merged['base_currency'], current_user['company_id']))
         if data.get('company_name_ar') or data.get('company_name_en'):
             cursor.execute(f"UPDATE companies SET name_ar = COALESCE({p}, name_ar), name_en = COALESCE({p}, name_en) WHERE id = {p}",
@@ -7411,6 +7627,37 @@ def vat_report(current_user):
         except Exception: pass
         cursor = conn.cursor()
 
+    # Hotel folio VAT (rooms/services) is standard-rated output like POS VAT:
+    # fold it into the per-rate detail by folio-item rate so the detail
+    # reconciles with the GL total without a residual for normal hotel sales.
+    try:
+        _hdate = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+        _hq = f"""SELECT COALESCE(fi.vat_rate,0) AS rate, COALESCE(SUM(fi.amount),0) AS net_amt, COALESCE(SUM(fi.vat_amount),0) AS vat_amt
+            FROM hotel_folio_items fi JOIN journal_entries je ON je.id = fi.journal_id
+            WHERE fi.company_id = {p} AND COALESCE(fi.vat_amount,0) <> 0 AND fi.item_type IN ('room','service','penalty')"""
+        _hp = [current_user['company_id']]
+        if from_date:
+            _hq += f" AND {_hdate} >= {p}"; _hp.append(from_date)
+        if to_date:
+            _hq += f" AND {_hdate} <= {p}"; _hp.append(to_date)
+        _hq += " GROUP BY COALESCE(fi.vat_rate,0)"
+        cursor.execute(_hq, tuple(_hp))
+        for _hr in dict_fetchall(cursor, db_type):
+            _rate = float(_hr.get('rate') or 0)
+            _gnet = round(float(_hr.get('net_amt') or 0) + float(_hr.get('vat_amt') or 0), 2)
+            _gvat = round(float(_hr.get('vat_amt') or 0), 2)
+            for _orow in output_by_rate:
+                if not _orow.get('residual') and abs(float(_orow.get('rate') or 0) - _rate) < 0.0001:
+                    _orow['gross'] = round(float(_orow.get('gross') or 0) + _gnet, 2)
+                    _orow['vat'] = round(float(_orow.get('vat') or 0) + _gvat, 2)
+                    break
+            else:
+                output_by_rate.append({'rate': _rate, 'gross': _gnet, 'vat': _gvat})
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        cursor = conn.cursor()
+
     # Accounting-standard totals come from the GL control accounts, exactly
     # like the Income Statement: net sales = income accounts (Cr-Dr),
     # output VAT = account 2130 (Cr-Dr), gross = net + VAT. Document totals
@@ -7504,6 +7751,200 @@ def export_vat_xlsx(current_user):
         rows.append({'type': 'تفصيل نسبة', 'description': _lbl, 'gross': _r.get('gross'), 'vat': _r.get('vat'),
                      'net': round(float(_r.get('gross') or 0) - float(_r.get('vat') or 0), 2)})
     return _xlsx_response(rows, f'vat-{period}.xlsx')
+
+# ============================================================
+# ZATCA e-invoicing Phase 1 (generation): UBL 2.1 XML + QR (TLV).
+# Phase 2 clearance/signing needs ZATCA onboarding credentials and is a
+# separate integration; nothing here claims live clearance.
+# ============================================================
+def _zatca_tlv_b64(seller_name, seller_tax, timestamp_iso, total, vat):
+    import base64 as _b64
+    def _enc(tag, value):
+        b = str(value).encode('utf-8')
+        return bytes([tag, len(b)]) + b
+    payload = b''.join([
+        _enc(1, seller_name or ''), _enc(2, seller_tax or ''), _enc(3, timestamp_iso),
+        _enc(4, f"{float(total):.2f}"), _enc(5, f"{float(vat):.2f}")])
+    return _b64.b64encode(payload).decode('ascii')
+
+def _zatca_sale_payload(cursor, db_type, company_id, sale_id):
+    p = _ph(db_type)
+    cursor.execute(f"""SELECT ps.*, cu.name_ar AS customer_name FROM pos_sales ps
+        LEFT JOIN customers cu ON cu.id = ps.customer_id
+        WHERE ps.id = {p} AND ps.company_id = {p} LIMIT 1""", (sale_id, company_id))
+    sale = dict_fetchone(cursor, db_type)
+    if not sale:
+        raise ValueError('فاتورة البيع غير موجودة في هذه الشركة.')
+    cursor.execute(f"""SELECT psi.*, i.name_ar AS item_name, r.name_ar AS recipe_name
+        FROM pos_sale_items psi
+        LEFT JOIN items i ON i.id = psi.item_id
+        LEFT JOIN recipes r ON r.id = psi.recipe_id
+        WHERE psi.sale_id = {p} ORDER BY psi.id""", (sale['id'],))
+    items = dict_fetchall(cursor, db_type)
+    cursor.execute(f"SELECT name_ar FROM companies WHERE id = {p}", (company_id,))
+    crow = dict_fetchone(cursor, db_type) or {}
+    settings = get_company_settings(cursor, db_type, company_id) or {}
+    gross = round(float(sale.get('total_amount') or 0), 2)
+    vat = round(float(sale.get('vat_amount') or 0), 2)
+    net = round(float(sale.get('net_amount') or (gross - vat)), 2)
+    vat_rate = float(sale.get('vat_rate') or 0)
+    raw_ts = str(sale.get('sale_date') or '')
+    issue_date = raw_ts[:10] or datetime.date.today().isoformat()
+    time_part = raw_ts[11:19] if len(raw_ts) > 11 else '00:00:00'
+    if len(time_part) == 5:
+        time_part += ':00'
+    timestamp_iso = f"{issue_date}T{time_part}"
+    seller_name = crow.get('name_ar') or settings.get('company_name_ar') or 'الشركة'
+    seller_tax = str(settings.get('tax_number') or '').strip()
+    lines = []
+    for it in items:
+        qty = float(it.get('quantity') or 0)
+        line_net = float(it.get('net_amount') or 0)
+        if line_net <= 0:
+            line_net = round(float(it.get('total_price') or 0) - float(it.get('vat_amount') or 0), 2)
+        lines.append({'name': it.get('item_name') or it.get('recipe_name') or 'بند',
+                      'quantity': qty, 'line_net': round(line_net, 2),
+                      'unit_net': round(line_net / qty, 2) if qty else round(line_net, 2),
+                      'vat_amount': float(it.get('vat_amount') or 0)})
+    return {
+        'sale': sale, 'lines': lines, 'net': net, 'vat': vat, 'gross': gross, 'vat_rate': vat_rate,
+        'currency': sale.get('currency') or settings.get('base_currency') or 'SAR',
+        'seller_name': seller_name, 'seller_tax': seller_tax,
+        'city': str(settings.get('city') or '').strip(), 'postal_code': str(settings.get('postal_code') or '').strip(),
+        'address': str(settings.get('address') or '').strip(),
+        'customer_name': sale.get('customer_name') or 'عميل نقدي',
+        'issue_date': issue_date, 'issue_time': time_part, 'timestamp_iso': timestamp_iso,
+        'qr_b64': _zatca_tlv_b64(seller_name, seller_tax, timestamp_iso, gross, vat),
+    }
+
+def _zatca_xml(payload):
+    import xml.etree.ElementTree as ET
+    NS = {'inv': 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2',
+          'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+          'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'}
+    for prefix, uri in NS.items():
+        ET.register_namespace('' if prefix == 'inv' else prefix, uri)
+    def q(ns, tag):
+        return f"{{{NS[ns]}}}{tag}"
+    def sub(parent, ns, tag, text=None, attrib=None):
+        el = ET.SubElement(parent, q(ns, tag), attrib or {})
+        if text is not None:
+            el.text = str(text)
+        return el
+    cur = payload['currency']
+    def amt(parent, ns, tag, value):
+        return sub(parent, ns, tag, f"{float(value):.2f}", {'currencyID': cur})
+    root = ET.Element(q('inv', 'Invoice'))
+    sale = payload['sale']
+    sub(root, 'cbc', 'ID', sale.get('sale_number') or sale.get('id'))
+    sub(root, 'cbc', 'IssueDate', payload['issue_date'])
+    sub(root, 'cbc', 'IssueTime', payload['issue_time'])
+    sub(root, 'cbc', 'InvoiceTypeCode', '388', {'name': '0200000'})
+    sub(root, 'cbc', 'DocumentCurrencyCode', cur)
+    sub(root, 'cbc', 'TaxCurrencyCode', cur)
+    # QR reference (TLV payload, base64) — printed as scannable QR on invoices.
+    adr = sub(root, 'cac', 'AdditionalDocumentReference')
+    sub(adr, 'cbc', 'ID', 'QR')
+    att = sub(adr, 'cac', 'Attachment')
+    sub(att, 'cbc', 'EmbeddedDocumentBinaryObject', payload['qr_b64'], {'mimeCode': 'text/plain', 'filename': 'QR.txt'})
+    def party(parent, tag, name, tax, city, postal, address):
+        wrap = sub(parent, 'cac', tag)
+        party_el = sub(wrap, 'cac', 'Party')
+        pn = sub(party_el, 'cac', 'PartyName')
+        sub(pn, 'cbc', 'Name', name)
+        if tax:
+            pts = sub(party_el, 'cac', 'PartyTaxScheme')
+            sub(pts, 'cbc', 'CompanyID', tax)
+            ts = sub(pts, 'cac', 'TaxScheme')
+            sub(ts, 'cbc', 'ID', 'VAT')
+        if city or postal or address:
+            pa = sub(party_el, 'cac', 'PostalAddress')
+            if city:
+                sub(pa, 'cbc', 'CityName', city)
+            if postal:
+                sub(pa, 'cbc', 'PostalZone', postal)
+            if address:
+                sub(pa, 'cbc', 'StreetName', address)
+        return party_el
+    party(root, 'AccountingSupplierParty', payload['seller_name'], payload['seller_tax'],
+          payload['city'], payload['postal_code'], payload['address'])
+    party(root, 'AccountingCustomerParty', payload['customer_name'], '', '', '', '')
+    pm = sub(root, 'cac', 'PaymentMeans')
+    method = str(sale.get('payment_method') or 'cash').lower()
+    sub(pm, 'cbc', 'PaymentMeansCode', '10' if method == 'cash' else '48')
+    ac = sub(root, 'cac', 'AllowanceCharge')
+    sub(ac, 'cbc', 'ChargeIndicator', 'false')
+    amt(ac, 'cbc', 'Amount', payload['vat'])
+    tc = sub(ac, 'cac', 'TaxCategory')
+    sub(tc, 'cbc', 'ID', 'S' if payload['vat_rate'] > 0 else 'E')
+    sub(tc, 'cbc', 'Percent', f"{float(payload['vat_rate']):.2f}")
+    ts = sub(tc, 'cac', 'TaxScheme')
+    sub(ts, 'cbc', 'ID', 'VAT')
+    lmt = sub(root, 'cac', 'LegalMonetaryTotal')
+    amt(lmt, 'cbc', 'LineExtensionAmount', payload['net'])
+    amt(lmt, 'cbc', 'TaxExclusiveAmount', payload['net'])
+    amt(lmt, 'cbc', 'TaxInclusiveAmount', payload['gross'])
+    amt(lmt, 'cbc', 'PayableAmount', payload['gross'])
+    for i, ln in enumerate(payload['lines'], start=1):
+        line = sub(root, 'cac', 'InvoiceLine')
+        sub(line, 'cbc', 'ID', i)
+        sub(line, 'cbc', 'InvoicedQuantity', f"{float(ln['quantity']):g}", {'unitCode': 'PCE'})
+        amt(line, 'cbc', 'LineExtensionAmount', ln['line_net'])
+        item_el = sub(line, 'cac', 'Item')
+        sub(item_el, 'cbc', 'Name', ln['name'])
+        ltc = sub(item_el, 'cac', 'ClassifiedTaxCategory')
+        sub(ltc, 'cbc', 'ID', 'S' if payload['vat_rate'] > 0 else 'E')
+        sub(ltc, 'cbc', 'Percent', f"{float(payload['vat_rate']):.2f}")
+        lts = sub(ltc, 'cac', 'TaxScheme')
+        sub(lts, 'cbc', 'ID', 'VAT')
+        price = sub(line, 'cac', 'Price')
+        amt(price, 'cbc', 'PriceAmount', ln['unit_net'])
+    return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+@app.route('/api/export/zatca-invoice.xml', methods=['GET'])
+@token_required
+def export_zatca_xml(current_user):
+    sale_id = request.args.get('sale_id')
+    if not sale_id:
+        return jsonify({'success': False, 'message': 'sale_id مطلوب — حدد فاتورة البيع.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+    try:
+        payload = _zatca_sale_payload(cursor, db_type, current_user['company_id'], int(sale_id))
+    except ValueError as e:
+        cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+    finally:
+        try: cursor.close()
+        except Exception: pass
+    xml_bytes = _zatca_xml(payload)
+    fname = f"zatca-{payload['sale'].get('sale_number') or sale_id}.xml"
+    return app.response_class(xml_bytes, mimetype='application/xml',
+                              headers={'Content-Disposition': f'attachment; filename="{fname}"'})
+
+@app.route('/api/export/zatca-qr.png', methods=['GET'])
+@token_required
+def export_zatca_qr(current_user):
+    sale_id = request.args.get('sale_id')
+    if not sale_id:
+        return jsonify({'success': False, 'message': 'sale_id مطلوب — حدد فاتورة البيع.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor()
+    try:
+        payload = _zatca_sale_payload(cursor, db_type, current_user['company_id'], int(sale_id))
+    except ValueError as e:
+        cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+    finally:
+        try: cursor.close()
+        except Exception: pass
+    try:
+        import segno
+    except ImportError:
+        return jsonify({'success': False, 'message': 'مكتبة QR غير مثبتة على الخادم (segno).'}), 503
+    qr = segno.make_qr(payload['qr_b64'])
+    buf = io.BytesIO()
+    qr.save(buf, kind='png', scale=8, border=2)
+    buf.seek(0)
+    return send_file(buf, mimetype='image/png', download_name='zatca-qr.png')
 
 def _add_months(d, months):
     month = d.month - 1 + months
@@ -8932,13 +9373,13 @@ def template_items(current_user):
     rows = [{'sku': 'FB-001', 'name_ar': 'مثال صنف', 'name_en': 'Example Item', 'category': 'أغذية', 'type': 'material',
              'purchase_uom': 'كرتونة', 'issue_uom': 'جرام', 'conversion_factor': 1000, 'yield_percent': 85,
              'execution_type': 'food', 'reorder_point': 10, 'max_stock': 100, 'current_cost': 20, 'current_stock': 50}]
-    return _xlsx_response(rows, 'template-items.xlsx')
+    return _xlsx_response(rows, 'template-items.xlsx', plain=True)
 
 @app.route('/api/export/template-occupancy.xlsx', methods=['GET'])
 @token_required
 def template_occupancy(current_user):
     rows = [{'unit_code': 'CHALET-01', 'record_date': '2026-12-01', 'occupied_nights': 3, 'guests': 4}]
-    return _xlsx_response(rows, 'template-occupancy.xlsx')
+    return _xlsx_response(rows, 'template-occupancy.xlsx', plain=True)
 
 @app.route('/api/backup/export', methods=['GET'])
 @require_roles('admin')

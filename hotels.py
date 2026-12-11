@@ -349,7 +349,7 @@ def register_hotels(app, require_roles):
         return int(r.get("c") or 0)
 
     def type_available(cursor, db_type, p, cid, room_type_id, ci, co, exclude_id=None):
-        cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND room_type_id={p} AND is_active AND operational_status='available'", (cid, room_type_id))
+        cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND room_type_id={p} AND is_active AND operational_status NOT IN ('maintenance','out_of_service')", (cid, room_type_id))
         total = int((one(cursor, db_type) or {}).get("c") or 0)
         for day in dates_between(ci, co):
             nxt = (m.datetime.date.fromisoformat(day) + m.datetime.timedelta(days=1)).isoformat()
@@ -362,7 +362,12 @@ def register_hotels(app, require_roles):
             occ += int((one(cursor, db_type) or {}).get("c") or 0)
             if occ >= total:
                 return 0
-        return max(total - overlaps(cursor, db_type, p, cid, ci, co, room_type_id=room_type_id, exclude_id=exclude_id), 0)
+            _min_avail = total - occ
+            try:
+                min_avail = min(min_avail, _min_avail)
+            except NameError:
+                min_avail = _min_avail
+        return max(min_avail, 0) if dates_between(ci, co) else total
 
     def folio_balance(cursor, db_type, p, cid, folio_id):
         cursor.execute(f"""SELECT COALESCE(SUM(amount+vat_amount+tourism_fee_amount),0) AS bal
@@ -677,7 +682,7 @@ def register_hotels(app, require_roles):
                 if type_id and int(type_id) != int(t["id"]):
                     continue
                 avail = type_available(cursor, db_type, p, cid, t["id"], ci, co)
-                cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND room_type_id={p} AND is_active AND operational_status='available'", (cid, t["id"]))
+                cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND room_type_id={p} AND is_active AND operational_status NOT IN ('maintenance','out_of_service')", (cid, t["id"]))
                 total = int((one(cursor, db_type) or {}).get("c") or 0)
                 out.append({**t, "available_rooms": avail, "total_rooms": total})
             return m.jsonify({"success": True, "from": ci, "to": co, "availability": out})
@@ -713,14 +718,24 @@ def register_hotels(app, require_roles):
             if to < frm:
                 raise ValueError("تاريخ النهاية قبل البداية.")
             days = (m.datetime.date.fromisoformat(to) - m.datetime.date.fromisoformat(frm)).days + 1
-            cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND is_active AND operational_status='available'", (cid,))
-            avail_rooms = int((one(cursor, db_type) or {}).get("c") or 0)
+            # Capacity definition: room-nights = sum over each date in range of
+            # active rooms EXISTING on that date (by created_at). Occupied or
+            # maintenance rooms still count as capacity; adding a room mid-range
+            # only adds capacity from its creation date onward.
+            _created_expr = "to_char(created_at + interval '3 hours','YYYY-MM-DD')" if db_type == "postgres" else "strftime('%Y-%m-%d', created_at, '+3 hours')"
+            cursor.execute(f"SELECT {_created_expr} AS d, COUNT(*) AS c FROM hotel_rooms WHERE company_id={p} AND is_active GROUP BY {_created_expr} ORDER BY d", (cid,))
+            _room_creations = sorted((str(r.get("d") or "")[:10], int(r.get("c") or 0)) for r in allrows(cursor, db_type))
             cursor.execute(f"""SELECT COUNT(*) AS nights, COALESCE(SUM(amount),0) AS room_revenue
                 FROM hotel_folio_items WHERE company_id={p} AND item_type='room' AND night_date >= {p} AND night_date <= {p}""",
                 (cid, frm, to))
             agg = one(cursor, db_type) or {}
             sold = int(agg.get("nights") or 0); revenue = _d(agg.get("room_revenue"))
-            available_nights = avail_rooms * days
+            _to_excl = (m.datetime.date.fromisoformat(to) + m.datetime.timedelta(days=1)).isoformat()
+            _cum_rooms = 0; _ci = 0; available_nights = 0
+            for _day in dates_between(frm, _to_excl):
+                while _ci < len(_room_creations) and _room_creations[_ci][0] <= _day:
+                    _cum_rooms += _room_creations[_ci][1]; _ci += 1
+                available_nights += _cum_rooms
             cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_stays s JOIN hotel_reservations r ON r.id=s.reservation_id WHERE s.company_id={p} AND s.actual_checkin >= {p} AND s.actual_checkin <= {p}", (cid, frm, to))
             arrivals = int((one(cursor, db_type) or {}).get("c") or 0)
             cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_stays s WHERE s.company_id={p} AND s.actual_checkout >= {p} AND s.actual_checkout <= {p}", (cid, frm, to))
@@ -2421,16 +2436,49 @@ def register_hotels(app, require_roles):
         finally:
             cursor.close()
 
-    @app.route("/api/hotels/channel-import", methods=["POST"])
+    @app.route("/api/hotels/reservations/<int:reservation_id>/online-refund", methods=["POST"])
     @require_roles(*WRITE_ROLES)
     @route
-    def channel_import(current_user):
+    def reservation_online_refund(current_user, reservation_id):
         data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
         try:
-            rows_in = data.get("rows")
+            res = _reservation_row(cursor, db_type, p, cid, reservation_id)
+            if not res:
+                return m.jsonify({"success": False, "message": "الحجز غير موجود."}), 404
+            amount = m._positive_float(data.get("amount"), "مبلغ الاسترداد")
+            reference = str(data.get("reference") or "").strip()
+            if not reference:
+                raise ValueError("مرجع الاسترداد الخارجي إلزامي.")
+            available = _d(res.get("deposit_paid")) - _d(res.get("deposit_applied"))
+            if _d(amount) > available + Decimal("0.005"):
+                raise ValueError(f"المبلغ يتجاوز العربون القابل للاسترداد ({float(available):.2f}).")
+            day = req_day(data.get("payment_date") or m._today_riyadh().isoformat(), "تاريخ الاسترداد")
+            _check_period(cursor, db_type, cid, day)
+            method = str(data.get("payment_method") or "online").strip().lower()
+            cash_code = "1120" if method in ("bank", "card", "mada", "online", "بنك", "بطاقة", "شبكة") else "1110"
+            jid = m.post_journal(cursor, db_type, cid, current_user.get("username"), day,
+                                 f"استرداد دفع إلكتروني {res.get('reservation_number')} مرجع {reference}",
+                                 "hotel_online_refund", reservation_id,
+                                 [{"account_code": "2140", "debit": float(_d(amount)), "credit": 0, "description": "Online deposit refund"},
+                                  {"account_code": cash_code, "debit": 0, "credit": float(_d(amount)), "description": "Online deposit refund"}])
+            new_paid = _d(res.get("deposit_paid")) - _d(amount)
+            cursor.execute(f"UPDATE hotel_reservations SET deposit_paid={p} WHERE id={p} AND company_id={p}", (float(new_paid), reservation_id, cid))
+            audit(cursor, db_type, current_user, "online_refund", "hotel_reservation", reservation_id,
+                  {"amount": float(_d(amount)), "reference": reference, "journal_id": jid, "deposit_paid": float(new_paid)})
+            conn.commit()
+            return m.jsonify({"success": True, "id": reservation_id, "reference": reference,
+                              "deposit_paid": float(new_paid), "journal_id": jid})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    def _channel_import_rows(current_user, rows_in, source_name, default_property_id=None):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
             if not isinstance(rows_in, list) or not rows_in:
                 raise ValueError("صفوف الاستيراد فارغة — أرسل مصفوفة rows غير فارغة.")
-            source_name = str(data.get("source_name") or data.get("channel") or "Channel Import")[:100]
+            source_name = str(source_name or "Channel Import")[:100]
             created = []; skipped = []; errors = []
             for idx, row in enumerate(rows_in):
                 try:
@@ -2442,7 +2490,7 @@ def register_hotels(app, require_roles):
                                        (cid, source_name, ext))
                         if cursor.fetchone():
                             skipped.append({"row": idx, "external_ref": ext}); continue
-                    prop = property_of(cursor, db_type, p, cid, row.get("property_id") or data.get("property_id"))
+                    prop = property_of(cursor, db_type, p, cid, row.get("property_id") or default_property_id)
                     rtype = None
                     if row.get("room_type_id"):
                         cursor.execute(f"SELECT * FROM hotel_room_types WHERE id={p} AND company_id={p} LIMIT 1", (int(row["room_type_id"]), cid))
@@ -2512,5 +2560,46 @@ def register_hotels(app, require_roles):
             conn.rollback(); raise
         finally:
             cursor.close()
+
+    @app.route("/api/hotels/channel-import", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def channel_import(current_user):
+        data = body()
+        return _channel_import_rows(current_user, data.get("rows"),
+                                    data.get("source_name") or data.get("channel"), data.get("property_id"))
+
+    @app.route("/api/hotels/channel-import/file", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def channel_import_file(current_user):
+        upload = m.request.files.get("file") if m.request.files else None
+        if not upload or not (getattr(upload, "filename", "") or ""):
+            raise ValueError("اختر ملف الاستيراد (CSV أو XLSX).")
+        _cols, parsed = m._parse_tabular(upload)
+        aliases = {"guest_name": "guest_name", "اسم النزيل": "guest_name", "النزيل": "guest_name",
+                   "guest_phone": "guest_phone", "الجوال": "guest_phone", "الهاتف": "guest_phone",
+                   "guest_id_type": "guest_id_type", "نوع الهوية": "guest_id_type",
+                   "guest_id_number": "guest_id_number", "رقم الهوية": "guest_id_number",
+                   "room_type_id": "room_type_id", "room_type_name": "room_type_name", "نوع الغرفة": "room_type_name",
+                   "room_number": "room_number", "الغرفة": "room_number", "رقم الغرفة": "room_number",
+                   "checkin_date": "checkin_date", "تاريخ الوصول": "checkin_date", "الوصول": "checkin_date",
+                   "checkout_date": "checkout_date", "تاريخ المغادرة": "checkout_date", "المغادرة": "checkout_date",
+                   "adults": "adults", "children": "children", "external_ref": "external_ref",
+                   "المرجع الخارجي": "external_ref", "status": "status", "notes": "notes",
+                   "commission_percent": "commission_percent", "customer_id": "customer_id", "property_id": "property_id"}
+        rows = []
+        for raw in (parsed or []):
+            row = {}
+            for k, v in (raw or {}).items():
+                key = aliases.get(str(k).strip(), str(k).strip())
+                if hasattr(v, "isoformat") and not isinstance(v, str):
+                    v = v.isoformat()[:10]
+                row[key] = v
+            if any(str(v or "").strip() for v in row.values()):
+                rows.append(row)
+        return _channel_import_rows(current_user, rows,
+                                    m.request.form.get("source_name") or "Channel Import",
+                                    m.request.form.get("property_id"))
 
     return app

@@ -217,3 +217,62 @@ def register_accounting_cycle(app, require_roles):
             return jsonify({"success": False, "message": _error(e)}), 400
         finally:
             if cursor: cursor.close()
+
+    @app.route("/api/periods/year-close", methods=["POST"])
+    @require_roles(*period_roles)
+    def year_close(current_user):
+        """Zero the year's income/expense balances into retained earnings
+        (3120) with one balanced journal dated Dec 31. Runs once per year;
+        deliberately allowed even if December is already closed (it is the
+        closing entry for that year)."""
+        conn = None; cursor = None
+        try:
+            from app import post_journal
+            data = request.get_json(silent=True) or {}
+            if not isinstance(data, dict):
+                raise ValueError("الطلب غير صالح.")
+            year_raw = str(data.get("year") or "")[:4]
+            if not (len(year_raw) == 4 and year_raw.isdigit()):
+                raise ValueError("السنة مطلوبة بصيغة YYYY.")
+            year = int(year_raw)
+            if year < 2000 or year > 2100:
+                raise ValueError("السنة غير صالحة.")
+            reason = str(data.get("reason") or "").strip()
+            if len(reason) < 3 or len(reason) > 500:
+                raise ValueError("سبب الإقفال السنوي إلزامي (3–500 حرف).")
+            conn, db_type, cursor = conn_cursor(); p = _p(db_type); cid = current_user["company_id"]
+            cursor.execute(f"SELECT id FROM journal_entries WHERE company_id={p} AND reference_type='year_close' AND reference_id={p} LIMIT 1", (cid, year))
+            if cursor.fetchone():
+                raise ValueError("يوجد إقفال سنوي مسجل لهذه السنة.")
+            rows = app_helpers._account_balances(cursor, db_type, cid, f"{year}-01-01", f"{year}-12-31")
+            lines = []; profit = 0.0
+            for r in rows or []:
+                atype = (r.get("account_type") or "").lower(); code = r.get("code")
+                if not code:
+                    continue
+                net_debit = round(float(r.get("total_debit") or 0) - float(r.get("total_credit") or 0), 2)
+                if atype == "income" and net_debit < -0.005:
+                    lines.append({"account_code": code, "debit": round(-net_debit, 2), "credit": 0, "description": "إقفال سنوي — إيرادات"})
+                    profit += -net_debit
+                elif atype == "expense" and net_debit > 0.005:
+                    lines.append({"account_code": code, "debit": 0, "credit": net_debit, "description": "إقفال سنوي — مصروفات"})
+                    profit -= net_debit
+            if not lines:
+                raise ValueError("لا توجد أرصدة دخل أو مصروفات في هذه السنة لإقفالها.")
+            profit = round(profit, 2)
+            if profit > 0.005:
+                lines.append({"account_code": "3120", "debit": 0, "credit": profit, "description": "صافي ربح السنة المرحّل"})
+            elif profit < -0.005:
+                lines.append({"account_code": "3120", "debit": round(-profit, 2), "credit": 0, "description": "صافي خسارة السنة المرحّلة"})
+            jid = post_journal(cursor, db_type, cid, current_user.get("username"), f"{year}-12-31",
+                               f"إقفال سنوي {year} — {reason}", "year_close", year, lines)
+            _audit(app_helpers, cursor, db_type, current_user, "year_close", "accounting_period", year, None,
+                   {"year": year, "journal_id": jid, "net_profit": profit, "reason": reason, "lines_count": len(lines)})
+            conn.commit()
+            return jsonify({"success": True, "year": year, "journal_id": jid, "id": jid,
+                            "net_profit": profit, "lines_count": len(lines)})
+        except Exception as e:
+            if conn: conn.rollback()
+            return jsonify({"success": False, "message": _error(e)}), 400
+        finally:
+            if cursor: cursor.close()

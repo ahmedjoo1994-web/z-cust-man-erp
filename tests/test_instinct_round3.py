@@ -175,15 +175,16 @@ s, vat = api("get", f"/api/reports/vat?period={period}")
 by_rate = (vat.get("output") or {}).get("by_rate") or []
 detail_vat = round(sum(float(x.get("vat") or 0) for x in by_rate), 2)
 res_rows = [x for x in by_rate if x.get("residual")]
-check("FIX: VAT detail reconciles to GL total (residual row = hotel 30)",
-      close(detail_vat, (vat.get("output") or {}).get("vat")) and len(res_rows) == 1 and close(res_rows[0].get("vat"), 30),
+check("FIX: VAT detail reconciles to GL total (hotel folded into 15% row, no residual)",
+      close(detail_vat, (vat.get("output") or {}).get("vat")) and len(res_rows) == 0
+      and any(close(x.get("vat_rate"), 15) and close(x.get("vat"), 135) for x in by_rate),
       (detail_vat, (vat.get("output") or {}).get("vat"), by_rate))
 r = c.get(f"/api/export/vat.xlsx?period={period}", headers=H)
 ws = load_workbook(io.BytesIO(r.data)).active
 hdr = [ws.cell(row=4, column=i).value for i in range(1, ws.max_column + 1)]
 alltxt = " | ".join(str(v) for row in ws.iter_rows(values_only=True) for v in row if v is not None)
-check("FIX: VAT Excel gross label شامل الضريبة + detail rows incl residual",
-      "الإجمالي شامل الضريبة" in hdr and "فواليو فنادق" in alltxt, (hdr, alltxt[:300]))
+check("FIX: VAT Excel gross label شامل الضريبة + detail rows incl hotel under 15%",
+      "الإجمالي شامل الضريبة" in hdr and "تفصيل مخرجات" in alltxt, (hdr, alltxt[:300]))
 
 tb = c.get("/api/reports/trial-balance", headers=H).get_json() or {}
 check("trial balance balanced", tb.get("balanced") is True, tb.get("balanced"))
