@@ -2946,7 +2946,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.57'
+        'version': '3.4.58'
     })
 
 # ============================================================
@@ -5946,6 +5946,13 @@ def add_journal_entry(current_user):
         return jsonify({'success': False, 'message': _msg}), 400
 
 def _account_balances(cursor, db_type, company_id, from_date='', to_date=''):
+    # Normalize date/datetime params to ISO strings: on Postgres the compared
+    # expression is to_char(...) (text), and text <= date raises an operator
+    # error that aborted the Statement of Changes in Equity report.
+    if isinstance(from_date, (datetime.date, datetime.datetime)):
+        from_date = from_date.isoformat()[:10]
+    if isinstance(to_date, (datetime.date, datetime.datetime)):
+        to_date = to_date.isoformat()[:10]
     p = _ph(db_type)
     date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
     q = f"""SELECT a.id AS account_id, a.code, a.name_ar, a.account_type,

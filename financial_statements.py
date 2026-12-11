@@ -257,9 +257,9 @@ def changes_in_equity_data(cursor, db_type, company_id, from_date, to_date, curr
     """Opening + current profit + explicit equity movements + other adjustments + closing."""
     from app import _ph
     p = _ph(db_type)
-    day_before = from_date - datetime.timedelta(days=1) if isinstance(from_date, datetime.date) else \
-        (_iso_day(from_date, "تاريخ البداية") - datetime.timedelta(days=1)).isoformat()
-    from_iso = from_date.isoformat() if isinstance(from_date, datetime.date) else from_date
+    _from_day = from_date if isinstance(from_date, datetime.date) else _iso_day(from_date, "تاريخ البداية")
+    day_before = (_from_day - datetime.timedelta(days=1)).isoformat()
+    from_iso = _from_day.isoformat()
     to_iso = to_date.isoformat() if isinstance(to_date, datetime.date) else to_date
     opening_rows = _account_balances(cursor, db_type, company_id, "", day_before)
     closing_rows = _account_balances(cursor, db_type, company_id, "", to_iso)

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.57 -->
+    <!-- Z Cust Man ERP v3.4.58 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v43';
+      var SW_VERSION = 'v44';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.57</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.58</span></p>
         </div>
     </div>
 
@@ -1476,7 +1476,7 @@
                         <button type="button" onclick="printElements('دفتر الأستاذ',['ledger-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">طباعة</button>
                     </div>
                     <div id="ledger-summary" class="text-sm mb-3"></div>
-                    <div class="table-responsive max-h-96 overflow-y-auto"><table id="ledger-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الكود + الحساب</th><th class="px-3 py-2 text-xs">افتتاحي</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">ختامي</th><th class="px-3 py-2 text-xs">سطر المصدر + رقم القيد + تاريخ + مرجع + سطر</th></tr></thead><tbody id="ledger-table-body"></tbody></table></div>
+                    <div class="table-responsive max-h-96 overflow-y-auto"><table id="ledger-table" class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">رقم القيد</th><th class="px-3 py-2 text-xs">البيان</th><th class="px-3 py-2 text-xs">المرجع</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">الرصيد الجاري</th></tr></thead><tbody id="ledger-table-body"></tbody></table></div>
                 </div>
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
@@ -1901,7 +1901,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.57</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.58</span></p>
             </div>
         </footer>
 
@@ -4762,21 +4762,49 @@
                 const q = new URLSearchParams(); const from = _val('ledger-from'); const to = _val('ledger-to'); const accountId = _val('ledger-account');
                 if (from) q.set('from', from); if (to) q.set('to', to); if (accountId) q.set('account_id', accountId);
                 const data = await fetchAPI(`/reports/ledger?${q.toString()}`); const accounts = data.accounts || data.ledger || []; tbody.replaceChildren();
-                if (!accounts.length) { _statementMessageCell('ledger-table-body', 6, 'لا توجد حسابات'); return; }
-                let sourceCount = 0;
+                if (!accounts.length) { _statementMessageCell('ledger-table-body', 7, 'لا توجد حسابات'); return; }
+                let sourceCount = 0; let grandDebit = 0; let grandCredit = 0;
                 accounts.forEach(account => {
                     const sourceRows = account.lines || account.sources || []; sourceCount += sourceRows.length;
-                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
-                    tr.appendChild(_statementCell(account.code + ' — ' + (account.name_ar || account.name || '')));
-                    tr.appendChild(_statementCell(_statementMoney(account.opening_balance || 0))); tr.appendChild(_statementCell(_statementMoney(account.period_debit || 0)));
-                    tr.appendChild(_statementCell(_statementMoney(account.period_credit || 0))); tr.appendChild(_statementCell(_statementMoney(account.closing_balance || 0)));
-                    const sourceCell = _statementCell(''); sourceCell.className = 'px-3 py-2 text-xs whitespace-pre-line'; sourceCell.style.maxWidth = '480px';
-                    const sourceLines = sourceRows.map(line => `${line.journal_number || '-'} · ${line.journal_date || '-'} · ${line.journal_description || '-'} · ${line.line_description || '-'} · مدين ${_statementMoney(line.debit || 0)} · دائن ${_statementMoney(line.credit || 0)} · جاري ${_statementMoney(line.running_balance || 0)} · ${line.reference_type || '-'}:${line.reference_id || '-'} · سطر ${line.line_id || '-'}`);
-                    sourceCell.textContent = `${sourceRows.length} سطر · ${account.reconciliation ? 'مطابق' : 'مراجعة'}` + (sourceLines.length ? `\n${sourceLines.join('\n')}` : '');
-                    tr.appendChild(sourceCell); tbody.appendChild(tr);
+                    grandDebit += Number(account.period_debit || 0); grandCredit += Number(account.period_credit || 0);
+                    // Account header row (professional ledger grouping)
+                    const head = document.createElement('tr'); head.className = 'bg-brand-50 font-bold text-brand-800';
+                    const headCell = _statementCell(`${account.code} — ${account.name_ar || account.name || ''} (${account.account_type || ''}) · افتتاحي ${_statementMoney(account.opening_balance || 0)} · ختامي ${_statementMoney(account.closing_balance || 0)} · ${account.reconciliation ? 'مطابق ✓' : 'يحتاج مراجعة'} · ${sourceRows.length} سطر`);
+                    headCell.colSpan = 7; head.appendChild(headCell); tbody.appendChild(head);
+                    if (!sourceRows.length) {
+                        const empty = document.createElement('tr'); const cell = _statementCell('لا حركات في هذه الفترة لهذا الحساب'); cell.colSpan = 7; cell.className = 'px-3 py-2 text-gray-400'; empty.appendChild(cell); tbody.appendChild(empty);
+                    }
+                    sourceRows.forEach(line => {
+                        const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50 border-b border-gray-100';
+                        tr.appendChild(_statementCell(String(line.journal_date || '-').slice(0, 10)));
+                        tr.appendChild(_statementCell(line.journal_number || ('#' + (line.journal_id || '-'))));
+                        const desc = _statementCell(line.journal_description || line.line_description || '-');
+                        if (line.line_description && line.line_description !== line.journal_description) {
+                            const sub = document.createElement('div'); sub.className = 'text-xs text-gray-500'; sub.textContent = line.line_description; desc.appendChild(sub);
+                        }
+                        tr.appendChild(desc);
+                        tr.appendChild(_statementCell(((line.reference_type || '-') + ':' + (line.reference_id ?? '-'))));
+                        tr.appendChild(_statementCell(_statementMoney(line.debit || 0), 'px-3 py-2 font-mono text-right'));
+                        tr.appendChild(_statementCell(_statementMoney(line.credit || 0), 'px-3 py-2 font-mono text-right'));
+                        const running = _statementCell(_statementMoney(line.running_balance ?? line.running_balance_signed ?? 0), 'px-3 py-2 font-mono text-right font-semibold');
+                        if (line.running_balance_raw != null) running.title = 'رصيد خام (مدين − دائن): ' + _statementMoney(line.running_balance_raw);
+                        tr.appendChild(running); tbody.appendChild(tr);
+                    });
+                    // Account subtotal row
+                    const sub = document.createElement('tr'); sub.className = 'bg-gray-50 font-bold';
+                    const subLabel = _statementCell('إجمالي ' + account.code); subLabel.colSpan = 4; sub.appendChild(subLabel);
+                    sub.appendChild(_statementCell(_statementMoney(account.period_debit || 0), 'px-3 py-2 font-mono text-right'));
+                    sub.appendChild(_statementCell(_statementMoney(account.period_credit || 0), 'px-3 py-2 font-mono text-right'));
+                    sub.appendChild(_statementCell(_statementMoney(account.closing_balance || 0), 'px-3 py-2 font-mono text-right'));
+                    tbody.appendChild(sub);
                 });
-                const summary = document.createElement('div'); summary.textContent = `${accounts.length} حساب · ${sourceCount} سطر مصدر · جميع المصادر + الرصيد الجاري + المطابقة`; document.getElementById('ledger-summary').replaceChildren(summary);
-            } catch (e) { _statementMessageCell('ledger-table-body', 6, e.message || 'فشل تحميل دفتر الأستاذ', true); }
+                const grand = document.createElement('tr'); grand.className = 'bg-brand-100 font-bold';
+                const grandLabel = _statementCell('الإجمالي العام'); grandLabel.colSpan = 4; grand.appendChild(grandLabel);
+                grand.appendChild(_statementCell(_statementMoney(grandDebit), 'px-3 py-2 font-mono text-right'));
+                grand.appendChild(_statementCell(_statementMoney(grandCredit), 'px-3 py-2 font-mono text-right'));
+                grand.appendChild(_statementCell('')); tbody.appendChild(grand);
+                const summary = document.createElement('div'); summary.textContent = `${accounts.length} حساب · ${sourceCount} سطر · مرتب زمنيًا لكل حساب مع رصيد جارٍ ومطابقة`; document.getElementById('ledger-summary').replaceChildren(summary);
+            } catch (e) { _statementMessageCell('ledger-table-body', 7, e.message || 'فشل تحميل دفتر الأستاذ', true); }
         }
         async function loadReportsTB() {
             try {
