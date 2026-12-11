@@ -1181,6 +1181,7 @@ _DEFAULT_CHART_ACCOUNTS = [
     ('1290', 'مخصص الديون المشكوك فيها', 'Allowance for Doubtful Accounts', 'asset'),
     ('1310', 'المخزون', 'Inventory', 'asset'),
     ('1320', 'مصروفات مدفوعة مقدماً', 'Prepaid Expenses', 'asset'),
+    ('1330', 'إنتاج تحت التنفيذ', 'Work in Progress', 'asset'),
     ('1410', 'الأصول الثابتة', 'Fixed Assets', 'asset'),
     ('1420', 'مجمع الإهلاك', 'Accumulated Depreciation', 'asset'),
     ('1430', 'أصول غير ملموسة', 'Intangible Assets', 'asset'),
@@ -2807,6 +2808,150 @@ def add_work_order(current_user):
         cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
+@app.route('/api/work-orders/<int:work_order_id>/consume', methods=['POST'])
+@token_required
+def consume_work_order(current_user, work_order_id):
+    """Issue BOM components to production: stock out + Dr1330 WIP / Cr1310.
+    One-way transition planned -> in_progress, so it cannot be double-issued."""
+    data = request.get_json(silent=True) or {}
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())[:10]
+        if is_period_closed(cursor, db_type, entry_date, current_user['company_id']):
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة — لا يمكن صرف الخامات في هذا التاريخ.'}), 400
+        cursor.execute(f"""SELECT wo.*, b.product_item_id AS bom_product_item_id, b.quantity_produced AS bom_yield
+            FROM work_orders wo LEFT JOIN production_boms b ON b.id = wo.bom_id
+            WHERE wo.id = {p} AND wo.company_id = {p} LIMIT 1""", (work_order_id, current_user['company_id']))
+        wo = dict_fetchone(cursor, db_type)
+        if not wo:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'أمر الإنتاج غير موجود في هذه الشركة.'}), 404
+        if (wo.get('status') or 'planned') != 'planned':
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': f"لا يمكن صرف الخامات — حالة الأمر الحالية «{wo.get('status')}» (يُصرف فقط لأمر مخطط)."}), 400
+        if not wo.get('bom_id'):
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'أمر الإنتاج بلا قائمة مكونات (BOM) مرتبطة — اربط BOM أولًا.'}), 400
+        planned = float(wo.get('quantity_planned') or 0)
+        if planned <= 0:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'كمية الأمر المخططة غير صالحة.'}), 400
+        yld = float(wo.get('bom_yield') or 1) or 1
+        cursor.execute(f"SELECT * FROM production_bom_items WHERE bom_id = {p}", (int(wo['bom_id']),))
+        bom_items = dict_fetchall(cursor, db_type)
+        if not bom_items:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'قائمة الإنتاج (BOM) فارغة — أضف المكونات قبل صرف الخامات.'}), 400
+        prepared = []
+        total = 0.0
+        for bi in bom_items:
+            comp_id = bi.get('component_item_id')
+            required = float(bi.get('quantity_required') or 0) * planned / yld
+            if required <= 0 or not comp_id:
+                continue
+            item = get_item_cost_row(cursor, db_type, comp_id)
+            if not item:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': f"مكوّن غير موجود في قائمة الإنتاج (صنف {comp_id})."}), 400
+            stock = float(item.get('current_stock') or 0); cost = float(item.get('current_cost') or 0)
+            if stock + 1e-9 < required:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': f"المخزون غير كافٍ لصرف الخامات: {item.get('name_ar') or item.get('sku')} — المتاح {stock:g} والمطلوب {required:g}."}), 400
+            prepared.append({'item_id': comp_id, 'quantity': round(required, 3), 'unit_cost': cost})
+            total += required * cost
+        total = round(total, 2)
+        for line in prepared:
+            record_movement(cursor, db_type, current_user['company_id'], line['item_id'], 'out', line['quantity'], line['unit_cost'],
+                            reference_type='work_order_consume', reference_id=work_order_id,
+                            notes=wo.get('wo_number') or '', movement_date=entry_date)
+            line_amount = round(line['quantity'] * line['unit_cost'], 2)
+            if line_amount > 0.005:
+                post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), entry_date,
+                             f"Work order {wo.get('wo_number') or work_order_id} material issue", 'work_order_consume', work_order_id,
+                             [{'account_code': '1330', 'debit': line_amount, 'credit': 0},
+                              {'account_code': '1310', 'debit': 0, 'credit': line_amount}])
+        cursor.execute(f"""UPDATE work_orders SET status='in_progress',
+            actual_start = COALESCE(actual_start, {p}), total_cost = COALESCE(total_cost, 0) + {p}
+            WHERE id = {p} AND company_id = {p}""",
+            (entry_date, total, work_order_id, current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'consume', 'work_order', work_order_id, None,
+                     {'consumed_cost': total, 'items': prepared, 'entry_date': entry_date})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': work_order_id, 'status': 'in_progress',
+                        'consumed_cost': total, 'items': prepared})
+    except ValueError as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
+@app.route('/api/work-orders/<int:work_order_id>/complete', methods=['POST'])
+@token_required
+def complete_work_order(current_user, work_order_id):
+    """Finish production: finished product into stock + Dr1310 / Cr1330 WIP.
+    One-way transition in_progress -> completed, so it cannot run twice."""
+    data = request.get_json(silent=True) or {}
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        entry_date = str(data.get('entry_date') or _today_riyadh().isoformat())[:10]
+        if is_period_closed(cursor, db_type, entry_date, current_user['company_id']):
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة — لا يمكن إتمام الإنتاج في هذا التاريخ.'}), 400
+        cursor.execute(f"""SELECT wo.*, b.product_item_id AS bom_product_item_id
+            FROM work_orders wo LEFT JOIN production_boms b ON b.id = wo.bom_id
+            WHERE wo.id = {p} AND wo.company_id = {p} LIMIT 1""", (work_order_id, current_user['company_id']))
+        wo = dict_fetchone(cursor, db_type)
+        if not wo:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'أمر الإنتاج غير موجود في هذه الشركة.'}), 404
+        if wo.get('status') != 'in_progress':
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': f"لا يمكن إتمام الإنتاج — حالة الأمر الحالية «{wo.get('status')}» (يُتمَّم فقط أمر جارٍ تنفيذه بعد صرف الخامات)."}), 400
+        product_id = wo.get('bom_product_item_id')
+        if not product_id:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'قائمة الإنتاج بلا صنف منتج نهائي مرتبط (BOM.product_item_id).'}), 400
+        planned = float(wo.get('quantity_planned') or 0)
+        try:
+            qty_completed = _positive_float(data.get('quantity_completed') if data.get('quantity_completed') not in (None, '') else planned, 'الكمية المنجزة')
+        except ValueError as e:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': str(e)}), 400
+        if planned > 0 and qty_completed > planned + 1e-9:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': f'الكمية المنجزة {qty_completed:g} تتجاوز المخططة {planned:g}.'}), 400
+        product = get_item_cost_row(cursor, db_type, product_id)
+        if not product:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'الصنف المنتج النهائي غير موجود.'}), 400
+        total_cost = round(float(wo.get('total_cost') or 0), 2)
+        unit_cost = round(total_cost / qty_completed, 2) if qty_completed else 0
+        record_movement(cursor, db_type, current_user['company_id'], product_id, 'in', qty_completed, unit_cost,
+                        reference_type='work_order_complete', reference_id=work_order_id,
+                        notes=wo.get('wo_number') or '', movement_date=entry_date)
+        if total_cost > 0.005:
+            post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), entry_date,
+                         f"Work order {wo.get('wo_number') or work_order_id} completion", 'work_order_complete', work_order_id,
+                         [{'account_code': '1310', 'debit': total_cost, 'credit': 0},
+                          {'account_code': '1330', 'debit': 0, 'credit': total_cost}])
+        cursor.execute(f"""UPDATE work_orders SET status='completed', quantity_completed = {p},
+            actual_end = {p} WHERE id = {p} AND company_id = {p}""",
+            (qty_completed, entry_date, work_order_id, current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'complete', 'work_order', work_order_id, None,
+                     {'quantity_completed': qty_completed, 'total_cost': total_cost, 'unit_cost': unit_cost, 'entry_date': entry_date})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': work_order_id, 'status': 'completed',
+                        'quantity_completed': qty_completed, 'total_cost': total_cost, 'unit_cost': unit_cost,
+                        'product_item_id': product_id})
+    except ValueError as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
+
 # ============================================================
 # COST ANALYTICS / REPORTS DATA
 # ============================================================
@@ -3040,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.62'
+        'version': '3.4.63'
     })
 
 # ============================================================
@@ -3223,15 +3368,32 @@ def complete_maintenance_order(current_user, order_id):
     data = request.json or {}
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
-        cursor.execute(f"SELECT * FROM maintenance_orders WHERE id = {p} LIMIT 1", (order_id,))
+        cursor.execute(f"SELECT * FROM maintenance_orders WHERE id = {p} AND company_id = {p} LIMIT 1", (order_id, current_user['company_id']))
         order = dict_fetchone(cursor, db_type)
+        if not order:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'أمر الصيانة غير موجود في هذه الشركة.'}), 404
+        # Safe numeric parsing: null/empty/non-numeric from the UI must not
+        # crash with a generic error — fall back to the stored amounts.
+        def _amt(key, fallback):
+            raw = data.get(key, fallback)
+            if raw in (None, ''):
+                raw = fallback
+            try:
+                return _nonnegative_float(raw, key)
+            except ValueError:
+                return _nonnegative_float(fallback or 0, key)
+        _labor = _amt('labor_cost', order.get('labor_cost') or 0)
+        _parts = _amt('parts_cost', order.get('parts_cost') or 0)
         cursor.execute(f"""UPDATE maintenance_orders SET status='completed', completed_date={p}, labor_cost={p}, parts_cost={p}
             WHERE id={p} AND company_id={p}""",
-            (data.get('completed_date') or datetime.date.today().isoformat(), float(data.get('labor_cost', order['labor_cost'] if order else 0)), float(data.get('parts_cost', order['parts_cost'] if order else 0)), order_id, current_user['company_id']))
-        if order and order.get('asset_id'):
-            cursor.execute(f"UPDATE assets SET status='available' WHERE id={p}", (order['asset_id'],))
+            (str(data.get('completed_date') or _today_riyadh().isoformat())[:10], _labor, _parts, order_id, current_user['company_id']))
+        if order.get('asset_id'):
+            cursor.execute(f"UPDATE assets SET status='available' WHERE id={p} AND company_id={p}", (order['asset_id'], current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'complete', 'maintenance_order', order_id, None,
+                     {'labor_cost': _labor, 'parts_cost': _parts})
         conn.commit(); cursor.close()
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'labor_cost': _labor, 'parts_cost': _parts})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
@@ -3432,6 +3594,9 @@ def add_spoilage(current_user):
                                   f"Spoilage write-off: {data.get('reason','')}", 'spoilage', new_id,
                                   [{'account_code': '5130', 'debit': round(qty * unit_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
                                    {'account_code': '1310', 'debit': 0, 'credit': round(qty * unit_cost, 2)}])
+        audit_insert(cursor, db_type, current_user, 'create', 'spoilage', new_id, None,
+                     {'item_id': item_id, 'quantity': qty, 'unit_cost': unit_cost, 'reason': data.get('reason', ''),
+                      'cost_center_id': data.get('cost_center_id'), 'entry_date': _entry_date})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
@@ -3443,8 +3608,17 @@ def add_spoilage(current_user):
 def approve_spoilage(current_user, spoilage_id):
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
+        cursor.execute(f"SELECT id, item_id, quantity, unit_cost FROM spoilage_log WHERE id={p} AND company_id={p} LIMIT 1",
+                       (spoilage_id, current_user['company_id']))
+        _sp = dict_fetchone(cursor, db_type)
+        if not _sp:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'سجل الهالك غير موجود في هذه الشركة.'}), 404
         cursor.execute(f"UPDATE spoilage_log SET status='approved', approved_by={p} WHERE id={p} AND company_id={p}",
                        (current_user.get('username'), spoilage_id, current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'approve', 'spoilage', spoilage_id, None,
+                     {'item_id': _sp.get('item_id'), 'quantity': _sp.get('quantity'), 'unit_cost': _sp.get('unit_cost'),
+                      'approved_by': current_user.get('username')})
         conn.commit(); cursor.close()
         return jsonify({'success': True})
     except Exception as e:
@@ -3473,6 +3647,8 @@ def add_custody(current_user):
             cursor.execute(f"INSERT INTO staff_custody (employee_name,item_description,asset_id,issued_date,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p})",
                            (data.get('employee_name'), data.get('item_description'), data.get('asset_id'), data.get('issued_date'), data.get('notes',''), current_user['company_id']))
             new_id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'create', 'custody', new_id, None,
+                     {'employee_name': data.get('employee_name'), 'item_description': data.get('item_description'), 'asset_id': data.get('asset_id')})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
@@ -3487,6 +3663,8 @@ def return_custody(current_user, custody_id):
     try:
         cursor.execute(f"UPDATE staff_custody SET status='returned', returned_date={p} WHERE id={p} AND company_id={p}",
                        (data.get('returned_date') or datetime.date.today().isoformat(), custody_id, current_user['company_id']))
+        audit_insert(cursor, db_type, current_user, 'return', 'custody', custody_id, None,
+                     {'returned_date': str(data.get('returned_date') or _today_riyadh().isoformat())[:10]})
         conn.commit(); cursor.close()
         return jsonify({'success': True})
     except Exception as e:
@@ -4653,6 +4831,14 @@ def add_occupancy(current_user):
     if not data.get('unit_id'):
         cursor.close()
         return jsonify({'success': False, 'message': 'اختر الوحدة السكنية أولًا — لا يمكن تسجيل إشغال بدون وحدة'}), 400
+    # record_date is mandatory: reject empty/invalid dates up front with a
+    # clear message instead of a generic DB error ('' fails on Postgres).
+    _rec_date_raw = str(data.get('record_date') or '').strip()[:10]
+    try:
+        datetime.date.fromisoformat(_rec_date_raw)
+    except Exception:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'تاريخ الإشغال إلزامي — اختر تاريخًا صحيحًا قبل التسجيل.'}), 400
     cursor.execute(f"SELECT id FROM accommodation_units WHERE id = {p} AND company_id = {p} LIMIT 1", (data.get('unit_id'), current_user['company_id']))
     if not cursor.fetchone():
         cursor.close()
@@ -4681,11 +4867,11 @@ def add_occupancy(current_user):
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO occupancy_records (unit_id,record_date,occupied_nights,guests,company_id) VALUES ({p},{p},{p},{p},{p}) RETURNING id",
-                           (data.get('unit_id'), data.get('record_date'), float(data.get('occupied_nights',0) or 0), int(data.get('guests',0) or 0), current_user['company_id']))
+                           (data.get('unit_id'), _rec_date_raw, float(data.get('occupied_nights',0) or 0), int(data.get('guests',0) or 0), current_user['company_id']))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO occupancy_records (unit_id,record_date,occupied_nights,guests,company_id) VALUES ({p},{p},{p},{p},{p})",
-                           (data.get('unit_id'), data.get('record_date'), float(data.get('occupied_nights',0) or 0), int(data.get('guests',0) or 0), current_user['company_id']))
+                           (data.get('unit_id'), _rec_date_raw, float(data.get('occupied_nights',0) or 0), int(data.get('guests',0) or 0), current_user['company_id']))
             new_id = cursor.lastrowid
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
@@ -4808,9 +4994,26 @@ def variance_report(current_user):
             _, _explosion_cache[_rid] = compute_recipe_cost(cursor, db_type, _rid)
         for iid, gq in _explosion_cache[_rid].items():
             theoretical[iid] = theoretical.get(iid, 0) + gq * float(row['quantity'] or 0)
-    # Actual consumption: POS recipe deductions + kitchen issues (excluding spoilage & retail bazaar sales)
+    # Actual consumption = independent kitchen/manual issues only. POS-driven
+    # deductions (pos_recipe ingredients + pos_sale retail lines) are the same
+    # consumption already counted as theoretical from sales, so including them
+    # here double-counts (tour found actual=3 vs 2 manual issues). Spoilage is
+    # reported separately too. Breakdown quantities are returned per item so
+    # every unit's source is visible: issued = actual + sales deductions + spoilage.
+    def _out_qty_by_item(ref_types):
+        marks = ','.join([p] * len(ref_types))
+        qq = f"""SELECT im.item_id, COALESCE(SUM(im.quantity),0) AS qty FROM inventory_movements im
+            WHERE im.company_id = {p} AND im.movement_type = 'out' AND im.reference_type IN ({marks})"""
+        pp = [current_user['company_id']] + list(ref_types)
+        if _from_d:
+            qq += f" AND im.movement_date >= {p}"; pp.append(_from_d.isoformat())
+        if _to_excl:
+            qq += f" AND im.movement_date < {p}"; pp.append(_to_excl)
+        qq += " GROUP BY im.item_id"
+        cursor.execute(qq, tuple(pp))
+        return {r['item_id']: float(r['qty'] or 0) for r in dict_fetchall(cursor, db_type)}
     q2 = f"""SELECT im.item_id, COALESCE(SUM(im.quantity),0) AS qty FROM inventory_movements im
-        WHERE im.company_id = {p} AND im.movement_type = 'out' AND COALESCE(im.reference_type,'') NOT IN ('spoilage','pos_sale')"""
+        WHERE im.company_id = {p} AND im.movement_type = 'out' AND COALESCE(im.reference_type,'') NOT IN ('spoilage','pos_sale','pos_recipe')"""
     params2 = [current_user['company_id']]
     if _from_d:
         q2 += f" AND im.movement_date >= {p}"; params2.append(_from_d.isoformat())
@@ -4819,6 +5022,8 @@ def variance_report(current_user):
     q2 += " GROUP BY im.item_id"
     cursor.execute(q2, tuple(params2))
     actual = {r['item_id']: float(r['qty'] or 0) for r in dict_fetchall(cursor, db_type)}
+    sales_deductions = _out_qty_by_item(('pos_recipe', 'pos_sale'))
+    spoilage_qtys = _out_qty_by_item(('spoilage',))
     physical = {}
     for part in counts_q.split(','):
         if ':' in part:
@@ -4828,7 +5033,7 @@ def variance_report(current_user):
             except Exception:
                 pass
     rows = []
-    _all_item_ids = list(set(list(theoretical.keys()) + list(actual.keys()) + list(physical.keys())))
+    _all_item_ids = list(set(list(theoretical.keys()) + list(actual.keys()) + list(sales_deductions.keys()) + list(spoilage_qtys.keys()) + list(physical.keys())))
     _items_by_id = {}
     if _all_item_ids:
         _marks = ','.join([p] * len(_all_item_ids))
@@ -4842,6 +5047,8 @@ def variance_report(current_user):
         cost = float(item.get('current_cost') or 0)
         row = {'item_id': iid, 'sku': item.get('sku'), 'item_name': item.get('name_ar'),
                'theoretical_qty': round(th, 3), 'actual_qty': round(ac, 3),
+               'sales_deduction_qty': round(float(sales_deductions.get(iid, 0) or 0), 3),
+               'spoilage_qty': round(float(spoilage_qtys.get(iid, 0) or 0), 3),
                'variance_qty': round(ac - th, 3), 'variance_value': round((ac - th) * cost, 2),
                'physical_qty': physical.get(iid), 'book_stock': float(item.get('current_stock') or 0)}
         if iid in physical:
@@ -5009,6 +5216,10 @@ def departmental_pl(current_user):
     cursor.execute(q2, tuple(prm2))
     for r in dict_fetchall(cursor, db_type):
         direct[r['cost_center_id']] = float(r['amt'] or 0)
+    # Breakdown of direct_costs (entries + petty + POS COGS) so a combined
+    # figure like 20 (=10 cost entry + 10 COGS) is never a mystery number.
+    entry_costs_map = dict(direct)
+    petty_costs_map = {}
     # Petty-cash expenses are posted directly to GL 5130 (not duplicated in cost_entries).
     petty_q = f"""SELECT jl.cost_center_id, COALESCE(SUM(jl.debit - jl.credit),0) AS amt
         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
@@ -5023,6 +5234,7 @@ def departmental_pl(current_user):
     petty_q += " GROUP BY jl.cost_center_id"
     cursor.execute(petty_q, tuple(petty_params))
     for r in dict_fetchall(cursor, db_type):
+        petty_costs_map[r['cost_center_id']] = float(r['amt'] or 0)
         direct[r['cost_center_id']] = direct.get(r['cost_center_id'], 0) + float(r['amt'] or 0)
     # Spoilage expense per center: same GL source as the flash report (includes deleted-item write-offs)
     spoilage_costs = _spoilage_by_center(cursor, db_type, current_user['company_id'], from_date, to_date)
@@ -5038,7 +5250,11 @@ def departmental_pl(current_user):
         comp_c = comp_costs.get(cid, 0)
         sp_c = spoilage_costs.get(cid, 0)
         rows.append({'center_id': cid, 'center_name': c['name_ar'], 'revenue': round(rev, 2),
-                     'direct_costs': round(dc, 2), 'complimentary_staff_cost': round(comp_c, 2),
+                     'direct_costs': round(dc, 2),
+                     'entry_costs': round(float(entry_costs_map.get(cid, 0) or 0), 2),
+                     'petty_costs': round(float(petty_costs_map.get(cid, 0) or 0), 2),
+                     'cogs_costs': round(float(cogs.get(cid, 0) or 0), 2),
+                     'complimentary_staff_cost': round(comp_c, 2),
                      'spoilage_cost': round(sp_c, 2),
                      'allocated_overhead': round(allocated, 2),
                      'net_profit': round(rev - dc - comp_c - sp_c - allocated, 2)})

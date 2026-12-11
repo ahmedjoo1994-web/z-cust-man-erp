@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v48" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v49" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -804,6 +804,12 @@ check("recipe ingredient add validates selection and surfaces failures", "اخت
 check("manual journal lines can be removed individually", "function jeRemoveLine" in _fe_src and 'onclick="jeRemoveLine(${i})"' in _fe_src)
 check("cash guard confirm wired in supplier-payment + petty forms", "_cashGuardConfirm" in _fe_src and "res.insufficient_cash" in _fe_src and "allow_cash_overdraft" in _fe_src)
 check("stock views refresh immediately after operations", "async function refreshStockViews" in _fe_src and _fe_src.count("refreshStockViews()") >= 5)
+check("cost accounts load failure surfaces instead of stuck loading", "تعذر تحميل حسابات التكلفة" in _fe_src)
+check("work order consume/complete actions wired in UI", "async function workOrderAction" in _fe_src and "صرف الخامات" in _fe_src and "إتمام الإنتاج" in _fe_src)
+check("occupancy date required before submit", "تاريخ الإشغال إلزامي — اختر التاريخ قبل التسجيل" in _fe_src and 'id="occ-date" type="date" lang="ar-EG" required' in _fe_src)
+check("variance shows sales deductions + spoilage sources", "sales_deduction_qty" in _fe_src and "spoilage_qty" in _fe_src and "خصم مبيعات POS" in _fe_src)
+check("departmental P&L shows direct-cost breakdown", "pl-breakdown" in _fe_src and "entry_costs" in _fe_src and "cogs_costs" in _fe_src)
+check("audit log displays entity references", "a.entity_id" in _fe_src)
 
 _tb_p0, _ = tb_by_code()
 _r = c.post("/api/petty-cash", json={"employee_name": "RG-PETTY", "description": "فحص ترحيل", "amount": 9,
@@ -830,8 +836,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.62<" in _fe_src and "<!-- Z Cust Man ERP v3.4.62 -->" in _fe_src and "'version': '3.4.62'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v48" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.63<" in _fe_src and "<!-- Z Cust Man ERP v3.4.63 -->" in _fe_src and "'version': '3.4.63'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v49" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
