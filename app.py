@@ -717,6 +717,9 @@ def init_db():
         # Insert default data
         insert_default_data(cursor, db_type, conn)
         init_tourism_db(cursor, db_type, conn)
+        # Backfill any missing standard accounts for pre-existing companies
+        # (idempotent; never alters existing accounts).
+        _ensure_default_chart(cursor, db_type, conn)
         
     except Exception as e:
         conn.rollback()
@@ -1119,6 +1122,87 @@ def _ensure_per_company_uniques(cursor, db_type, conn):
                 pass
     conn.commit()
 
+# Standard Saudi chart of accounts (SOCPA-aligned sections).
+# Section by first digit: 1=Asset, 2=Liability, 3=Equity, 4=Income, 5=Expense.
+# Existing codes are NEVER renumbered (posted journals reference them);
+# this list only adds the missing standard accounts around them.
+_DEFAULT_CHART_ACCOUNTS = [
+    ('1110', 'النقدية بالخزينة', 'Cash on Hand', 'asset'),
+    ('1120', 'البنك', 'Bank', 'asset'),
+    ('1130', 'ضريبة قيمة مضافة مدخلات', 'Input VAT', 'asset'),
+    ('1210', 'العملاء', 'Trade Receivables', 'asset'),
+    ('1220', 'ذمم الموظفين وسلف', 'Employee Receivables & Advances', 'asset'),
+    ('1230', 'دفعات مقدمة للموردين', 'Supplier Advances', 'asset'),
+    ('1240', 'إيرادات مستحقة', 'Accrued Revenue', 'asset'),
+    ('1290', 'مخصص الديون المشكوك فيها', 'Allowance for Doubtful Accounts', 'asset'),
+    ('1310', 'المخزون', 'Inventory', 'asset'),
+    ('1320', 'مصروفات مدفوعة مقدماً', 'Prepaid Expenses', 'asset'),
+    ('1410', 'الأصول الثابتة', 'Fixed Assets', 'asset'),
+    ('1420', 'مجمع الإهلاك', 'Accumulated Depreciation', 'asset'),
+    ('1430', 'أصول غير ملموسة', 'Intangible Assets', 'asset'),
+    ('2110', 'الموردون', 'Trade Payables', 'liability'),
+    ('2120', 'مصروفات مستحقة', 'Accrued Expenses', 'liability'),
+    ('2130', 'ضريبة قيمة مضافة مخرجات', 'Output VAT', 'liability'),
+    ('2140', 'إيرادات مؤجلة (عربون عملاء)', 'Deferred Revenue', 'liability'),
+    ('2150', 'رواتب مستحقة', 'Accrued Salaries', 'liability'),
+    ('2160', 'تأمينات اجتماعية مستحقة', 'GOSI Payable', 'liability'),
+    ('2170', 'توزيعات أرباح مستحقة', 'Dividends Payable', 'liability'),
+    ('2180', 'مخصص مكافأة نهاية الخدمة', 'End-of-Service Indemnity Provision', 'liability'),
+    ('2210', 'قروض', 'Loans', 'liability'),
+    ('2220', 'أقساط قروض مستحقة خلال عام', 'Current Portion of Loans', 'liability'),
+    ('2230', 'مخصص زكاة وضريبة مستحقة', 'Zakat & Income Tax Payable', 'liability'),
+    ('3110', 'رأس المال', 'Capital', 'equity'),
+    ('3120', 'الأرباح المحتجزة', 'Retained Earnings', 'equity'),
+    ('3130', 'احتياطي نظامي', 'Statutory Reserve', 'equity'),
+    ('3140', 'مسحوبات المالك', 'Owner Withdrawals', 'equity'),
+    ('4110', 'إيرادات المبيعات', 'Sales Revenue', 'income'),
+    ('4120', 'إيرادات أخرى', 'Other Income', 'income'),
+    ('4130', 'إيرادات فوائد وعوائد', 'Interest Income', 'income'),
+    ('5110', 'تكلفة البضاعة المباعة', 'Cost of Goods Sold', 'expense'),
+    ('5120', 'مصروفات الإهلاك', 'Depreciation Expense', 'expense'),
+    ('5130', 'مصروفات تشغيلية', 'Operating Expenses', 'expense'),
+    ('5140', 'مصروف الإيجار', 'Rent Expense', 'expense'),
+    ('5150', 'كهرباء ومياه واتصالات', 'Utilities & Communication', 'expense'),
+    ('5160', 'صيانة وإصلاح', 'Maintenance & Repairs', 'expense'),
+    ('5170', 'نقل وسفر وانتقالات', 'Transport & Travel', 'expense'),
+    ('5210', 'رواتب وأجور', 'Salaries & Wages', 'expense'),
+    ('5220', 'تأمينات اجتماعية (حصة الشركة)', 'GOSI Expense', 'expense'),
+    ('5230', 'مكافأة نهاية الخدمة', 'End-of-Service Expense', 'expense'),
+    ('5310', 'عمولات ومصروفات بيعية', 'Selling & Commissions', 'expense'),
+    ('5320', 'تسويق وإعلان', 'Marketing & Advertising', 'expense'),
+    ('5330', 'رسوم بنكية', 'Bank Fees', 'expense'),
+    ('5340', 'فوائد ومصروفات تمويل', 'Interest & Finance Costs', 'expense'),
+    ('5350', 'ديون معدومة ومخصص ديون', 'Bad Debts & Allowance', 'expense'),
+    ('5360', 'زكاة وضريبة دخل', 'Zakat & Income Tax', 'expense'),
+]
+_ACCOUNT_TYPE_BY_PREFIX = {'1': 'asset', '2': 'liability', '3': 'equity', '4': 'income', '5': 'expense'}
+
+
+def _ensure_default_chart(cursor, db_type, conn):
+    """Insert any missing standard accounts for every existing company.
+
+    Idempotent and non-destructive: existing accounts (incl. renamed or
+    custom ones) are never altered; only absent codes are added.
+    """
+    p = _ph(db_type)
+    try:
+        cursor.execute("SELECT id FROM companies")
+        company_ids = [r['id'] if isinstance(r, dict) else r[0] for r in cursor.fetchall()]
+    except Exception:
+        return 0
+    added = 0
+    for company_id in company_ids:
+        for code, ar, en, atype in _DEFAULT_CHART_ACCOUNTS:
+            cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, company_id))
+            if not cursor.fetchone():
+                cursor.execute(f"INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,company_id) VALUES ({p},{p},{p},{p},{p})",
+                               (code, ar, en, atype, company_id))
+                added += 1
+    if added:
+        conn.commit()
+    return added
+
+
 def _seed_company_defaults(cursor, db_type, conn, company_id):
     # Clean-slate structure for a brand-new company: centers, stores, chart, cost accounts.
     # Deliberately NO items, NO stock, NO balances - the owner adds their own numbers.
@@ -1167,25 +1251,11 @@ def _seed_company_defaults(cursor, db_type, conn, company_id):
         if not cursor.fetchone():
             cursor.execute(f"INSERT INTO stores (code, name_ar, cost_center_id, company_id) VALUES ({p},{p},{p},{p})",
                            (code, ar, center_ids.get(center_code), company_id))
-    chart_accounts = [
-        ('1110', 'النقدية بالخزينة', 'asset'), ('1120', 'البنك', 'asset'),
-        ('1130', 'ضريبة قيمة مضافة مدخلات', 'asset'), ('1210', 'العملاء', 'asset'),
-        ('1310', 'المخزون', 'asset'), ('1320', 'مصروفات مدفوعة مقدماً', 'asset'),
-        ('1410', 'الأصول الثابتة', 'asset'), ('1420', 'مجمع الإهلاك', 'asset'),
-        ('2110', 'الموردون', 'liability'), ('2120', 'مصروفات مستحقة', 'liability'),
-        ('2130', 'ضريبة قيمة مضافة مخرجات', 'liability'), ('2140', 'إيرادات مؤجلة (عربون عملاء)', 'liability'),
-        ('2150', 'رواتب مستحقة', 'liability'), ('2210', 'قروض', 'liability'),
-        ('3110', 'رأس المال', 'equity'), ('3120', 'الأرباح المحتجزة', 'equity'),
-        ('4110', 'إيرادات المبيعات', 'income'), ('4120', 'إيرادات أخرى', 'income'),
-        ('5110', 'تكلفة البضاعة المباعة', 'expense'), ('5120', 'مصروفات الإهلاك', 'expense'),
-        ('5130', 'مصروفات تشغيلية', 'expense'), ('5210', 'رواتب وأجور', 'expense'),
-        ('5310', 'عمولات ومصروفات بيعية', 'expense'),
-    ]
-    for code, ar, atype in chart_accounts:
+    for code, ar, _en, atype in _DEFAULT_CHART_ACCOUNTS:
         cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, company_id))
         if not cursor.fetchone():
-            cursor.execute(f"INSERT INTO chart_of_accounts (code, name_ar, account_type, company_id) VALUES ({p},{p},{p},{p})",
-                           (code, ar, atype, company_id))
+            cursor.execute(f"INSERT INTO chart_of_accounts (code, name_ar, name_en, account_type, company_id) VALUES ({p},{p},{p},{p},{p})",
+                           (code, ar, _en, atype, company_id))
     cost_accounts = [
         ('1000', 'المواد المباشرة', 'Direct Materials', 'direct_material'),
         ('2000', 'العمل المباشر', 'Direct Labor', 'direct_labor'),
@@ -1743,32 +1813,7 @@ def init_tourism_db(cursor, db_type, conn):
     conn.commit()
 
     # Seed chart of accounts (for GL / journals / financial statements)
-    chart_accounts = [
-        ('1110', 'النقدية بالخزينة', 'Cash on Hand', 'asset'),
-        ('1120', 'البنك', 'Bank', 'asset'),
-        ('1130', 'ضريبة قيمة مضافة مدخلات', 'Input VAT', 'asset'),
-        ('1210', 'العملاء', 'Receivables', 'asset'),
-        ('1310', 'المخزون', 'Inventory', 'asset'),
-        ('1320', 'مصروفات مدفوعة مقدماً', 'Prepaid Expenses', 'asset'),
-        ('1410', 'الأصول الثابتة', 'Fixed Assets', 'asset'),
-        ('1420', 'مجمع الإهلاك', 'Accumulated Depreciation', 'asset'),
-        ('2110', 'الموردون', 'Suppliers', 'liability'),
-        ('2120', 'مصروفات مستحقة', 'Accrued Expenses', 'liability'),
-        ('2130', 'ضريبة قيمة مضافة مخرجات', 'Output VAT', 'liability'),
-        ('2210', 'قروض', 'Loans', 'liability'),
-        ('2140', 'إيرادات مؤجلة (عربون عملاء)', 'Deferred Revenue', 'liability'),
-        ('2150', 'رواتب مستحقة', 'Accrued Salaries', 'liability'),
-        ('3110', 'رأس المال', 'Capital', 'equity'),
-        ('3120', 'الأرباح المحتجزة', 'Retained Earnings', 'equity'),
-        ('4110', 'إيرادات المبيعات', 'Sales Revenue', 'income'),
-        ('4120', 'إيرادات أخرى', 'Other Income', 'income'),
-        ('5110', 'تكلفة البضاعة المباعة', 'COGS', 'expense'),
-        ('5120', 'مصروفات الإهلاك', 'Depreciation Expense', 'expense'),
-        ('5130', 'مصروفات تشغيلية', 'Operating Expenses', 'expense'),
-        ('5210', 'رواتب وأجور', 'Salaries & Wages', 'expense'),
-        ('5310', 'عمولات ومصروفات بيعية', 'Selling Expenses', 'expense'),
-    ]
-    for code, ar, en, atype in chart_accounts:
+    for code, ar, en, atype in _DEFAULT_CHART_ACCOUNTS:
         cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, company_id))
         if not cursor.fetchone():
             cursor.execute(f"INSERT INTO chart_of_accounts (code, name_ar, name_en, account_type, company_id) VALUES ({p},{p},{p},{p},{p})",
@@ -2946,7 +2991,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.59'
+        'version': '3.4.60'
     })
 
 # ============================================================
@@ -5877,16 +5922,57 @@ def get_accounts(current_user):
 @require_roles('admin', 'cost_controller', 'general_manager')
 def add_account(current_user):
     data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'message': 'الطلب غير صالح.'}), 400
+    # ---- Standard chart validation (no invalid account can be created) ----
+    code = str(data.get('code') or '').strip()
+    name_ar = str(data.get('name_ar') or '').strip()
+    name_en = str(data.get('name_en') or '').strip()
+    atype = str(data.get('account_type') or '').strip().lower()
+    if not re.fullmatch(r'\d{4}', code):
+        return jsonify({'success': False, 'message': 'كود الحساب يجب أن يكون 4 أرقام (مثال: 5131).'}), 400
+    if not name_ar or len(name_ar) > 200:
+        return jsonify({'success': False, 'message': 'اسم الحساب بالعربية إلزامي (حتى 200 حرف).'}), 400
+    if atype not in _ACCOUNT_TYPE_BY_PREFIX.values():
+        return jsonify({'success': False, 'message': 'نوع الحساب غير صالح. الأنواع المسموحة: asset, liability, equity, income, expense.'}), 400
+    expected_type = _ACCOUNT_TYPE_BY_PREFIX.get(code[0])
+    if expected_type != atype:
+        return jsonify({'success': False,
+                        'message': f'تعارض تصنيف: الكود {code} يبدأ بـ {code[0]} ({expected_type}) ولا يطابق النوع {atype}.'}), 400
+    parent_id = data.get('parent_id') or None
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
+        cursor.execute(f"SELECT id FROM chart_of_accounts WHERE code = {p} AND company_id = {p} LIMIT 1", (code, current_user['company_id']))
+        if cursor.fetchone():
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': f'كود الحساب {code} مستخدم بالفعل في هذه الشركة.'}), 400
+        if parent_id not in (None, ''):
+            try:
+                parent_id = int(parent_id)
+            except (TypeError, ValueError):
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': 'الحساب الأب غير صحيح.'}), 400
+            if parent_id <= 0:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': 'الحساب الأب غير صحيح.'}), 400
+            cursor.execute(f"SELECT account_type FROM chart_of_accounts WHERE id = {p} AND company_id = {p} LIMIT 1", (parent_id, current_user['company_id']))
+            prow = dict_fetchone(cursor, db_type)
+            if not prow:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': 'الحساب الأب غير موجود في هذه الشركة.'}), 400
+            if (prow.get('account_type') or '').lower() != atype:
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': 'نوع الحساب الفرعي يجب أن يطابق نوع الحساب الأب.'}), 400
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,parent_id,company_id) VALUES ({p},{p},{p},{p},{p},{p}) RETURNING id",
-                           (data.get('code'), data.get('name_ar'), data.get('name_en',''), data.get('account_type','expense'), data.get('parent_id'), current_user['company_id']))
+                           (code, name_ar, name_en, atype, parent_id, current_user['company_id']))
             new_id = cursor.fetchone()['id']
         else:
             cursor.execute(f"INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,parent_id,company_id) VALUES ({p},{p},{p},{p},{p},{p})",
-                           (data.get('code'), data.get('name_ar'), data.get('name_en',''), data.get('account_type','expense'), data.get('parent_id'), current_user['company_id']))
+                           (code, name_ar, name_en, atype, parent_id, current_user['company_id']))
             new_id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'create', 'account', new_id, None,
+                     {'code': code, 'name_ar': name_ar, 'account_type': atype, 'parent_id': parent_id})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': new_id})
     except Exception as e:
@@ -9138,7 +9224,25 @@ def delete_asset(current_user, asset_id):
 @require_roles('admin', 'cost_controller', 'general_manager')
 def delete_account(current_user, account_id):
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"SELECT id,code,is_active FROM chart_of_accounts WHERE id = {p} AND company_id = {p} LIMIT 1", (account_id, current_user['company_id']))
+    acc = dict_fetchone(cursor, db_type)
+    if not acc:
+        cursor.close()
+        return jsonify({'success': False, 'message': 'الحساب غير موجود.'}), 404
+    active_val = acc.get('is_active')
+    if active_val in (0, False, '0', 'false', 'FALSE'):
+        cursor.close()
+        return jsonify({'success': True})  # already inactive: idempotent
+    # Standards guard: an account with posted journal lines (hence a balance
+    # history) can never be deactivated/deleted — history must stay intact.
+    cursor.execute(f"SELECT COUNT(*) AS c FROM journal_lines WHERE account_id = {p}", (account_id,))
+    _cnt = dict_fetchone(cursor, db_type) or {}
+    if int(_cnt.get('c') or 0) > 0:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False,
+                        'message': f'لا يمكن تعطيل الحساب {acc.get("code")} لأنه يحتوي على قيود مرحلة. التعطيل مسموح فقط للحسابات غير المستخدمة.'}), 400
     cursor.execute(f"UPDATE chart_of_accounts SET is_active = {'FALSE' if db_type=='postgres' else '0'} WHERE id = {p} AND company_id = {p}", (account_id, current_user['company_id']))
+    audit_insert(cursor, db_type, current_user, 'deactivate', 'account', account_id, {'code': acc.get('code')}, {'is_active': False})
     conn.commit(); cursor.close()
     return jsonify({'success': True})
 
