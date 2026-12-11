@@ -1,8 +1,11 @@
-"""Hotel / serviced-apartments unit (Phases 1-2): properties, room types, rooms,
+"""Hotel / serviced-apartments unit (Phases 1-4): properties, room types, rooms,
 rate plans & seasonal overrides, services, reservations, check-in/out,
 guest folios, night audit and daily KPIs; Phase 2 adds housekeeping tasks,
-room maintenance requests, tourism-fee reporting and the Shams guest export.
-All money movements post real
+room maintenance requests, tourism-fee reporting and the Shams guest export;
+Phase 3 adds F&B/laundry/room-service outlet orders posted to folios or
+corporate receivables plus consolidated company invoices with payments;
+Phase 4 adds a public direct-booking portal, external-reference online
+deposit recording and channel-reservation import. All money movements post real
 balanced journals (room revenue 4111, services 4112, other 4113, guest
 receivables 1150, corporate receivables 1160, output VAT 2130, tourism fee
 payable 2141, deposits 2140) so every figure traces document -> journal.
@@ -29,6 +32,47 @@ def _d(v):
     except Exception:
         return ZERO
     return r.quantize(CENT, rounding=ROUND_HALF_UP) if r.is_finite() else ZERO
+
+
+PORTAL_HTML = """<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حجز مباشر — الفنادق</title>
+<style>body{font-family:system-ui,Arial,sans-serif;background:#f3f4f6;margin:0;padding:20px}
+.card{max-width:560px;margin:auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px}
+input,select,button{width:100%;padding:10px;margin:6px 0;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}
+button{background:#1d4ed8;color:#fff;font-weight:700;border:0;cursor:pointer}
+h1{font-size:20px;text-align:center}.note{font-size:13px;color:#6b7280;text-align:center}
+#msg{white-space:pre-line;font-size:14px}</style></head>
+<body><div class="card">
+<h1>حجز مباشر</h1>
+<p class="note">يُنشأ الحجز كحجز مبدئي — سيتواصل معك الفندق للتأكيد.</p>
+<label>المنشأة</label><select id="prop"></select>
+<label>نوع الغرفة</label><select id="type"></select>
+<label>الاسم</label><input id="guest" placeholder="الاسم الكامل">
+<label>الجوال</label><input id="phone" placeholder="01xxxxxxxxx">
+<label>نوع الهوية</label><select id="idtype"><option value="">بدون</option><option>هوية وطنية</option><option>جواز سفر</option><option>إقامة</option></select>
+<label>رقم الهوية</label><input id="idnum">
+<label>تاريخ الوصول</label><input type="date" id="ci">
+<label>تاريخ المغادرة</label><input type="date" id="co">
+<label>عدد البالغين</label><input type="number" id="adults" value="1" min="1">
+<button id="go">إرسال الحجز</button>
+<div id="msg"></div>
+</div><script>
+const $=id=>document.getElementById(id);
+async function j(u,o){const r=await fetch(u,o);return r.json()}
+async function loadTypes(){const pid=$('prop').value;const d=await j('/api/hotels/public/room-types?property_id='+encodeURIComponent(pid));
+const t=$('type');t.innerHTML='';(d.room_types||[]).forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name_ar+' — '+x.standard_price;t.appendChild(o)})}
+(async()=>{const d=await j('/api/hotels/public/properties');const p=$('prop');(d.properties||[]).forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name_ar;p.appendChild(o)});
+const today=new Date().toISOString().slice(0,10);$('ci').value=today;const nx=new Date();nx.setDate(nx.getDate()+1);$('co').value=nx.toISOString().slice(0,10);
+p.onchange=loadTypes;await loadTypes();})();
+$('go').onclick=async()=>{const msg=$('msg');msg.textContent='جارٍ الإرسال...';
+try{const d=await j('/api/hotels/public/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+property_id:+$('prop').value,room_type_id:+$('type').value,guest_name:$('guest').value,guest_phone:$('phone').value,
+guest_id_type:$('idtype').value||null,guest_id_number:$('idnum').value||null,checkin_date:$('ci').value,checkout_date:$('co').value,
+adults:+$('adults').value||1})});
+if(d.success){msg.textContent='تم استلام الحجز '+d.reservation_number+'\\nسيتواصل معك الفندق للتأكيد خلال ساعات العمل.'}else{msg.textContent=d.message||'تعذر إرسال الحجز'}
+}catch(e){msg.textContent='تعذر الاتصال — حاول مرة أخرى'}};
+</script></body></html>"""
 
 
 def register_hotels(app, require_roles):
@@ -121,10 +165,48 @@ def register_hotels(app, require_roles):
                 status VARCHAR(20) DEFAULT 'open', reported_by VARCHAR(100), assigned_to VARCHAR(100),
                 resolution TEXT, reported_date DATE, completed_at TIMESTAMP,
                 company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_outlets (
+                id {pk}, property_id INTEGER REFERENCES hotel_properties(id), name_ar VARCHAR(200) NOT NULL,
+                outlet_type VARCHAR(30) DEFAULT 'restaurant', revenue_account_code VARCHAR(20) DEFAULT '4112',
+                is_active BOOLEAN DEFAULT TRUE, company_id INTEGER REFERENCES companies(id),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_outlet_orders (
+                id {pk}, order_number VARCHAR(100) NOT NULL, property_id INTEGER REFERENCES hotel_properties(id),
+                outlet_id INTEGER REFERENCES hotel_outlets(id), reservation_id INTEGER, folio_id INTEGER, customer_id INTEGER,
+                payer_type VARCHAR(20) DEFAULT 'individual', status VARCHAR(20) DEFAULT 'draft',
+                total_net {dec} DEFAULT 0, vat_amount {dec} DEFAULT 0, total_gross {dec} DEFAULT 0,
+                journal_id INTEGER, entry_date DATE, notes TEXT, created_by VARCHAR(100),
+                company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, posted_at TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_outlet_order_items (
+                id {pk}, order_id INTEGER REFERENCES hotel_outlet_orders(id), description TEXT,
+                quantity DECIMAL(18,6) DEFAULT 1, unit_price {dec} DEFAULT 0, amount {dec} DEFAULT 0,
+                vat_rate DECIMAL(6,2) DEFAULT 15, vat_amount {dec} DEFAULT 0, revenue_account_code VARCHAR(20) DEFAULT '4112',
+                company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_company_invoices (
+                id {pk}, invoice_number VARCHAR(100) NOT NULL, customer_id INTEGER, property_id INTEGER,
+                period_from DATE, period_to DATE, total_net {dec} DEFAULT 0, vat_amount {dec} DEFAULT 0,
+                total_gross {dec} DEFAULT 0, amount_paid {dec} DEFAULT 0, status VARCHAR(20) DEFAULT 'open',
+                notes TEXT, created_by VARCHAR(100), company_id INTEGER REFERENCES companies(id),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_company_invoice_lines (
+                id {pk}, invoice_id INTEGER REFERENCES hotel_company_invoices(id), source_type VARCHAR(40),
+                source_id INTEGER, description TEXT, amount_net {dec} DEFAULT 0, vat_amount {dec} DEFAULT 0,
+                amount_gross {dec} DEFAULT 0, company_id INTEGER REFERENCES companies(id),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_company_invoice_payments (
+                id {pk}, invoice_id INTEGER REFERENCES hotel_company_invoices(id), amount {dec} DEFAULT 0,
+                payment_method VARCHAR(30) DEFAULT 'cash', payment_date DATE, journal_id INTEGER,
+                company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
         ]
         for stmt in ddl:
             cursor.execute(stmt)
         conn.commit()
+        # Phase 4 migration: channel-import dedupe key (no-op error on existing DBs).
+        try:
+            cursor.execute("ALTER TABLE hotel_reservations ADD COLUMN external_ref VARCHAR(100)")
+            conn.commit()
+        except Exception:
+            conn.rollback()
         ready["done"] = True
 
     def ctx():
@@ -1780,5 +1862,639 @@ def register_hotels(app, require_roles):
             return m.jsonify({"success": True, "night_audits": rows})
         finally:
             conn.rollback(); cursor.close()
+
+    # ---------------------------------------------------------- Phase 3: outlets + company invoices
+    OUTLET_TYPES = ("restaurant", "laundry", "room_service", "minibar", "shop", "other")
+
+    def _revenue_account(value, fallback="4112"):
+        code = str(value or fallback or "4112").strip()[:20]
+        if not code.startswith("4"):
+            raise ValueError("حساب الإيراد يجب أن يكون من قسم الإيرادات (يبدأ بـ4).")
+        return code
+
+    def _default_plan(cursor, db_type, p, cid, property_id=None):
+        if property_id:
+            cursor.execute(f"SELECT * FROM hotel_rate_plans WHERE company_id={p} AND property_id={p} AND is_default ORDER BY id LIMIT 1", (cid, int(property_id)))
+            plan = one(cursor, db_type)
+            if plan:
+                return plan
+        cursor.execute(f"SELECT * FROM hotel_rate_plans WHERE company_id={p} AND is_default ORDER BY id LIMIT 1", (cid,))
+        return one(cursor, db_type)
+
+    def _new_doc_number(cursor, db_type, p, cid, table, column, prefix):
+        for _try in range(5):
+            cand = prefix + str(int(m.time.time() * 1000))[-8:] + "-" + uuid.uuid4().hex[:4].upper()
+            cursor.execute(f"SELECT id FROM {table} WHERE {column}={p} AND company_id={p} LIMIT 1", (cand, cid))
+            if not cursor.fetchone():
+                return cand
+        raise ValueError("تعذر تخصيص رقم مستند فريد، حاول مرة أخرى.")
+
+    @app.route("/api/hotels/outlets", methods=["GET", "POST"])
+    @require_roles(*READ_ROLES)
+    @route
+    def outlets_view(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            if m.request.method == "GET":
+                cursor.execute(f"SELECT * FROM hotel_outlets WHERE company_id={p} AND is_active ORDER BY id", (cid,))
+                return m.jsonify({"success": True, "outlets": allrows(cursor, db_type)})
+            if current_user.get("role") not in WRITE_ROLES and current_user.get("role") != "admin":
+                return m.jsonify({"success": False, "message": "صلاحية غير كافية."}), 403
+            data = body(); name = str(data.get("name_ar") or "").strip()
+            if not name:
+                raise ValueError("اسم المنفذ إلزامي.")
+            otype = str(data.get("outlet_type") or "restaurant").strip().lower()
+            if otype not in OUTLET_TYPES:
+                raise ValueError("نوع المنفذ غير صالح.")
+            prop = property_of(cursor, db_type, p, cid, data.get("property_id"))
+            new_id = _insert_row(cursor, db_type, p, "hotel_outlets",
+                                 ["property_id", "name_ar", "outlet_type", "revenue_account_code", "company_id"],
+                                 (prop["id"], name, otype, _revenue_account(data.get("revenue_account_code")), cid))
+            audit(cursor, db_type, current_user, "create", "hotel_outlet", new_id, {"name_ar": name, "outlet_type": otype})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            conn.rollback(); cursor.close()
+
+    def _outlet_order_row(cursor, db_type, p, cid, order_id):
+        cursor.execute(f"SELECT * FROM hotel_outlet_orders WHERE id={p} AND company_id={p} LIMIT 1", (order_id, cid))
+        return one(cursor, db_type)
+
+    @app.route("/api/hotels/outlet-orders", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def list_outlet_orders(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            conds = [f"o.company_id={p}"]; params = [cid]
+            status = (m.request.args.get("status") or "").strip()
+            if status:
+                conds.append(f"o.status={p}"); params.append(status)
+            folio_id = m.request.args.get("folio_id")
+            if folio_id:
+                conds.append(f"o.folio_id={p}"); params.append(int(folio_id))
+            cursor.execute(f"""SELECT o.*, ou.name_ar AS outlet_name FROM hotel_outlet_orders o
+                LEFT JOIN hotel_outlets ou ON ou.id=o.outlet_id
+                WHERE {' AND '.join(conds)} ORDER BY o.id DESC LIMIT 200""", tuple(params))
+            rows = allrows(cursor, db_type)
+            for row in rows:
+                cursor.execute(f"SELECT * FROM hotel_outlet_order_items WHERE order_id={p} AND company_id={p} ORDER BY id", (row["id"], cid))
+                row["items"] = allrows(cursor, db_type)
+            return m.jsonify({"success": True, "orders": rows})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/outlet-orders", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def create_outlet_order(current_user):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            outlet_id = data.get("outlet_id")
+            if not outlet_id:
+                raise ValueError("اختر منفذ البيع (مطعم/مغسلة/خدمة غرف...).")
+            cursor.execute(f"SELECT * FROM hotel_outlets WHERE id={p} AND company_id={p} LIMIT 1", (int(outlet_id), cid))
+            outlet = one(cursor, db_type)
+            if not outlet:
+                raise ValueError("المنفذ غير موجود.")
+            raw_items = data.get("items") or []
+            if not isinstance(raw_items, list) or not raw_items:
+                raise ValueError("أضف بندًا واحدًا على الأقل للطلب.")
+            folio = None; reservation_id = None; customer_id = None; payer_type = "individual"
+            if data.get("folio_id"):
+                cursor.execute(f"SELECT * FROM hotel_folios WHERE id={p} AND company_id={p} LIMIT 1", (int(data["folio_id"]), cid))
+                folio = one(cursor, db_type)
+                if not folio:
+                    raise ValueError("حساب النزيل غير موجود.")
+                if folio.get("status") != "open":
+                    raise ValueError("حساب النزيل مغلق.")
+                reservation_id = int(folio["reservation_id"])
+                customer_id = int(folio["customer_id"]) if folio.get("customer_id") else None
+                payer_type = "company" if folio.get("folio_type") == "company" else "individual"
+            elif data.get("reservation_id"):
+                cursor.execute(f"SELECT id FROM hotel_reservations WHERE id={p} AND company_id={p} LIMIT 1", (int(data["reservation_id"]), cid))
+                if not cursor.fetchone():
+                    raise ValueError("الحجز غير موجود.")
+                reservation_id = int(data["reservation_id"])
+                folio = _folio_for_reservation(cursor, db_type, p, cid, reservation_id)
+                if not folio or folio.get("status") != "open":
+                    raise ValueError("لا يوجد حساب نزيل مفتوح لهذا الحجز — سكّن النزيل أولًا أو حوّل الطلب لشركة.")
+                customer_id = int(folio["customer_id"]) if folio.get("customer_id") else None
+                payer_type = "company" if folio.get("folio_type") == "company" else "individual"
+            else:
+                if data.get("customer_id"):
+                    cursor.execute(f"SELECT id FROM customers WHERE id={p} AND company_id={p} LIMIT 1", (int(data["customer_id"]), cid))
+                    if not cursor.fetchone():
+                        raise ValueError("عميل الشركة غير موجود.")
+                    customer_id = int(data["customer_id"]); payer_type = "company"
+                else:
+                    raise ValueError("اربط الطلب بحساب نزيل مفتوح أو بعميل شركة.")
+            if data.get("customer_id") and not folio:
+                payer_type = "company"
+            lines = []
+            total_net = total_vat = ZERO
+            for it in raw_items:
+                if not isinstance(it, dict):
+                    raise ValueError("بند طلب غير صالح.")
+                desc = str(it.get("description") or "").strip()
+                if not desc:
+                    raise ValueError("وصف كل بند إلزامي.")
+                qty = m._positive_float(it.get("quantity") or 1, "الكمية")
+                unit = _d(it.get("unit_price"))
+                if unit < 0:
+                    raise ValueError("سعر البند لا يمكن أن يكون سالبًا.")
+                rate = _d(it.get("vat_rate") if it.get("vat_rate") is not None else vat_rate_of(cursor, db_type, cid))
+                if rate < 0 or rate > 100:
+                    raise ValueError("نسبة الضريبة غير صالحة.")
+                net = _d(Decimal(str(qty)) * unit)
+                vat = _d(net * rate / Decimal("100"))
+                lines.append({"description": desc, "quantity": float(qty), "unit_price": float(unit),
+                              "amount": float(net), "vat_rate": float(rate), "vat_amount": float(vat),
+                              "revenue_account_code": _revenue_account(it.get("revenue_account_code"), outlet.get("revenue_account_code"))})
+                total_net += net; total_vat += vat
+            entry_date = req_day(data.get("entry_date") or m._today_riyadh().isoformat(), "تاريخ الطلب")
+            order_number = _new_doc_number(cursor, db_type, p, cid, "hotel_outlet_orders", "order_number", "OUT-")
+            folio_id = int(folio["id"]) if folio else None
+            new_id = _insert_row(cursor, db_type, p, "hotel_outlet_orders",
+                                 ["order_number", "property_id", "outlet_id", "reservation_id", "folio_id", "customer_id",
+                                  "payer_type", "status", "total_net", "vat_amount", "total_gross", "entry_date", "notes", "created_by", "company_id"],
+                                 (order_number, int(outlet["property_id"]), int(outlet_id), reservation_id, folio_id,
+                                  customer_id, payer_type, "draft", float(total_net), float(total_vat),
+                                  float(total_net + total_vat), entry_date, data.get("notes") or None,
+                                  current_user.get("username"), cid))
+            for ln in lines:
+                _insert_row(cursor, db_type, p, "hotel_outlet_order_items",
+                            ["order_id", "description", "quantity", "unit_price", "amount", "vat_rate", "vat_amount", "revenue_account_code", "company_id"],
+                            (new_id, ln["description"], ln["quantity"], ln["unit_price"], ln["amount"],
+                             ln["vat_rate"], ln["vat_amount"], ln["revenue_account_code"], cid))
+            audit(cursor, db_type, current_user, "create", "hotel_outlet_order", new_id,
+                  {"order_number": order_number, "total_gross": float(total_net + total_vat), "folio_id": folio_id, "customer_id": customer_id})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id, "order_number": order_number, "status": "draft",
+                              "total_net": float(total_net), "vat_amount": float(total_vat),
+                              "total_gross": float(total_net + total_vat)})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    def _outlet_order_transition(current_user, order_id, action):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            order = _outlet_order_row(cursor, db_type, p, cid, order_id)
+            if not order:
+                return m.jsonify({"success": False, "message": "طلب المنفذ غير موجود."}), 404
+            cur = order.get("status") or "draft"
+            if action == "cancel":
+                if cur != "draft":
+                    raise ValueError("يُلغى فقط طلب مسودة لم يُرحَّل بعد.")
+                cursor.execute(f"UPDATE hotel_outlet_orders SET status='cancelled' WHERE id={p} AND company_id={p}", (order_id, cid))
+                audit(cursor, db_type, current_user, "cancel", "hotel_outlet_order", order_id, {"from_status": cur})
+                conn.commit()
+                return m.jsonify({"success": True, "id": order_id, "status": "cancelled"})
+            # post
+            if cur != "draft":
+                raise ValueError(f"لا يُرحَّل إلا طلب مسودة — الحالة الحالية: {cur}.")
+            entry_date = str(order.get("entry_date") or m._today_riyadh().isoformat())[:10]
+            _check_period(cursor, db_type, cid, entry_date)
+            cursor.execute(f"SELECT * FROM hotel_outlet_order_items WHERE order_id={p} AND company_id={p} ORDER BY id", (order_id, cid))
+            items = allrows(cursor, db_type)
+            if not items:
+                raise ValueError("طلب المنفذ بلا بنود.")
+            cursor.execute(f"SELECT * FROM hotel_outlets WHERE id={p} AND company_id={p} LIMIT 1", (int(order["outlet_id"]), cid))
+            outlet = one(cursor, db_type) or {}
+            folio = None; receivable = "1160"
+            if order.get("folio_id"):
+                cursor.execute(f"SELECT * FROM hotel_folios WHERE id={p} AND company_id={p} LIMIT 1", (int(order["folio_id"]), cid))
+                folio = one(cursor, db_type)
+                if not folio or folio.get("status") != "open":
+                    raise ValueError("حساب النزيل المرتبط مغلق أو غير موجود — لا يمكن ترحيل الطلب.")
+                receivable = folio.get("receivable_account_code") or "1150"
+            total_net = _d(order.get("total_net")); total_vat = _d(order.get("vat_amount")); gross = _d(order.get("total_gross"))
+            by_account = {}
+            for it in items:
+                by_account[it.get("revenue_account_code") or "4112"] = by_account.get(it.get("revenue_account_code") or "4112", ZERO) + _d(it.get("amount"))
+            lines = [{"account_code": receivable, "debit": float(gross), "credit": 0, "description": f"طلب {order.get('order_number')}"}]
+            for acct, amt in by_account.items():
+                lines.append({"account_code": acct, "debit": 0, "credit": float(_d(amt)), "description": f"طلب {order.get('order_number')}"})
+            if total_vat > 0:
+                lines.append({"account_code": "2130", "debit": 0, "credit": float(total_vat), "description": f"ضريبة {order.get('order_number')}"})
+            jid = m.post_journal(cursor, db_type, cid, current_user.get("username"), entry_date,
+                                 f"Outlet order {order.get('order_number')} ({outlet.get('name_ar') or ''})",
+                                 "hotel_outlet_order", order_id, lines)
+            if folio:
+                for it in items:
+                    cursor.execute(f"""INSERT INTO hotel_folio_items (folio_id,item_type,description,quantity,unit_price,amount,vat_rate,vat_amount,tourism_fee_amount,night_date,journal_id,company_id)
+                        VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})""",
+                        (folio["id"], "service", f"طلب {(outlet.get('name_ar') or 'منفذ')} {order.get('order_number')}: {it.get('description')}",
+                         float(it.get("quantity") or 1), float(it.get("unit_price") or 0), float(it.get("amount") or 0),
+                         float(it.get("vat_rate") or 0), float(it.get("vat_amount") or 0), 0, entry_date, jid, cid))
+            cursor.execute(f"UPDATE hotel_outlet_orders SET status='posted', journal_id={p}, posted_at=CURRENT_TIMESTAMP WHERE id={p} AND company_id={p}", (jid, order_id, cid))
+            audit(cursor, db_type, current_user, "post", "hotel_outlet_order", order_id,
+                  {"journal_id": jid, "total_gross": float(gross), "folio_id": order.get("folio_id"), "customer_id": order.get("customer_id")})
+            conn.commit()
+            resp = {"success": True, "id": order_id, "status": "posted", "journal_id": jid, "total_gross": float(gross)}
+            if folio:
+                resp["folio_balance"] = float(folio_balance(cursor, db_type, p, cid, folio["id"]))
+            return m.jsonify(resp)
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/outlet-orders/<int:order_id>/post", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def post_outlet_order(current_user, order_id):
+        return _outlet_order_transition(current_user, order_id, "post")
+
+    @app.route("/api/hotels/outlet-orders/<int:order_id>/cancel", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def cancel_outlet_order(current_user, order_id):
+        return _outlet_order_transition(current_user, order_id, "cancel")
+
+    def _company_invoice_row(cursor, db_type, p, cid, invoice_id):
+        cursor.execute(f"SELECT * FROM hotel_company_invoices WHERE id={p} AND company_id={p} LIMIT 1", (invoice_id, cid))
+        return one(cursor, db_type)
+
+    @app.route("/api/hotels/company-invoices", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def list_company_invoices(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            cursor.execute(f"""SELECT i.*, cu.name_ar AS customer_name FROM hotel_company_invoices i
+                LEFT JOIN customers cu ON cu.id=i.customer_id
+                WHERE i.company_id={p} ORDER BY i.id DESC LIMIT 200""", (cid,))
+            rows = allrows(cursor, db_type)
+            for row in rows:
+                row["outstanding"] = float(_d(row.get("total_gross")) - _d(row.get("amount_paid")))
+            return m.jsonify({"success": True, "invoices": rows})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/company-invoices/<int:invoice_id>", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def get_company_invoice(current_user, invoice_id):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            inv = _company_invoice_row(cursor, db_type, p, cid, invoice_id)
+            if not inv:
+                return m.jsonify({"success": False, "message": "فاتورة الشركة غير موجودة."}), 404
+            cursor.execute(f"SELECT * FROM hotel_company_invoice_lines WHERE invoice_id={p} AND company_id={p} ORDER BY id", (invoice_id, cid))
+            inv["lines"] = allrows(cursor, db_type)
+            cursor.execute(f"SELECT * FROM hotel_company_invoice_payments WHERE invoice_id={p} AND company_id={p} ORDER BY id", (invoice_id, cid))
+            inv["payments"] = allrows(cursor, db_type)
+            inv["outstanding"] = float(_d(inv.get("total_gross")) - _d(inv.get("amount_paid")))
+            return m.jsonify({"success": True, "invoice": inv})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/company-invoices/generate", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def generate_company_invoice(current_user):
+        """Consolidate uninvoiced corporate AR (outlet orders posted straight
+        to 1160 + folio balances transferred to company) into one invoice.
+        Sources already sit in GL 1160, so no duplicate journal is posted."""
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            customer_id = data.get("customer_id")
+            if not customer_id:
+                raise ValueError("اختر عميل الشركة.")
+            cursor.execute(f"SELECT id, name_ar FROM customers WHERE id={p} AND company_id={p} LIMIT 1", (int(customer_id), cid))
+            cust = one(cursor, db_type)
+            if not cust:
+                raise ValueError("عميل الشركة غير موجود.")
+            today = m._today_riyadh()
+            frm = req_day(data.get("from") or today.replace(day=1).isoformat(), "تاريخ بداية الفترة")
+            to = req_day(data.get("to") or today.isoformat(), "تاريخ نهاية الفترة")
+            if to < frm:
+                raise ValueError("تاريخ نهاية الفترة قبل بدايتها.")
+            property_id = int(data["property_id"]) if data.get("property_id") else None
+            sources = []
+            conds = [f"o.company_id={p}", "o.status='posted'", "o.payer_type='company'", f"o.customer_id={p}",
+                     f"o.entry_date >= {p}", f"o.entry_date <= {p}",
+                     f"NOT EXISTS (SELECT 1 FROM hotel_company_invoice_lines l WHERE l.company_id={p} AND l.source_type='outlet_order' AND l.source_id=o.id)"]
+            params = [cid, int(customer_id), frm, to, cid]
+            if property_id:
+                conds.append(f"o.property_id={p}"); params.append(property_id)
+            cursor.execute(f"""SELECT o.*, ou.name_ar AS outlet_name FROM hotel_outlet_orders o
+                LEFT JOIN hotel_outlets ou ON ou.id=o.outlet_id
+                WHERE {' AND '.join(conds)} ORDER BY o.entry_date, o.id""", tuple(params))
+            for o in allrows(cursor, db_type):
+                sources.append({"source_type": "outlet_order", "source_id": int(o["id"]),
+                                "description": f"طلب منفذ {o.get('outlet_name') or ''} {o.get('order_number')}".strip(),
+                                "amount_net": _d(o.get("total_net")), "vat_amount": _d(o.get("vat_amount")),
+                                "amount_gross": _d(o.get("total_gross"))})
+            conds2 = [f"fi.company_id={p}", "fi.item_type='transfer'", f"fo.customer_id={p}",
+                      f"je.entry_date >= {p}", f"je.entry_date <= {p}",
+                      f"NOT EXISTS (SELECT 1 FROM hotel_company_invoice_lines l WHERE l.company_id={p} AND l.source_type='folio_transfer' AND l.source_id=fi.id)"]
+            params2 = [cid, int(customer_id), frm, to, cid]
+            if property_id:
+                conds2.append(f"r.property_id={p}"); params2.append(property_id)
+            cursor.execute(f"""SELECT fi.id, fi.amount, r.reservation_number FROM hotel_folio_items fi
+                JOIN hotel_folios fo ON fo.id=fi.folio_id
+                JOIN hotel_reservations r ON r.id=fo.reservation_id
+                JOIN journal_entries je ON je.id=fi.journal_id
+                WHERE {' AND '.join(conds2)} ORDER BY fi.id""", tuple(params2))
+            for fi in allrows(cursor, db_type):
+                gross = _d(-_d(fi.get("amount")))
+                if gross <= 0:
+                    continue
+                sources.append({"source_type": "folio_transfer", "source_id": int(fi["id"]),
+                                "description": f"رصيد حجز {fi.get('reservation_number') or ''} محوّل لذمة الشركة (شامل الضريبة)",
+                                "amount_net": gross, "vat_amount": ZERO, "amount_gross": gross})
+            if not sources:
+                raise ValueError("لا توجد مبالغ شركات غير مفوترة لهذا العميل في الفترة المحددة.")
+            total_net = sum((s["amount_net"] for s in sources), ZERO)
+            total_vat = sum((s["vat_amount"] for s in sources), ZERO)
+            total_gross = sum((s["amount_gross"] for s in sources), ZERO)
+            inv_number = _new_doc_number(cursor, db_type, p, cid, "hotel_company_invoices", "invoice_number", "CINV-")
+            new_id = _insert_row(cursor, db_type, p, "hotel_company_invoices",
+                                 ["invoice_number", "customer_id", "property_id", "period_from", "period_to",
+                                  "total_net", "vat_amount", "total_gross", "amount_paid", "status", "created_by", "company_id"],
+                                 (inv_number, int(customer_id), property_id, frm, to, float(_d(total_net)),
+                                  float(_d(total_vat)), float(_d(total_gross)), 0.0, "open",
+                                  current_user.get("username"), cid))
+            for s in sources:
+                _insert_row(cursor, db_type, p, "hotel_company_invoice_lines",
+                            ["invoice_id", "source_type", "source_id", "description", "amount_net", "vat_amount", "amount_gross", "company_id"],
+                            (new_id, s["source_type"], s["source_id"], s["description"],
+                             float(s["amount_net"]), float(s["vat_amount"]), float(s["amount_gross"]), cid))
+            audit(cursor, db_type, current_user, "generate", "hotel_company_invoice", new_id,
+                  {"invoice_number": inv_number, "customer_id": int(customer_id), "lines": len(sources),
+                   "total_gross": float(_d(total_gross)), "from": frm, "to": to})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id, "invoice_number": inv_number, "status": "open",
+                              "lines_count": len(sources), "total_net": float(_d(total_net)),
+                              "vat_amount": float(_d(total_vat)), "total_gross": float(_d(total_gross))})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/company-invoices/<int:invoice_id>/payments", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def pay_company_invoice(current_user, invoice_id):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            amount = m._positive_float(data.get("amount"), "مبلغ الدفع")
+            inv = _company_invoice_row(cursor, db_type, p, cid, invoice_id)
+            if not inv:
+                return m.jsonify({"success": False, "message": "فاتورة الشركة غير موجودة."}), 404
+            if inv.get("status") == "cancelled":
+                raise ValueError("فاتورة ملغاة لا تُسدد.")
+            outstanding = _d(inv.get("total_gross")) - _d(inv.get("amount_paid"))
+            if _d(amount) > outstanding + Decimal("0.005"):
+                raise ValueError(f"المبلغ يتجاوز المستحق على الفاتورة. المستحق {float(outstanding):.2f}.")
+            day = req_day(data.get("payment_date") or m._today_riyadh().isoformat(), "تاريخ الدفع")
+            _check_period(cursor, db_type, cid, day)
+            method = str(data.get("payment_method") or "cash").strip().lower() or "cash"
+            cash_code = "1120" if method in ("bank", "card", "mada", "online", "بنك", "بطاقة", "شبكة") else "1110"
+            jid = m.post_journal(cursor, db_type, cid, current_user.get("username"), day,
+                                 f"Company invoice payment {inv.get('invoice_number')}", "hotel_company_invoice_payment", invoice_id,
+                                 [{"account_code": cash_code, "debit": float(_d(amount)), "credit": 0, "description": "Company invoice payment"},
+                                  {"account_code": "1160", "debit": 0, "credit": float(_d(amount)), "description": "Company invoice payment"}])
+            _insert_row(cursor, db_type, p, "hotel_company_invoice_payments",
+                        ["invoice_id", "amount", "payment_method", "payment_date", "journal_id", "company_id"],
+                        (invoice_id, float(_d(amount)), method, day, jid, cid))
+            new_paid = _d(inv.get("amount_paid")) + _d(amount)
+            new_status = "paid" if new_paid >= _d(inv.get("total_gross")) - Decimal("0.005") else "partial"
+            cursor.execute(f"UPDATE hotel_company_invoices SET amount_paid={p}, status={p} WHERE id={p} AND company_id={p}",
+                           (float(new_paid), new_status, invoice_id, cid))
+            audit(cursor, db_type, current_user, "payment", "hotel_company_invoice", invoice_id,
+                  {"amount": float(_d(amount)), "journal_id": jid, "amount_paid": float(new_paid), "status": new_status})
+            conn.commit()
+            return m.jsonify({"success": True, "id": invoice_id, "status": new_status,
+                              "amount_paid": float(new_paid),
+                              "outstanding": float(_d(inv.get("total_gross")) - new_paid), "journal_id": jid})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    # ---------------------------------------------------------- Phase 4: portal / online pay / channel import
+    @app.route("/hotels-portal", methods=["GET"])
+    def hotel_portal_page():
+        return app.response_class(PORTAL_HTML, content_type="text/html; charset=utf-8")
+
+    @app.route("/api/hotels/public/properties", methods=["GET"])
+    def public_properties():
+        conn, db_type, cursor, p = ctx()
+        try:
+            cursor.execute("SELECT id, name_ar, checkin_time, checkout_time FROM hotel_properties WHERE is_active ORDER BY id")
+            return m.jsonify({"success": True, "properties": allrows(cursor, db_type)})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/public/room-types", methods=["GET"])
+    def public_room_types():
+        conn, db_type, cursor, p = ctx()
+        try:
+            pid = m.request.args.get("property_id")
+            if pid:
+                cursor.execute(f"SELECT id, property_id, name_ar, capacity, standard_price, extra_person_price FROM hotel_room_types WHERE is_active AND property_id={p} ORDER BY id", (int(pid),))
+            else:
+                cursor.execute("SELECT id, property_id, name_ar, capacity, standard_price, extra_person_price FROM hotel_room_types WHERE is_active ORDER BY id")
+            return m.jsonify({"success": True, "room_types": allrows(cursor, db_type)})
+        finally:
+            conn.rollback(); cursor.close()
+
+    _RES_COLS = ("reservation_number,property_id,guest_name,guest_phone,guest_id_type,guest_id_number,payer_type,customer_id,"
+                 "room_type_id,room_id,rate_plan_id,source,source_name,checkin_date,checkout_date,nights,adults,children,"
+                 "nightly_price,vat_rate,total_net,vat_amount,tourism_fee_amount,deposit_amount,deposit_paid,deposit_applied,"
+                 "commission_percent,status,notes,created_by,company_id,external_ref")
+
+    def _insert_reservation(cursor, db_type, p, cid, values):
+        cols = _RES_COLS.split(",")
+        assert len(cols) == len(values), (len(cols), len(values))
+        return _insert_row(cursor, db_type, p, "hotel_reservations", cols, values)
+
+    @app.route("/api/hotels/public/bookings", methods=["POST"])
+    def public_booking():
+        conn, db_type, cursor, p = ctx()
+        try:
+            data = m.request.get_json(silent=True) or {}
+            if not isinstance(data, dict):
+                raise ValueError("الطلب غير صالح.")
+            prop_id = data.get("property_id")
+            if not prop_id:
+                raise ValueError("اختر المنشأة.")
+            cursor.execute(f"SELECT * FROM hotel_properties WHERE id={p} AND is_active LIMIT 1", (int(prop_id),))
+            prop = one(cursor, db_type)
+            if not prop:
+                raise ValueError("المنشأة غير موجودة أو غير متاحة للحجز المباشر.")
+            cid = int(prop["company_id"])
+            type_id = data.get("room_type_id")
+            if not type_id:
+                raise ValueError("اختر نوع الغرفة.")
+            cursor.execute(f"SELECT * FROM hotel_room_types WHERE id={p} AND company_id={p} AND is_active LIMIT 1", (int(type_id), cid))
+            rtype = one(cursor, db_type)
+            if not rtype:
+                raise ValueError("نوع الغرفة غير موجود.")
+            if rtype.get("property_id") and int(rtype["property_id"]) != int(prop_id):
+                raise ValueError("نوع الغرفة لا ينتمي لهذه المنشأة.")
+            guest = str(data.get("guest_name") or "").strip()
+            if not guest:
+                raise ValueError("اسم النزيل إلزامي.")
+            ci = req_day(data.get("checkin_date"), "تاريخ الوصول")
+            co = req_day(data.get("checkout_date"), "تاريخ المغادرة")
+            if co <= ci:
+                raise ValueError("تاريخ المغادرة يجب أن يكون بعد الوصول.")
+            plan = _default_plan(cursor, db_type, p, cid, int(prop_id))
+            adults = int(data.get("adults") or 1); children = int(data.get("children") or 0)
+            q = quote(cursor, db_type, p, cid, prop, rtype, plan, ci, co, adults)
+            res_number = _new_doc_number(cursor, db_type, p, cid, "hotel_reservations", "reservation_number", "RES-")
+            values = (res_number, int(prop_id), guest, data.get("guest_phone") or None,
+                      data.get("guest_id_type") or None, data.get("guest_id_number") or None, "individual", None,
+                      int(type_id), None, int(plan["id"]) if plan else None, "portal", "Direct Booking Portal",
+                      ci, co, len(q["nights"]), adults, children, float(q["nightly_first"]), float(q["vat_rate"]),
+                      float(q["total_net"]), float(q["vat_amount"]), float(q["tourism_fee"]), 0.0, 0.0, 0.0,
+                      0.0, "tentative", data.get("notes") or None, "portal", cid, None)
+            new_id = _insert_reservation(cursor, db_type, p, cid, values)
+            audit(cursor, db_type, {"id": None, "username": "portal", "company_id": cid}, "create", "hotel_reservation", new_id,
+                  {"reservation_number": res_number, "source": "portal", "status": "tentative"})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id, "reservation_number": res_number, "status": "tentative",
+                              "total_net": float(q["total_net"]), "vat_amount": float(q["vat_amount"]),
+                              "tourism_fee_amount": float(q["tourism_fee"])})
+        except ValueError as e:
+            conn.rollback()
+            return m.jsonify({"success": False, "message": str(e)}), 400
+        except Exception:
+            conn.rollback()
+            return m.jsonify({"success": False, "message": m._safe_user_error(Exception("portal booking failed"), "تعذر إرسال الحجز الآن — حاول مرة أخرى.")}), 400
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/reservations/<int:reservation_id>/online-pay", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def reservation_online_pay(current_user, reservation_id):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            res = _reservation_row(cursor, db_type, p, cid, reservation_id)
+            if not res:
+                return m.jsonify({"success": False, "message": "الحجز غير موجود."}), 404
+            if res.get("status") in ("cancelled", "checked_out", "no_show"):
+                raise ValueError("لا يمكن تسجيل دفعة إلكترونية على حجز منتهٍ.")
+            amount = m._positive_float(data.get("amount"), "مبلغ الدفع")
+            reference = str(data.get("reference") or "").strip()
+            if not reference:
+                raise ValueError("المرجع الخارجي للدفع الإلكتروني إلزامي (رقم عملية بوابة الدفع).")
+            day = req_day(data.get("payment_date") or m._today_riyadh().isoformat(), "تاريخ الدفع")
+            _check_period(cursor, db_type, cid, day)
+            jid = _deposit_journal(cursor, db_type, current_user, res, amount,
+                                   data.get("payment_method") or "online", day,
+                                   f"دفع إلكتروني {res.get('reservation_number')} مرجع {reference}")
+            new_paid = _d(res.get("deposit_paid")) + _d(amount)
+            cursor.execute(f"UPDATE hotel_reservations SET deposit_paid={p} WHERE id={p} AND company_id={p}", (float(new_paid), reservation_id, cid))
+            audit(cursor, db_type, current_user, "online_payment", "hotel_reservation", reservation_id,
+                  {"amount": float(_d(amount)), "reference": reference, "journal_id": jid, "deposit_paid": float(new_paid)})
+            conn.commit()
+            return m.jsonify({"success": True, "id": reservation_id, "reference": reference,
+                              "deposit_paid": float(new_paid), "journal_id": jid})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/channel-import", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def channel_import(current_user):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            rows_in = data.get("rows")
+            if not isinstance(rows_in, list) or not rows_in:
+                raise ValueError("صفوف الاستيراد فارغة — أرسل مصفوفة rows غير فارغة.")
+            source_name = str(data.get("source_name") or data.get("channel") or "Channel Import")[:100]
+            created = []; skipped = []; errors = []
+            for idx, row in enumerate(rows_in):
+                try:
+                    if not isinstance(row, dict):
+                        raise ValueError("الصف يجب أن يكون كائنًا.")
+                    ext = str(row.get("external_ref") or "").strip()[:100] or None
+                    if ext:
+                        cursor.execute(f"SELECT id FROM hotel_reservations WHERE company_id={p} AND source_name={p} AND external_ref={p} LIMIT 1",
+                                       (cid, source_name, ext))
+                        if cursor.fetchone():
+                            skipped.append({"row": idx, "external_ref": ext}); continue
+                    prop = property_of(cursor, db_type, p, cid, row.get("property_id") or data.get("property_id"))
+                    rtype = None
+                    if row.get("room_type_id"):
+                        cursor.execute(f"SELECT * FROM hotel_room_types WHERE id={p} AND company_id={p} LIMIT 1", (int(row["room_type_id"]), cid))
+                        rtype = one(cursor, db_type)
+                    elif row.get("room_type_name"):
+                        cursor.execute(f"SELECT * FROM hotel_room_types WHERE company_id={p} AND name_ar={p} ORDER BY id LIMIT 1", (cid, str(row["room_type_name"]).strip()))
+                        rtype = one(cursor, db_type)
+                    if not rtype:
+                        raise ValueError("نوع الغرفة غير موجود (أرسل room_type_id أو room_type_name مطابق).")
+                    ci = req_day(row.get("checkin_date"), "تاريخ الوصول")
+                    co = req_day(row.get("checkout_date"), "تاريخ المغادرة")
+                    if co <= ci:
+                        raise ValueError("تاريخ المغادرة يجب أن يكون بعد الوصول.")
+                    guest = str(row.get("guest_name") or "").strip()
+                    if not guest:
+                        raise ValueError("اسم النزيل إلزامي في كل صف.")
+                    adults = int(row.get("adults") or 1); children = int(row.get("children") or 0)
+                    plan = None
+                    if row.get("rate_plan_id"):
+                        cursor.execute(f"SELECT * FROM hotel_rate_plans WHERE id={p} AND company_id={p} LIMIT 1", (int(row["rate_plan_id"]), cid))
+                        plan = one(cursor, db_type)
+                        if not plan:
+                            raise ValueError("خطة السعر غير موجودة.")
+                    else:
+                        plan = _default_plan(cursor, db_type, p, cid, int(prop["id"]))
+                    room_id = None
+                    if row.get("room_number"):
+                        cursor.execute(f"SELECT id FROM hotel_rooms WHERE company_id={p} AND property_id={p} AND room_number={p} LIMIT 1",
+                                       (cid, int(prop["id"]), str(row["room_number"]).strip()))
+                        rrow = cursor.fetchone()
+                        if not rrow:
+                            raise ValueError("الغرفة المذكورة بالرقم غير موجودة في المنشأة.")
+                        room_id = int(rrow["id"] if isinstance(rrow, dict) else rrow[0])
+                    status_in = str(row.get("status") or "tentative").strip().lower()
+                    if status_in not in ("tentative", "confirmed", "waitlist"):
+                        raise ValueError("حالة الحجز المستورد غير صالحة (tentative/confirmed/waitlist).")
+                    if status_in == "confirmed":
+                        if room_id and overlaps(cursor, db_type, p, cid, ci, co, room_id=room_id):
+                            raise ValueError("تعارض حجز: الغرفة محجوزة في الفترة المطلوبة.")
+                        if not room_id and type_available(cursor, db_type, p, cid, int(rtype["id"]), ci, co) <= 0:
+                            raise ValueError("لا توجد غرف متاحة من هذا النوع في الفترة المطلوبة.")
+                    q = quote(cursor, db_type, p, cid, prop, rtype, plan, ci, co, adults)
+                    res_number = _new_doc_number(cursor, db_type, p, cid, "hotel_reservations", "reservation_number", "RES-")
+                    values = (res_number, int(prop["id"]), guest, row.get("guest_phone") or None,
+                              row.get("guest_id_type") or None, row.get("guest_id_number") or None,
+                              "company" if str(row.get("payer_type") or "").lower() == "company" else "individual",
+                              int(row["customer_id"]) if row.get("customer_id") else None,
+                              int(rtype["id"]), room_id, int(plan["id"]) if plan else None, "channel", source_name,
+                              ci, co, len(q["nights"]), adults, children, float(q["nightly_first"]), float(q["vat_rate"]),
+                              float(q["total_net"]), float(q["vat_amount"]), float(q["tourism_fee"]), 0.0, 0.0, 0.0,
+                              float(row.get("commission_percent") or 0), status_in, row.get("notes") or None,
+                              current_user.get("username"), cid, ext)
+                    new_id = _insert_reservation(cursor, db_type, p, cid, values)
+                    created.append({"id": new_id, "reservation_number": res_number, "external_ref": ext, "row": idx})
+                except ValueError as e:
+                    errors.append({"row": idx, "message": str(e)})
+                except Exception as e:
+                    errors.append({"row": idx, "message": m._safe_user_error(e)})
+            if created:
+                audit(cursor, db_type, current_user, "channel_import", "hotel_reservation", created[0]["id"],
+                      {"source_name": source_name, "created": len(created), "skipped": len(skipped), "errors": len(errors)})
+            conn.commit()
+            return m.jsonify({"success": True, "created_count": len(created), "skipped_count": len(skipped),
+                              "error_count": len(errors), "created": created,
+                              "skipped_duplicates": skipped, "errors": errors})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
 
     return app

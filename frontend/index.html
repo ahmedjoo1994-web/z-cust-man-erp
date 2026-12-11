@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.65 -->
+    <!-- Z Cust Man ERP v3.4.66 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v51';
+      var SW_VERSION = 'v52';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.65</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.66</span></p>
         </div>
     </div>
 
@@ -1071,6 +1071,52 @@
                             <label class="flex items-center gap-2 text-sm mb-2"><input type="checkbox" id="maint-oos"> إخراج الغرفة من الخدمة حتى الإصلاح</label>
                             <button type="button" onclick="hotelMaintCreate()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium mb-3">+ بلاغ صيانة</button>
                             <div class="table-responsive max-h-72 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الغرفة</th><th class="px-3 py-2 text-xs">العطل</th><th class="px-3 py-2 text-xs">الأولوية</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">الفني</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="hotel-maint-body"></tbody></table></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900">منافذ البيع وفواتير الشركات (مرحلة 3) — قنوات وحجز مباشر (مرحلة 4)</h3>
+                        <button type="button" onclick="window.open('/hotels-portal','_blank')" class="bg-brand-600 hover:bg-brand-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium">فتح بوابة الحجز المباشر</button>
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                            <div class="grid grid-cols-3 gap-2 mb-2">
+                                <input id="outlet-name" placeholder="اسم المنفذ الجديد" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                <select id="outlet-type" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                    <option value="restaurant">مطعم</option><option value="laundry">مغسلة</option><option value="room_service">خدمة غرف</option><option value="minibar">ميني بار</option><option value="shop">متجر</option><option value="other">أخرى</option>
+                                </select>
+                                <button type="button" onclick="hotelOutletCreate()" class="bg-gray-700 text-white px-3 py-2 rounded-lg">+ منفذ</button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 mb-2">
+                                <select id="outlet-select" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                                <select id="outlet-customer" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            </div>
+                            <p class="text-xs text-gray-500 mb-2">الطلب يُرحَّل على حساب النزيل المفتوح المختار في قسم Folio أعلاه، أو مباشرة على ذمة شركة (اختر العميل واترك حساب النزيل فارغًا).</p>
+                            <div class="grid grid-cols-4 gap-2 mb-2">
+                                <input id="ol-desc" placeholder="بيان البند" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2">
+                                <input id="ol-qty" type="number" step="0.01" min="0.01" value="1" placeholder="الكمية" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                <input id="ol-price" type="number" step="0.01" min="0" placeholder="السعر" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            </div>
+                            <div class="flex gap-2 mb-2">
+                                <button type="button" onclick="hotelOutletAddLine()" class="bg-gray-600 text-white px-3 py-2 rounded-lg">+ سطر</button>
+                                <button type="button" onclick="hotelOutletOrderCreate()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">إنشاء طلب منفذ</button>
+                            </div>
+                            <div id="outlet-lines" class="text-xs text-gray-700 leading-6 mb-2"></div>
+                            <div class="table-responsive max-h-72 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">رقم الطلب</th><th class="px-3 py-2 text-xs">المنفذ</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">الإجمالي</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="hotel-outlet-orders-body"></tbody></table></div>
+                        </div>
+                        <div>
+                            <div class="grid grid-cols-2 gap-2 mb-2">
+                                <select id="ci-customer" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                                <button type="button" onclick="hotelCiGenerate()" class="bg-teal-600 hover:bg-teal-700 text-white px-3 py-2 rounded-lg">توليد فاتورة شركة موحّدة (حسب فترة المؤشرات)</button>
+                            </div>
+                            <div class="table-responsive max-h-56 overflow-y-auto mb-4"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الفاتورة</th><th class="px-3 py-2 text-xs">العميل</th><th class="px-3 py-2 text-xs">الإجمالي</th><th class="px-3 py-2 text-xs">المدفوع</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراء</th></tr></thead><tbody id="hotel-ci-body"></tbody></table></div>
+                            <h4 class="font-bold text-gray-900 mb-2">استيراد حجوزات قناة بيع (JSON)</h4>
+                            <input id="channel-source" placeholder="اسم القناة (Booking / Expedia ...)" class="p-2 border border-gray-300 rounded-lg bg-white w-full mb-2">
+                            <textarea id="channel-json" rows="4" placeholder='[{"guest_name":"...","room_type_id":1,"checkin_date":"2026-04-01","checkout_date":"2026-04-03","adults":2,"external_ref":"BK-123"}]' class="p-2 border border-gray-300 rounded-lg bg-white w-full mb-2 font-mono text-xs"></textarea>
+                            <button type="button" onclick="hotelChannelImport()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium">استيراد الحجوزات</button>
+                            <div id="channel-result" class="text-xs text-gray-700 mt-2 leading-6"></div>
                         </div>
                     </div>
                 </div>
@@ -2033,7 +2079,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.65</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.66</span></p>
             </div>
         </footer>
 
@@ -5117,7 +5163,7 @@
                 const rf = document.getElementById('res-from'); const rt2 = document.getElementById('res-to');
                 if (rf && !rf.value) rf.value = _riyadhToday();
                 if (rt2 && !rt2.value) { const d = new Date(_riyadhToday() + 'T00:00:00'); d.setDate(d.getDate() + 1); rt2.value = d.toISOString().slice(0, 10); }
-                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport(); await loadHotelPhase2();
+                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport(); await loadHotelPhase2(); await loadHotelPhase34();
                 _hotelStatus('تم التحميل وجميع الحجوزات والحسابات محدثة.');
             } catch (e) { _hotelStatus(e.message || 'فشل تحميل بيانات الفنادق', true); }
         }
@@ -5314,6 +5360,141 @@
                 document.body.appendChild(a); a.click(); a.remove();
                 setTimeout(() => URL.revokeObjectURL(a.href), 4000);
             } catch (e) { _hotelStatus(e.message || 'فشل التنزيل', true); }
+        }
+
+        // ---- Hotels Phases 3-4: outlets / company invoices / channel import ----
+        let _outletLines = [];
+        function _hotelRenderOutletLines() {
+            const el = document.getElementById('outlet-lines');
+            if (el) el.textContent = _outletLines.map((l, i) => `${i + 1}) ${l.description} — ${l.quantity} × ${_statementMoney(l.unit_price)}`).join('  |  ');
+        }
+        function hotelOutletAddLine() {
+            const desc = _val('ol-desc').trim(); const qty = parseFloat(_val('ol-qty') || 0); const price = parseFloat(_val('ol-price') || 0);
+            if (!desc || !(qty > 0) || !(price >= 0)) { _hotelStatus('أدخل بيان البند والكمية والسعر أولًا.', true); return; }
+            _outletLines.push({ description: desc, quantity: qty, unit_price: price });
+            document.getElementById('ol-desc').value = ''; document.getElementById('ol-price').value = '';
+            _hotelRenderOutletLines();
+        }
+        async function hotelOutletCreate() {
+            const name = _val('outlet-name').trim();
+            if (!name) { _hotelStatus('اسم المنفذ إلزامي.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/outlets', { method: 'POST', body: JSON.stringify({
+                    property_id: _val('hotel-property') || null, name_ar: name, outlet_type: _val('outlet-type') || 'restaurant' }) });
+                if (res.success === false) throw new Error(res.message || 'فشل إنشاء المنفذ');
+                showToast('تم إنشاء المنفذ'); await loadHotelPhase34();
+            } catch (e) { _hotelStatus(e.message || 'فشل إنشاء المنفذ', true); }
+        }
+        async function hotelOutletOrderCreate() {
+            const outletId = _val('outlet-select');
+            if (!outletId) { _hotelStatus('اختر المنفذ أولًا.', true); return; }
+            if (!_outletLines.length) { _hotelStatus('أضف سطرًا واحدًا على الأقل للطلب.', true); return; }
+            const payload = { outlet_id: parseInt(outletId, 10), items: [..._outletLines], entry_date: _riyadhToday() };
+            const folioId = _val('hotel-folio-select'); const custId = _val('outlet-customer');
+            if (folioId) payload.folio_id = parseInt(folioId, 10);
+            else if (custId) payload.customer_id = parseInt(custId, 10);
+            else { _hotelStatus('اختر حساب نزيل مفتوح أو عميل شركة للطلب.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/outlet-orders', { method: 'POST', body: JSON.stringify(payload) });
+                if (res.success === false) throw new Error(res.message || 'فشل إنشاء الطلب');
+                _outletLines = []; _hotelRenderOutletLines();
+                showToast('تم إنشاء طلب المنفذ ' + (res.order_number || ''));
+                await loadHotelPhase34();
+            } catch (e) { _hotelStatus(e.message || 'فشل إنشاء الطلب', true); }
+        }
+        async function hotelOutletAction(action, order) {
+            try {
+                const res = await fetchAPI(`/hotels/outlet-orders/${order.id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+                if (res.success === false) throw new Error(res.message || 'فشل التنفيذ');
+                showToast(action === 'post' ? 'تم ترحيل الطلب على الحساب' : 'تم إلغاء الطلب');
+                await loadHotelPhase34(); await loadHotelFolios();
+            } catch (e) { _hotelStatus(e.message || 'فشل التنفيذ', true); }
+        }
+        async function hotelCiGenerate() {
+            const custId = _val('ci-customer');
+            if (!custId) { _hotelStatus('اختر عميل الشركة لتوليد الفاتورة الموحدة.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/company-invoices/generate', { method: 'POST', body: JSON.stringify({
+                    customer_id: parseInt(custId, 10), from: _val('hotel-rep-from') || _riyadhToday(), to: _val('hotel-rep-to') || _riyadhToday(),
+                    property_id: _val('hotel-property') || null }) });
+                if (res.success === false) throw new Error(res.message || 'فشل التوليد');
+                showToast(`تم توليد ${res.invoice_number} — ${res.lines_count} بند`);
+                await loadHotelPhase34();
+            } catch (e) { _hotelStatus(e.message || 'فشل توليد الفاتورة', true); }
+        }
+        async function hotelCiPay(inv) {
+            const amt = window.prompt('مبلغ الدفع لفاتورة ' + (inv.invoice_number || ''), '');
+            if (!amt) return;
+            const method = (window.prompt('طريقة الدفع (cash أو bank):', 'cash') || 'cash').trim() || 'cash';
+            try {
+                const res = await fetchAPI(`/hotels/company-invoices/${inv.id}/payments`, { method: 'POST', body: JSON.stringify({
+                    amount: parseFloat(amt), payment_method: method, payment_date: _riyadhToday() }) });
+                if (res.success === false) throw new Error(res.message || 'فشل تسجيل الدفعة');
+                showToast('تم تسجيل دفعة فاتورة الشركة');
+                await loadHotelPhase34();
+            } catch (e) { _hotelStatus(e.message || 'فشل تسجيل الدفعة', true); }
+        }
+        async function hotelChannelImport() {
+            let rows;
+            try { rows = JSON.parse(_val('channel-json') || '[]'); }
+            catch (e) { _hotelStatus('صيغة JSON غير صحيحة — تحقق من الفواصل والأقواس.', true); return; }
+            if (!Array.isArray(rows) || !rows.length) { _hotelStatus('الصق مصفوفة حجوزات JSON غير فارغة.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/channel-import', { method: 'POST', body: JSON.stringify({
+                    source_name: _val('channel-source') || 'Channel Import', rows }) });
+                if (res.success === false) throw new Error(res.message || 'فشل الاستيراد');
+                const box = document.getElementById('channel-result');
+                if (box) box.textContent = `تم إنشاء: ${res.created_count || 0} | مكرر وتجاوزناه: ${res.skipped_count || 0} | أخطاء: ${res.error_count || 0}` +
+                    ((res.errors || []).length ? '\n' + res.errors.map(x => `صف ${x.row}: ${x.message}`).join('\n') : '');
+                showToast('انتهى استيراد القناة');
+                await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل الاستيراد', true); }
+        }
+        async function loadHotelPhase34() {
+            try {
+                const [outlets, orders, invoices, customers] = await Promise.all([
+                    fetchAPI('/hotels/outlets'), fetchAPI('/hotels/outlet-orders'),
+                    fetchAPI('/hotels/company-invoices'), fetchAPI('/customers')]);
+                _hotelFillSelect('outlet-select', outlets.outlets || [], o => `${o.name_ar} (${o.outlet_type})`, 'اختر المنفذ');
+                _hotelFillSelect('outlet-customer', customers.customers || [], cu => cu.name_ar, 'عميل شركة (بدون حساب نزيل)');
+                _hotelFillSelect('ci-customer', customers.customers || [], cu => cu.name_ar, 'عميل الشركة');
+                const ob = document.getElementById('hotel-outlet-orders-body');
+                if (ob) {
+                    ob.replaceChildren(); const list = orders.orders || [];
+                    if (!list.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا طلبات منافذ'); td.colSpan = 6; tr.appendChild(td); ob.appendChild(tr); }
+                    list.forEach(order => {
+                        const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(order.order_number)); tr.appendChild(_hotelCell(order.outlet_name || '-'));
+                        tr.appendChild(_hotelCell(order.folio_id ? ('حساب #' + order.folio_id) : ('شركة #' + (order.customer_id || '-'))));
+                        tr.appendChild(_hotelCell(_statementMoney(order.total_gross || 0))); tr.appendChild(_hotelCell(order.status));
+                        const act = document.createElement('td'); act.className = 'px-3 py-2';
+                        if (order.status === 'draft') {
+                            const mk = (label, action, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = cls + ' px-2 py-1 rounded-lg text-xs font-medium ml-1'; b.addEventListener('click', () => hotelOutletAction(action, order)); act.appendChild(b); };
+                            mk('ترحيل', 'post', 'bg-green-100 text-green-800 hover:bg-green-200');
+                            mk('إلغاء', 'cancel', 'bg-red-100 text-red-700 hover:bg-red-200');
+                        }
+                        tr.appendChild(act); ob.appendChild(tr);
+                    });
+                }
+                const ib = document.getElementById('hotel-ci-body');
+                if (ib) {
+                    ib.replaceChildren(); const invs = invoices.invoices || [];
+                    if (!invs.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا فواتير شركات'); td.colSpan = 6; tr.appendChild(td); ib.appendChild(tr); }
+                    invs.forEach(inv => {
+                        const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(inv.invoice_number)); tr.appendChild(_hotelCell(inv.customer_name || ('#' + (inv.customer_id || '-'))));
+                        tr.appendChild(_hotelCell(_statementMoney(inv.total_gross || 0))); tr.appendChild(_hotelCell(_statementMoney(inv.amount_paid || 0)));
+                        tr.appendChild(_hotelCell(inv.status));
+                        const act = document.createElement('td'); act.className = 'px-3 py-2';
+                        if (Number(inv.outstanding || 0) > 0.004) {
+                            const b = document.createElement('button'); b.type = 'button'; b.textContent = 'تسجيل دفعة';
+                            b.className = 'bg-brand-100 text-brand-800 hover:bg-brand-200 px-2 py-1 rounded-lg text-xs font-medium';
+                            b.addEventListener('click', () => hotelCiPay(inv)); act.appendChild(b);
+                        }
+                        tr.appendChild(act); ib.appendChild(tr);
+                    });
+                }
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل المنافذ وفواتير الشركات', true); }
         }
 
         async function loadGeneralLedger() {
