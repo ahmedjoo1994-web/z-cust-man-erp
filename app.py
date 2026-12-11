@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.64'
+        'version': '3.4.65'
     })
 
 # ============================================================
@@ -5331,7 +5331,8 @@ _XL_TITLES = {
     'pos-sales.xlsx': 'المبيعات (نقاط البيع)', 'sales-returns.xlsx': 'مرتجعات المبيعات — الإشعارات الدائنة',
     'purchase-requisitions.xlsx': 'طلبات الشراء', 'income-statement.xlsx': 'قائمة الدخل',
     'changes-in-equity.xlsx': 'قائمة التغيرات في حقوق الملكية', 'general-ledger.xlsx': 'دفتر الأستاذ العام',
-    'ledger.xlsx': 'دفتر الأستاذ العام', 'template-items.xlsx': 'قالب استيراد الأصناف',
+    'ledger.xlsx': 'دفتر الأستاذ العام', 'tourism-fee.xlsx': 'تقرير رسم الإشغال السياحي',
+    'shams.xlsx': 'تصدير شموس — بيانات النزلاء', 'template-items.xlsx': 'قالب استيراد الأصناف',
     'template-occupancy.xlsx': 'قالب استيراد الإشغال',
 }
 _XL_LABELS = {

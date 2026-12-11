@@ -1,6 +1,8 @@
-"""Hotel / serviced-apartments unit (Phase 1): properties, room types, rooms,
+"""Hotel / serviced-apartments unit (Phases 1-2): properties, room types, rooms,
 rate plans & seasonal overrides, services, reservations, check-in/out,
-guest folios, night audit and daily KPIs. All money movements post real
+guest folios, night audit and daily KPIs; Phase 2 adds housekeeping tasks,
+room maintenance requests, tourism-fee reporting and the Shams guest export.
+All money movements post real
 balanced journals (room revenue 4111, services 4112, other 4113, guest
 receivables 1150, corporate receivables 1160, output VAT 2130, tourism fee
 payable 2141, deposits 2140) so every figure traces document -> journal.
@@ -106,6 +108,19 @@ def register_hotels(app, require_roles):
                 executed_by VARCHAR(100), summary_json TEXT, company_id INTEGER REFERENCES companies(id),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(company_id, property_id, hotel_date))""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_housekeeping_tasks (
+                id {pk}, room_id INTEGER REFERENCES hotel_rooms(id), property_id INTEGER REFERENCES hotel_properties(id),
+                task_type VARCHAR(30) DEFAULT 'checkout_clean', assignee VARCHAR(100),
+                priority VARCHAR(20) DEFAULT 'normal', status VARCHAR(20) DEFAULT 'pending',
+                scheduled_date DATE, notes TEXT, reservation_id INTEGER,
+                started_by VARCHAR(100), completed_by VARCHAR(100), completed_at TIMESTAMP, inspected_by VARCHAR(100),
+                company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+            f"""CREATE TABLE IF NOT EXISTS hotel_maintenance_requests (
+                id {pk}, room_id INTEGER REFERENCES hotel_rooms(id), property_id INTEGER REFERENCES hotel_properties(id),
+                issue TEXT NOT NULL, category VARCHAR(50), priority VARCHAR(20) DEFAULT 'normal',
+                status VARCHAR(20) DEFAULT 'open', reported_by VARCHAR(100), assigned_to VARCHAR(100),
+                resolution TEXT, reported_date DATE, completed_at TIMESTAMP,
+                company_id INTEGER REFERENCES companies(id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
         ]
         for stmt in ddl:
             cursor.execute(stmt)
@@ -1198,6 +1213,10 @@ def register_hotels(app, require_roles):
             cursor.execute(f"UPDATE hotel_reservations SET status='checked_out' WHERE id={p} AND company_id={p}", (reservation_id, cid))
             if res.get("room_id"):
                 cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='dirty' WHERE id={p} AND company_id={p}", (int(res["room_id"]), cid))
+                # Phase 2: checkout automatically opens a cleaning task for the room.
+                _create_hk_task(cursor, db_type, current_user, int(res["room_id"]), int(res["property_id"]),
+                                "checkout_clean", today, notes=f"تنظيف مغادرة {res.get('reservation_number') or ''}".strip(),
+                                reservation_id=reservation_id)
             audit(cursor, db_type, current_user, "check_out", "hotel_reservation", reservation_id,
                   {"folio_id": folio["id"], "final_balance": float(balance), "date": today})
             conn.commit()
@@ -1352,5 +1371,414 @@ def register_hotels(app, require_roles):
             conn.rollback(); raise
         finally:
             cursor.close()
+
+    # ---------------------------------------------------------- Phase 2: housekeeping / maintenance / reports
+    def _insert_row(cursor, db_type, p, table, cols, values):
+        placeholders = ",".join([p] * len(values))
+        if db_type == "postgres":
+            cursor.execute(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({placeholders}) RETURNING id", tuple(values))
+            return cursor.fetchone()["id"]
+        cursor.execute(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({placeholders})", tuple(values))
+        return cursor.lastrowid
+
+    def _room_row(cursor, db_type, p, cid, room_id):
+        cursor.execute(f"SELECT * FROM hotel_rooms WHERE id={p} AND company_id={p} LIMIT 1", (room_id, cid))
+        return one(cursor, db_type)
+
+    def _priority(value):
+        v = str(value or "normal").strip().lower()
+        if v not in ("low", "normal", "high", "urgent"):
+            raise ValueError("أولوية غير صالحة — اختر low أو normal أو high أو urgent.")
+        return v
+
+    def _create_hk_task(cursor, db_type, user, room_id, property_id, task_type, scheduled_date,
+                        notes=None, reservation_id=None, priority="normal", assignee=None):
+        p = m._ph(db_type)
+        return _insert_row(cursor, db_type, p, "hotel_housekeeping_tasks",
+                           ["room_id", "property_id", "task_type", "assignee", "priority", "status",
+                            "scheduled_date", "notes", "reservation_id", "company_id"],
+                           (room_id, property_id, task_type, assignee, priority, "pending",
+                            scheduled_date, notes, reservation_id, user["company_id"]))
+
+    def _hk_row(cursor, db_type, p, cid, task_id):
+        cursor.execute(f"SELECT * FROM hotel_housekeeping_tasks WHERE id={p} AND company_id={p} LIMIT 1", (task_id, cid))
+        return one(cursor, db_type)
+
+    @app.route("/api/hotels/housekeeping", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def list_housekeeping(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            day_raw = m.request.args.get("date")
+            day = req_day(day_raw, "تاريخ المهام") if day_raw else m._today_riyadh().isoformat()
+            conds = [f"t.company_id={p}", f"t.scheduled_date={p}"]; params = [cid, day]
+            status = (m.request.args.get("status") or "").strip()
+            if status:
+                conds.append(f"t.status={p}"); params.append(status)
+            room_id = m.request.args.get("room_id")
+            if room_id:
+                conds.append(f"t.room_id={p}"); params.append(int(room_id))
+            cursor.execute(f"""SELECT t.*, rm.room_number, pr.name_ar AS property_name
+                FROM hotel_housekeeping_tasks t
+                LEFT JOIN hotel_rooms rm ON rm.id=t.room_id
+                LEFT JOIN hotel_properties pr ON pr.id=t.property_id
+                WHERE {' AND '.join(conds)}
+                ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.id""",
+                tuple(params))
+            return m.jsonify({"success": True, "date": day, "tasks": allrows(cursor, db_type)})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/housekeeping", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def create_housekeeping(current_user):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            room_id = data.get("room_id")
+            if not room_id:
+                raise ValueError("اختر الغرفة لمهمة النظافة.")
+            room = _room_row(cursor, db_type, p, cid, int(room_id))
+            if not room:
+                raise ValueError("الغرفة غير موجودة.")
+            task_type = str(data.get("task_type") or "daily").strip().lower()
+            if task_type not in ("checkout_clean", "daily", "deep", "turndown", "inspection"):
+                raise ValueError("نوع مهمة النظافة غير صالح.")
+            day = req_day(data.get("scheduled_date") or m._today_riyadh().isoformat(), "تاريخ المهمة")
+            new_id = _create_hk_task(cursor, db_type, current_user, int(room_id), int(room["property_id"]),
+                                     task_type, day, notes=data.get("notes") or None,
+                                     priority=_priority(data.get("priority")),
+                                     assignee=str(data.get("assignee") or "").strip() or None)
+            audit(cursor, db_type, current_user, "create", "hotel_housekeeping_task", new_id,
+                  {"room_id": int(room_id), "task_type": task_type, "scheduled_date": day})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    def _hk_transition(current_user, task_id, action):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            task = _hk_row(cursor, db_type, p, cid, task_id)
+            if not task:
+                return m.jsonify({"success": False, "message": "مهمة النظافة غير موجودة."}), 404
+            cur = task.get("status") or "pending"
+            room_id = task.get("room_id")
+            user_name = current_user.get("username")
+            if action == "start":
+                if cur != "pending":
+                    raise ValueError(f"لا تبدأ إلا مهمة معلقة — الحالة الحالية: {cur}.")
+                cursor.execute(f"UPDATE hotel_housekeeping_tasks SET status='in_progress', started_by={p} WHERE id={p} AND company_id={p}", (user_name, task_id, cid))
+                if room_id:
+                    cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='cleaning' WHERE id={p} AND company_id={p}", (int(room_id), cid))
+                new_status = "in_progress"
+            elif action == "complete":
+                if cur not in ("pending", "in_progress"):
+                    raise ValueError(f"لا تُكمل إلا مهمة جارية — الحالة الحالية: {cur}.")
+                cursor.execute(f"UPDATE hotel_housekeeping_tasks SET status='done', completed_by={p}, completed_at=CURRENT_TIMESTAMP WHERE id={p} AND company_id={p}", (user_name, task_id, cid))
+                if room_id:
+                    cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='clean' WHERE id={p} AND company_id={p}", (int(room_id), cid))
+                new_status = "done"
+            elif action == "inspect":
+                if cur != "done":
+                    raise ValueError("يُفحص فقط مهمة مكتملة النظافة.")
+                cursor.execute(f"UPDATE hotel_housekeeping_tasks SET status='inspected', inspected_by={p} WHERE id={p} AND company_id={p}", (user_name, task_id, cid))
+                if room_id:
+                    cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='inspected' WHERE id={p} AND company_id={p}", (int(room_id), cid))
+                new_status = "inspected"
+            else:  # cancel
+                if cur in ("done", "inspected", "cancelled"):
+                    raise ValueError(f"لا تُلغى مهمة بحالة: {cur}.")
+                cursor.execute(f"UPDATE hotel_housekeeping_tasks SET status='cancelled' WHERE id={p} AND company_id={p}", (task_id, cid))
+                new_status = "cancelled"
+            audit(cursor, db_type, current_user, action, "hotel_housekeeping_task", task_id,
+                  {"from_status": cur, "to_status": new_status, "room_id": room_id})
+            conn.commit()
+            return m.jsonify({"success": True, "id": task_id, "status": new_status, "room_id": room_id})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/housekeeping/<int:task_id>/start", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def hk_start(current_user, task_id):
+        return _hk_transition(current_user, task_id, "start")
+
+    @app.route("/api/hotels/housekeeping/<int:task_id>/complete", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def hk_complete(current_user, task_id):
+        return _hk_transition(current_user, task_id, "complete")
+
+    @app.route("/api/hotels/housekeeping/<int:task_id>/inspect", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def hk_inspect(current_user, task_id):
+        return _hk_transition(current_user, task_id, "inspect")
+
+    @app.route("/api/hotels/housekeeping/<int:task_id>/cancel", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def hk_cancel(current_user, task_id):
+        return _hk_transition(current_user, task_id, "cancel")
+
+    def _maint_row(cursor, db_type, p, cid, maint_id):
+        cursor.execute(f"SELECT * FROM hotel_maintenance_requests WHERE id={p} AND company_id={p} LIMIT 1", (maint_id, cid))
+        return one(cursor, db_type)
+
+    def _restore_room_if_clear(cursor, db_type, p, cid, room_id):
+        if not room_id:
+            return
+        cursor.execute(f"SELECT COUNT(*) AS c FROM hotel_maintenance_requests WHERE company_id={p} AND room_id={p} AND status IN ('open','in_progress')", (cid, int(room_id)))
+        r = one(cursor, db_type) or {}
+        if int(r.get("c") or 0) == 0:
+            cursor.execute(f"UPDATE hotel_rooms SET operational_status='available' WHERE id={p} AND company_id={p} AND operational_status='maintenance'", (int(room_id), cid))
+
+    @app.route("/api/hotels/maintenance", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def list_maintenance(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            conds = [f"t.company_id={p}"]; params = [cid]
+            status = (m.request.args.get("status") or "").strip()
+            if status:
+                conds.append(f"t.status={p}"); params.append(status)
+            room_id = m.request.args.get("room_id")
+            if room_id:
+                conds.append(f"t.room_id={p}"); params.append(int(room_id))
+            cursor.execute(f"""SELECT t.*, rm.room_number, pr.name_ar AS property_name
+                FROM hotel_maintenance_requests t
+                LEFT JOIN hotel_rooms rm ON rm.id=t.room_id
+                LEFT JOIN hotel_properties pr ON pr.id=t.property_id
+                WHERE {' AND '.join(conds)}
+                ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.id DESC LIMIT 200""",
+                tuple(params))
+            return m.jsonify({"success": True, "requests": allrows(cursor, db_type)})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/maintenance", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def create_maintenance(current_user):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            room_id = data.get("room_id")
+            if not room_id:
+                raise ValueError("اختر الغرفة لبلاغ الصيانة.")
+            room = _room_row(cursor, db_type, p, cid, int(room_id))
+            if not room:
+                raise ValueError("الغرفة غير موجودة.")
+            issue = str(data.get("issue") or "").strip()
+            if not issue:
+                raise ValueError("وصف العطل إلزامي.")
+            day = req_day(data.get("reported_date") or m._today_riyadh().isoformat(), "تاريخ البلاغ")
+            new_id = _insert_row(cursor, db_type, p, "hotel_maintenance_requests",
+                                 ["room_id", "property_id", "issue", "category", "priority", "status",
+                                  "reported_by", "assigned_to", "reported_date", "company_id"],
+                                 (int(room_id), int(room["property_id"]), issue,
+                                  str(data.get("category") or "")[:50] or None, _priority(data.get("priority")),
+                                  "open", current_user.get("username"),
+                                  str(data.get("assigned_to") or "").strip() or None, day, cid))
+            if data.get("out_of_service"):
+                cursor.execute(f"UPDATE hotel_rooms SET operational_status='maintenance' WHERE id={p} AND company_id={p}", (int(room_id), cid))
+            audit(cursor, db_type, current_user, "create", "hotel_maintenance_request", new_id,
+                  {"room_id": int(room_id), "issue": issue, "reported_date": day})
+            conn.commit()
+            return m.jsonify({"success": True, "id": new_id})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    def _maint_transition(current_user, maint_id, action):
+        data = body(); conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            req = _maint_row(cursor, db_type, p, cid, maint_id)
+            if not req:
+                return m.jsonify({"success": False, "message": "طلب الصيانة غير موجود."}), 404
+            cur = req.get("status") or "open"
+            if action == "assign":
+                if cur in ("done", "cancelled"):
+                    raise ValueError(f"لا يُسند طلب بحالة: {cur}.")
+                assignee = str(data.get("assigned_to") or req.get("assigned_to") or "").strip()
+                if not assignee:
+                    raise ValueError("اسم الفني المسند إليه إلزامي.")
+                cursor.execute(f"UPDATE hotel_maintenance_requests SET status='in_progress', assigned_to={p} WHERE id={p} AND company_id={p}", (assignee, maint_id, cid))
+                audit(cursor, db_type, current_user, "assign", "hotel_maintenance_request", maint_id, {"assigned_to": assignee})
+                new_status = "in_progress"
+            elif action == "complete":
+                if cur in ("done", "cancelled"):
+                    raise ValueError(f"طلب الصيانة منتهٍ بالفعل: {cur}.")
+                cursor.execute(f"UPDATE hotel_maintenance_requests SET status='done', resolution={p}, completed_at=CURRENT_TIMESTAMP WHERE id={p} AND company_id={p}",
+                               (str(data.get("resolution") or "")[:2000] or None, maint_id, cid))
+                _restore_room_if_clear(cursor, db_type, p, cid, req.get("room_id"))
+                audit(cursor, db_type, current_user, "complete", "hotel_maintenance_request", maint_id,
+                      {"resolution": str(data.get("resolution") or "")[:500]})
+                new_status = "done"
+            else:  # cancel
+                if cur in ("done", "cancelled"):
+                    raise ValueError(f"لا يُلغى طلب بحالة: {cur}.")
+                cursor.execute(f"UPDATE hotel_maintenance_requests SET status='cancelled' WHERE id={p} AND company_id={p}", (maint_id, cid))
+                _restore_room_if_clear(cursor, db_type, p, cid, req.get("room_id"))
+                audit(cursor, db_type, current_user, "cancel", "hotel_maintenance_request", maint_id, {"from_status": cur})
+                new_status = "cancelled"
+            conn.commit()
+            return m.jsonify({"success": True, "id": maint_id, "status": new_status})
+        except Exception:
+            conn.rollback(); raise
+        finally:
+            cursor.close()
+
+    @app.route("/api/hotels/maintenance/<int:maint_id>/assign", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def maint_assign(current_user, maint_id):
+        return _maint_transition(current_user, maint_id, "assign")
+
+    @app.route("/api/hotels/maintenance/<int:maint_id>/complete", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def maint_complete(current_user, maint_id):
+        return _maint_transition(current_user, maint_id, "complete")
+
+    @app.route("/api/hotels/maintenance/<int:maint_id>/cancel", methods=["POST"])
+    @require_roles(*WRITE_ROLES)
+    @route
+    def maint_cancel(current_user, maint_id):
+        return _maint_transition(current_user, maint_id, "cancel")
+
+    def _report_period():
+        today = m._today_riyadh()
+        frm_raw = m.request.args.get("from") or m.request.args.get("from_date")
+        to_raw = m.request.args.get("to") or m.request.args.get("to_date")
+        frm = req_day(frm_raw, "تاريخ البداية") if frm_raw else today.replace(day=1).isoformat()
+        to = req_day(to_raw, "تاريخ النهاية") if to_raw else today.isoformat()
+        if to < frm:
+            raise ValueError("تاريخ النهاية قبل البداية.")
+        return frm, to
+
+    def _tourism_fee_data(cursor, db_type, p, cid, frm, to, property_id=None):
+        conds = [f"f.company_id={p}", "f.item_type='room'", f"f.night_date >= {p}", f"f.night_date <= {p}"]
+        params = [cid, frm, to]
+        if property_id:
+            conds.append(f"r.property_id={p}"); params.append(int(property_id))
+        cursor.execute(f"""SELECT r.property_id, pr.name_ar AS property_name, pr.tourism_fee_percent,
+            COUNT(*) AS nights, COALESCE(SUM(f.amount),0) AS room_revenue,
+            COALESCE(SUM(f.vat_amount),0) AS vat_amount, COALESCE(SUM(f.tourism_fee_amount),0) AS tourism_fee
+            FROM hotel_folio_items f
+            JOIN hotel_folios fo ON fo.id=f.folio_id
+            JOIN hotel_reservations r ON r.id=fo.reservation_id
+            LEFT JOIN hotel_properties pr ON pr.id=r.property_id
+            WHERE {' AND '.join(conds)}
+            GROUP BY r.property_id, pr.name_ar, pr.tourism_fee_percent ORDER BY r.property_id""", tuple(params))
+        rows = allrows(cursor, db_type)
+        for row in rows:
+            row["nights"] = int(row.get("nights") or 0)
+            row["room_revenue"] = float(_d(row.get("room_revenue")))
+            row["vat_amount"] = float(_d(row.get("vat_amount")))
+            row["tourism_fee"] = float(_d(row.get("tourism_fee")))
+            row["tourism_fee_percent"] = float(row.get("tourism_fee_percent") or 0)
+        totals = {"nights": sum(r["nights"] for r in rows),
+                  "room_revenue": float(_d(sum(r["room_revenue"] for r in rows))),
+                  "vat_amount": float(_d(sum(r["vat_amount"] for r in rows))),
+                  "tourism_fee": float(_d(sum(r["tourism_fee"] for r in rows)))}
+        gl_payable = 0.0
+        try:
+            for a in (m._account_balances(cursor, db_type, cid) or []):
+                if str(a.get("code")) == "2141":
+                    gl_payable = round(float(a.get("total_credit") or 0) - float(a.get("total_debit") or 0), 2)
+        except Exception:
+            gl_payable = 0.0
+        return rows, totals, gl_payable
+
+    @app.route("/api/hotels/reports/tourism-fee", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def tourism_fee_report(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            frm, to = _report_period()
+            rows, totals, gl_payable = _tourism_fee_data(cursor, db_type, p, cid, frm, to, m.request.args.get("property_id"))
+            return m.jsonify({"success": True, "from": frm, "to": to, "rows": rows, "totals": totals,
+                              "gl_2141_payable": gl_payable})
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/reports/tourism-fee.xlsx", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def tourism_fee_export(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            frm, to = _report_period()
+            rows, totals, gl_payable = _tourism_fee_data(cursor, db_type, p, cid, frm, to, m.request.args.get("property_id"))
+            xrows = [{"المنشأة": r.get("property_name"), "نسبة الرسم %": r.get("tourism_fee_percent"),
+                      "ليالي": r.get("nights"), "إيراد الغرف": r.get("room_revenue"),
+                      "الضريبة": r.get("vat_amount"), "رسم الإشغال السياحي": r.get("tourism_fee")} for r in rows]
+            return m._xlsx_response(xrows, "tourism-fee.xlsx",
+                                    totals=["ليالي", "إيراد الغرف", "الضريبة", "رسم الإشغال السياحي"])
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/reports/shams.xlsx", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def shams_export(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            frm, to = _report_period()
+            conds = [f"r.company_id={p}", "r.status IN ('inhouse','checked_out')", f"r.checkin_date <= {p}", f"r.checkout_date >= {p}"]
+            params = [cid, to, frm]
+            property_id = m.request.args.get("property_id")
+            if property_id:
+                conds.append(f"r.property_id={p}"); params.append(int(property_id))
+            cursor.execute(f"""SELECT r.reservation_number, pr.name_ar AS property_name, pr.tourism_license,
+                r.guest_name, r.guest_id_type, r.guest_id_number, r.guest_phone, rm.room_number,
+                s.actual_checkin, s.actual_checkout, r.checkin_date, r.checkout_date, r.nights,
+                (COALESCE(r.adults,0) + COALESCE(r.children,0)) AS guests_total, r.source
+                FROM hotel_reservations r
+                LEFT JOIN hotel_properties pr ON pr.id=r.property_id
+                LEFT JOIN hotel_rooms rm ON rm.id=r.room_id
+                LEFT JOIN hotel_stays s ON s.reservation_id=r.id
+                WHERE {' AND '.join(conds)}
+                ORDER BY COALESCE(s.actual_checkin, r.checkin_date), r.id""", tuple(params))
+            grows = allrows(cursor, db_type)
+            xrows = [{"رقم الحجز": g.get("reservation_number"), "المنشأة": g.get("property_name"),
+                      "رقم الترخيص السياحي": g.get("tourism_license"), "اسم النزيل": g.get("guest_name"),
+                      "نوع الهوية": g.get("guest_id_type"), "رقم الهوية": g.get("guest_id_number"),
+                      "الجوال": g.get("guest_phone"), "الغرفة": g.get("room_number"),
+                      "تاريخ الوصول": str(g.get("actual_checkin") or g.get("checkin_date") or "")[:10],
+                      "تاريخ المغادرة": str(g.get("actual_checkout") or g.get("checkout_date") or "")[:10],
+                      "ليالي": g.get("nights"), "عدد النزلاء": g.get("guests_total"), "مصدر الحجز": g.get("source")}
+                     for g in grows]
+            return m._xlsx_response(xrows, "shams.xlsx")
+        finally:
+            conn.rollback(); cursor.close()
+
+    @app.route("/api/hotels/night-audits", methods=["GET"])
+    @require_roles(*READ_ROLES)
+    @route
+    def list_night_audits(current_user):
+        conn, db_type, cursor, p = ctx(); cid = current_user["company_id"]
+        try:
+            cursor.execute(f"""SELECT a.*, pr.name_ar AS property_name FROM hotel_night_audits a
+                LEFT JOIN hotel_properties pr ON pr.id=a.property_id
+                WHERE a.company_id={p} ORDER BY a.hotel_date DESC, a.id DESC LIMIT 100""", (cid,))
+            rows = allrows(cursor, db_type)
+            for row in rows:
+                try:
+                    row["summary"] = json.loads(row.get("summary_json") or "{}")
+                except Exception:
+                    row["summary"] = None
+            return m.jsonify({"success": True, "night_audits": rows})
+        finally:
+            conn.rollback(); cursor.close()
 
     return app

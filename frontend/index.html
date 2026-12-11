@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.64 -->
+    <!-- Z Cust Man ERP v3.4.65 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v50';
+      var SW_VERSION = 'v51';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.64</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.65</span></p>
         </div>
     </div>
 
@@ -1038,6 +1038,39 @@
                             <input id="folio-pay-amount" type="number" step="0.01" min="0.01" placeholder="مبلغ الدفع" class="p-2 border border-gray-300 rounded-lg bg-white">
                             <select id="folio-pay-method" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="cash">نقدي</option><option value="bank">بنك/بطاقة</option><option value="credit">آجل (شركة)</option></select>
                             <button type="button" onclick="hotelFolioPayment()" class="bg-brand-600 text-white px-3 py-2 rounded-lg">تسجيل دفعة</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900">مهام النظافة وصيانة الغرف (مرحلة 2)</h3>
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="downloadHotelReport('tourism-fee.xlsx')" class="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium">تقرير رسم الإشغال (Excel)</button>
+                            <button type="button" onclick="downloadHotelReport('shams.xlsx')" class="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium">تصدير شموس (Excel)</button>
+                            <button type="button" onclick="loadHotelPhase2()" class="bg-gray-600 text-white px-3 py-1.5 rounded-lg text-sm">تحديث</button>
+                        </div>
+                    </div>
+                    <div id="hotel-tourism-summary" class="text-sm text-gray-700 leading-8 mb-3"></div>
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                            <div class="grid grid-cols-3 gap-2 mb-2">
+                                <select id="hk-room" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                                <input id="hk-assignee" placeholder="المسؤول عن النظافة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                <select id="hk-priority" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="normal">عادية</option><option value="low">منخفضة</option><option value="high">عالية</option><option value="urgent">عاجلة</option></select>
+                            </div>
+                            <button type="button" onclick="hotelHkCreate()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium mb-3">+ مهمة نظافة</button>
+                            <div class="table-responsive max-h-72 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الغرفة</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">المسؤول</th><th class="px-3 py-2 text-xs">الأولوية</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="hotel-hk-body"></tbody></table></div>
+                        </div>
+                        <div>
+                            <div class="grid grid-cols-3 gap-2 mb-2">
+                                <select id="maint-room" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                                <input id="maint-issue" placeholder="وصف العطل" class="p-2 border border-gray-300 rounded-lg bg-white">
+                                <select id="maint-priority" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="normal">عادية</option><option value="low">منخفضة</option><option value="high">عالية</option><option value="urgent">عاجلة</option></select>
+                            </div>
+                            <label class="flex items-center gap-2 text-sm mb-2"><input type="checkbox" id="maint-oos"> إخراج الغرفة من الخدمة حتى الإصلاح</label>
+                            <button type="button" onclick="hotelMaintCreate()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium mb-3">+ بلاغ صيانة</button>
+                            <div class="table-responsive max-h-72 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الغرفة</th><th class="px-3 py-2 text-xs">العطل</th><th class="px-3 py-2 text-xs">الأولوية</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">الفني</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="hotel-maint-body"></tbody></table></div>
                         </div>
                     </div>
                 </div>
@@ -2000,7 +2033,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.64</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.65</span></p>
             </div>
         </footer>
 
@@ -5054,6 +5087,8 @@
                 _hotelFillSelect('res-type', _hotelTypes, t => `${t.name_ar} — ${_statementMoney(t.standard_price || 0)}`, 'نوع الغرفة');
                 _hotelFillSelect('res-plan', _hotelPlans, p => p.name_ar, 'خطة السعر الافتراضية');
                 _hotelFillSelect('folio-service', _hotelServices, s => `${s.name_ar} — ${_statementMoney(s.price || 0)}`, 'خدمة…');
+                _hotelFillSelect('hk-room', _hotelRooms, r => `${r.room_number} — ${r.room_type_name || ''}`, 'اختر الغرفة');
+                _hotelFillSelect('maint-room', _hotelRooms, r => `${r.room_number} — ${r.room_type_name || ''}`, 'اختر الغرفة');
                 // Rooms table
                 const rb = document.getElementById('hotel-rooms-body'); if (rb) {
                     rb.replaceChildren();
@@ -5082,7 +5117,7 @@
                 const rf = document.getElementById('res-from'); const rt2 = document.getElementById('res-to');
                 if (rf && !rf.value) rf.value = _riyadhToday();
                 if (rt2 && !rt2.value) { const d = new Date(_riyadhToday() + 'T00:00:00'); d.setDate(d.getDate() + 1); rt2.value = d.toISOString().slice(0, 10); }
-                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport();
+                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport(); await loadHotelPhase2();
                 _hotelStatus('تم التحميل وجميع الحجوزات والحسابات محدثة.');
             } catch (e) { _hotelStatus(e.message || 'فشل تحميل بيانات الفنادق', true); }
         }
@@ -5168,6 +5203,117 @@
                     ['وصولات / مغادرات', `${data.arrivals || 0} / ${data.departures || 0}`]
                 ]);
             } catch (e) { _hotelStatus(e.message || 'فشل تحميل مؤشرات الفنادق', true); }
+        }
+
+        // ---- Hotels Phase 2: housekeeping / maintenance / tourism fee / Shams ----
+        async function loadHotelPhase2() {
+            try {
+                const [hk, maint] = await Promise.all([
+                    fetchAPI(`/hotels/housekeeping?date=${_riyadhToday()}`),
+                    fetchAPI('/hotels/maintenance')]);
+                const tb = document.getElementById('hotel-hk-body');
+                if (tb) {
+                    tb.replaceChildren(); const tasks = hk.tasks || [];
+                    if (!tasks.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا مهام نظافة اليوم'); td.colSpan = 6; tr.appendChild(td); tb.appendChild(tr); }
+                    tasks.forEach(t => {
+                        const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(t.room_number || '-')); tr.appendChild(_hotelCell(t.task_type));
+                        tr.appendChild(_hotelCell(t.assignee || '-')); tr.appendChild(_hotelCell(t.priority));
+                        tr.appendChild(_hotelCell(t.status));
+                        const act = document.createElement('td'); act.className = 'px-3 py-2';
+                        const mk = (label, action, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = (cls || 'bg-gray-100 hover:bg-gray-200') + ' px-2 py-1 rounded-lg text-xs font-medium ml-1'; b.addEventListener('click', () => hotelHkAction(action, t)); act.appendChild(b); };
+                        if (t.status === 'pending') mk('بدء', 'start', 'bg-amber-100 text-amber-800 hover:bg-amber-200');
+                        if (t.status === 'pending' || t.status === 'in_progress') mk('إنهاء', 'complete', 'bg-green-100 text-green-800 hover:bg-green-200');
+                        if (t.status === 'done') mk('فحص', 'inspect', 'bg-brand-100 text-brand-800 hover:bg-brand-200');
+                        tr.appendChild(act); tb.appendChild(tr);
+                    });
+                }
+                const mb = document.getElementById('hotel-maint-body');
+                if (mb) {
+                    mb.replaceChildren(); const reqs = maint.requests || [];
+                    if (!reqs.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا بلاغات صيانة'); td.colSpan = 6; tr.appendChild(td); mb.appendChild(tr); }
+                    reqs.forEach(mr => {
+                        const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(mr.room_number || '-')); tr.appendChild(_hotelCell(mr.issue));
+                        tr.appendChild(_hotelCell(mr.priority)); tr.appendChild(_hotelCell(mr.status));
+                        tr.appendChild(_hotelCell(mr.assigned_to || '-'));
+                        const act = document.createElement('td'); act.className = 'px-3 py-2';
+                        const mk = (label, action, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = (cls || 'bg-gray-100 hover:bg-gray-200') + ' px-2 py-1 rounded-lg text-xs font-medium ml-1'; b.addEventListener('click', () => hotelMaintAction(action, mr)); act.appendChild(b); };
+                        if (mr.status === 'open' || mr.status === 'in_progress') { mk('إسناد فني', 'assign'); mk('إصلاح', 'complete', 'bg-green-100 text-green-800 hover:bg-green-200'); }
+                        tr.appendChild(act); mb.appendChild(tr);
+                    });
+                }
+                const q = new URLSearchParams();
+                q.set('from', _val('hotel-rep-from') || _riyadhToday()); q.set('to', _val('hotel-rep-to') || _riyadhToday());
+                const prop = _val('hotel-property'); if (prop) q.set('property_id', prop);
+                const tf = await fetchAPI(`/hotels/reports/tourism-fee?${q.toString()}`);
+                _renderStatementSummary('hotel-tourism-summary', [
+                    ['رسم الإشغال (الفترة)', _statementMoney((tf.totals || {}).tourism_fee || 0)],
+                    ['ليالي الفترة', String((tf.totals || {}).nights || 0)],
+                    ['إيراد الغرف (الفترة)', _statementMoney((tf.totals || {}).room_revenue || 0)],
+                    ['المستحق دفتريًا 2141 (كلي)', _statementMoney(tf.gl_2141_payable || 0)]
+                ]);
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل مهام النظافة والصيانة', true); }
+        }
+        async function hotelHkCreate() {
+            const roomId = _val('hk-room');
+            if (!roomId) { _hotelStatus('اختر الغرفة لمهمة النظافة.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/housekeeping', { method: 'POST', body: JSON.stringify({
+                    room_id: parseInt(roomId, 10), assignee: _val('hk-assignee') || null,
+                    priority: _val('hk-priority') || 'normal', task_type: 'daily', scheduled_date: _riyadhToday() }) });
+                if (res.success === false) throw new Error(res.message || 'فشل إنشاء المهمة');
+                showToast('تم إنشاء مهمة النظافة'); await loadHotelPhase2();
+            } catch (e) { _hotelStatus(e.message || 'فشل إنشاء المهمة', true); }
+        }
+        async function hotelHkAction(action, task) {
+            try {
+                const res = await fetchAPI(`/hotels/housekeeping/${task.id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+                if (res.success === false) throw new Error(res.message || 'فشل التنفيذ');
+                showToast('تم تنفيذ: ' + action);
+                await loadHotelPhase2(); await loadHotelBoard();
+            } catch (e) { _hotelStatus(e.message || 'فشل التنفيذ', true); }
+        }
+        async function hotelMaintCreate() {
+            const roomId = _val('maint-room'); const issue = _val('maint-issue').trim();
+            if (!roomId || !issue) { _hotelStatus('اختر الغرفة وأدخل وصف العطل.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/maintenance', { method: 'POST', body: JSON.stringify({
+                    room_id: parseInt(roomId, 10), issue, priority: _val('maint-priority') || 'normal',
+                    out_of_service: !!document.getElementById('maint-oos')?.checked }) });
+                if (res.success === false) throw new Error(res.message || 'فشل إنشاء البلاغ');
+                showToast('تم تسجيل بلاغ الصيانة'); await loadHotelPhase2(); await loadHotelBoard();
+            } catch (e) { _hotelStatus(e.message || 'فشل إنشاء البلاغ', true); }
+        }
+        async function hotelMaintAction(action, req) {
+            try {
+                const payload = {};
+                if (action === 'assign') {
+                    const who = window.prompt('اسم الفني المسند إليه:'); if (!who) return;
+                    payload.assigned_to = who;
+                } else if (action === 'complete') {
+                    const resText = window.prompt('ملخص الإصلاح:'); if (resText === null) return;
+                    payload.resolution = resText;
+                }
+                const res = await fetchAPI(`/hotels/maintenance/${req.id}/${action}`, { method: 'POST', body: JSON.stringify(payload) });
+                if (res.success === false) throw new Error(res.message || 'فشل التنفيذ');
+                showToast('تم تنفيذ: ' + action);
+                await loadHotelPhase2(); await loadHotelBoard();
+            } catch (e) { _hotelStatus(e.message || 'فشل التنفيذ', true); }
+        }
+        async function downloadHotelReport(kind) {
+            try {
+                const q = new URLSearchParams();
+                q.set('from', _val('hotel-rep-from') || _riyadhToday()); q.set('to', _val('hotel-rep-to') || _riyadhToday());
+                const prop = _val('hotel-property'); if (prop) q.set('property_id', prop);
+                const res = await fetch(`${API}/hotels/reports/${kind}?${q.toString()}`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
+                if (!res.ok) throw new Error('فشل التنزيل (' + res.status + ')');
+                const blob = await res.blob();
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob); a.download = kind;
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+            } catch (e) { _hotelStatus(e.message || 'فشل التنزيل', true); }
         }
 
         async function loadGeneralLedger() {
