@@ -1134,6 +1134,8 @@ _DEFAULT_CHART_ACCOUNTS = [
     ('1220', 'ذمم الموظفين وسلف', 'Employee Receivables & Advances', 'asset'),
     ('1230', 'دفعات مقدمة للموردين', 'Supplier Advances', 'asset'),
     ('1240', 'إيرادات مستحقة', 'Accrued Revenue', 'asset'),
+    ('1150', 'ذمم النزلاء', 'Guest Receivables', 'asset'),
+    ('1160', 'ذمم شركات ووكالات', 'Corporate & Agency Receivables', 'asset'),
     ('1290', 'مخصص الديون المشكوك فيها', 'Allowance for Doubtful Accounts', 'asset'),
     ('1310', 'المخزون', 'Inventory', 'asset'),
     ('1320', 'مصروفات مدفوعة مقدماً', 'Prepaid Expenses', 'asset'),
@@ -1147,6 +1149,7 @@ _DEFAULT_CHART_ACCOUNTS = [
     ('2150', 'رواتب مستحقة', 'Accrued Salaries', 'liability'),
     ('2160', 'تأمينات اجتماعية مستحقة', 'GOSI Payable', 'liability'),
     ('2170', 'توزيعات أرباح مستحقة', 'Dividends Payable', 'liability'),
+    ('2141', 'رسوم إشغال سياحي مستحقة', 'Tourism Fee Payable', 'liability'),
     ('2180', 'مخصص مكافأة نهاية الخدمة', 'End-of-Service Indemnity Provision', 'liability'),
     ('2210', 'قروض', 'Loans', 'liability'),
     ('2220', 'أقساط قروض مستحقة خلال عام', 'Current Portion of Loans', 'liability'),
@@ -1157,6 +1160,9 @@ _DEFAULT_CHART_ACCOUNTS = [
     ('3140', 'مسحوبات المالك', 'Owner Withdrawals', 'equity'),
     ('4110', 'إيرادات المبيعات', 'Sales Revenue', 'income'),
     ('4120', 'إيرادات أخرى', 'Other Income', 'income'),
+    ('4111', 'إيرادات الغرف', 'Room Revenue', 'income'),
+    ('4112', 'إيرادات المطاعم والخدمات', 'Restaurant & Services Revenue', 'income'),
+    ('4113', 'إيرادات أخرى فندقية', 'Other Hotel Revenue', 'income'),
     ('4130', 'إيرادات فوائد وعوائد', 'Interest Income', 'income'),
     ('5110', 'تكلفة البضاعة المباعة', 'Cost of Goods Sold', 'expense'),
     ('5120', 'مصروفات الإهلاك', 'Depreciation Expense', 'expense'),
@@ -1169,6 +1175,7 @@ _DEFAULT_CHART_ACCOUNTS = [
     ('5220', 'تأمينات اجتماعية (حصة الشركة)', 'GOSI Expense', 'expense'),
     ('5230', 'مكافأة نهاية الخدمة', 'End-of-Service Expense', 'expense'),
     ('5310', 'عمولات ومصروفات بيعية', 'Selling & Commissions', 'expense'),
+    ('5315', 'عمولات قنوات البيع', 'Channel Commissions', 'expense'),
     ('5320', 'تسويق وإعلان', 'Marketing & Advertising', 'expense'),
     ('5330', 'رسوم بنكية', 'Bank Fees', 'expense'),
     ('5340', 'فوائد ومصروفات تمويل', 'Interest & Finance Costs', 'expense'),
@@ -2991,7 +2998,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.60'
+        'version': '3.4.61'
     })
 
 # ============================================================
@@ -9373,6 +9380,15 @@ try:
     register_accounting_cycle(app, require_roles=require_roles)
 except ModuleNotFoundError as exc:
     if exc.name != 'accounting_cycle':
+        raise
+
+# Hotel / serviced-apartments unit (Phase 1): properties, rooms, reservations,
+# reception check-in/out, guest folios, night audit, daily KPIs.
+try:
+    from hotels import register_hotels
+    register_hotels(app, require_roles=require_roles)
+except ModuleNotFoundError as exc:
+    if exc.name != 'hotels':
         raise
 
 

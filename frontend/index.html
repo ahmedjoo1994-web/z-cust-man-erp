@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.60 -->
+    <!-- Z Cust Man ERP v3.4.61 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v46';
+      var SW_VERSION = 'v47';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.60</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.61</span></p>
         </div>
     </div>
 
@@ -487,6 +487,7 @@
                                         <button type="button" onclick="showSection('diving'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-water text-brand-500"></i> الغوص والصيانة</button>
                                         <button type="button" onclick="showSection('kitchen'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-utensils text-brand-500"></i> المطبخ F&B</button>
                                         <button type="button" onclick="showSection('housing'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-bed text-brand-500"></i> الإسكان وCPOR</button>
+                                        <button type="button" onclick="showSection('hotels'); closeNavDropdowns()" class="w-full text-right px-4 py-2.5 hover:bg-brand-50 text-gray-700 hover:text-brand-700 flex items-center gap-2"><i class="fa-solid fa-hotel text-brand-500"></i> الفنادق والشقق المخدومة</button>
                                     </div>
                                 </div>
                             </div>
@@ -573,6 +574,7 @@
                 <button onclick="showSection('diving'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-water"></i> الغوص والصيانة والأصول</button>
                 <button onclick="showSection('kitchen'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-utensils"></i> المطبخ والوصفات F&B</button>
                 <button onclick="showSection('housing'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-bed"></i> الإسكان والإشغال CPOR</button>
+                <button onclick="showSection('hotels'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-hotel"></i> الفنادق والشقق المخدومة</button>
                 <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">المالية والتكاليف</div>
                 <button onclick="showSection('centers'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-building"></i> مراكز التكلفة والأرباح</button>
                 <button onclick="showSection('costs'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-money-bill-wave"></i> قيود التكاليف</button>
@@ -945,6 +947,102 @@
                         </table>
                     </div>
                 </div>
+            </section>
+
+            <!-- === HOTELS / SERVICED APARTMENTS (Phase 1) === -->
+            <section id="hotels" class="hidden space-y-6">
+                <div class="flex flex-wrap justify-between items-center gap-2">
+                    <h2 class="text-2xl font-bold text-gray-900">الفنادق والشقق المخدومة</h2>
+                    <div class="flex flex-wrap gap-2 items-center">
+                        <input type="date" lang="ar-EG" id="hotel-rep-from" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input type="date" lang="ar-EG" id="hotel-rep-to" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <button type="button" onclick="loadHotelReport()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">مؤشرات الأداء</button>
+                        <button type="button" onclick="runHotelNightAudit()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium">تشغيل التدقيق الليلي</button>
+                    </div>
+                </div>
+                <div id="hotel-report-summary" class="text-sm text-gray-700 leading-8"></div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">المنشأة الفندقية</h3>
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <input id="hp-name" placeholder="اسم المنشأة" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2">
+                            <input id="hp-license" placeholder="رقم الترخيص السياحي" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hp-tax" placeholder="الرقم الضريبي" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hp-fee" type="number" step="0.01" min="0" placeholder="رسم إشغال سياحي %" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hp-freecancel" type="number" min="0" placeholder="أيام إلغاء مجاني" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        </div>
+                        <button type="button" onclick="hotelCreateProperty()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">حفظ المنشأة</button>
+                        <select id="hotel-property" onchange="loadHotels()" class="p-2 border border-gray-300 rounded-lg bg-white mt-3 w-full" aria-label="المنشأة"></select>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">أنواع الغرف والغرف</h3>
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <input id="hrt-name" placeholder="اسم نوع الغرفة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hrt-price" type="number" step="0.01" min="0" placeholder="السعر القياسي" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hrt-capacity" type="number" min="1" placeholder="السعة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="hrt-extra" type="number" step="0.01" min="0" placeholder="سعر الشخص الإضافي" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        </div>
+                        <button type="button" onclick="hotelCreateRoomType()" class="bg-gray-700 text-white px-3 py-2 rounded-lg mb-4">+ نوع غرفة</button>
+                        <div class="grid grid-cols-3 gap-2 mb-2">
+                            <input id="hr-number" placeholder="رقم الغرفة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="hr-type" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="hr-floor" placeholder="الدور" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        </div>
+                        <button type="button" onclick="hotelCreateRoom()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">+ غرفة</button>
+                        <div class="table-responsive max-h-56 overflow-y-auto mt-3"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الغرفة</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">التشغيل</th><th class="px-3 py-2 text-xs">النظافة</th></tr></thead><tbody id="hotel-rooms-body"></tbody></table></div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <h3 class="font-bold text-gray-900 mb-3">حجز جديد</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
+                        <input id="res-guest" placeholder="اسم النزيل" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input id="res-phone" placeholder="الجوال" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <select id="res-type" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                        <select id="res-plan" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                        <input type="date" lang="ar-EG" id="res-from" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="الوصول">
+                        <input type="date" lang="ar-EG" id="res-to" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="المغادرة">
+                        <input id="res-adults" type="number" min="1" value="1" placeholder="بالغون" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input id="res-deposit" type="number" step="0.01" min="0" placeholder="عربون (اختياري)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                    </div>
+                    <div class="flex flex-wrap gap-2 mb-2">
+                        <button type="button" onclick="hotelCreateReservation()" class="bg-brand-600 text-white px-4 py-2 rounded-lg font-medium">إنشاء الحجز</button>
+                        <button type="button" onclick="loadHotels()" class="bg-gray-600 text-white px-4 py-2 rounded-lg font-medium">تحديث</button>
+                    </div>
+                    <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">رقم الحجز</th><th class="px-3 py-2 text-xs">النزيل</th><th class="px-3 py-2 text-xs">الفترة</th><th class="px-3 py-2 text-xs">الإجمالي (قبل الضريبة)</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="hotel-reservations-body"></tbody></table></div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-bold text-gray-900">لوحة الغرف (اليوم)</h3>
+                            <button type="button" onclick="loadHotelBoard()" class="bg-gray-600 text-white px-3 py-1 rounded-lg text-sm">تحديث</button>
+                        </div>
+                        <div class="table-responsive max-h-80 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الغرفة</th><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">النزيل/الحالة</th><th class="px-3 py-2 text-xs">النظافة</th></tr></thead><tbody id="hotel-board-body"></tbody></table></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-bold text-gray-900">حساب النزيل (Folio)</h3>
+                            <button type="button" onclick="loadHotelFolios()" class="bg-gray-600 text-white px-3 py-1 rounded-lg text-sm">تحديث الحسابات</button>
+                        </div>
+                        <select id="hotel-folio-select" onchange="loadHotelFolio()" class="p-2 border border-gray-300 rounded-lg bg-white w-full mb-2" aria-label="حساب النزيل"></select>
+                        <div id="hotel-folio-summary" class="text-sm mb-2"></div>
+                        <div class="table-responsive max-h-56 overflow-y-auto mb-2"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">البيان</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">النوع</th></tr></thead><tbody id="hotel-folio-body"></tbody></table></div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <select id="folio-service" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                            <input id="folio-service-qty" type="number" step="0.01" min="0.01" value="1" placeholder="الكمية" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <button type="button" onclick="hotelFolioService()" class="bg-gray-700 text-white px-3 py-2 rounded-lg">+ خدمة</button>
+                            <input id="folio-pay-amount" type="number" step="0.01" min="0.01" placeholder="مبلغ الدفع" class="p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="folio-pay-method" class="p-2 border border-gray-300 rounded-lg bg-white"><option value="cash">نقدي</option><option value="bank">بنك/بطاقة</option><option value="credit">آجل (شركة)</option></select>
+                            <button type="button" onclick="hotelFolioPayment()" class="bg-brand-600 text-white px-3 py-2 rounded-lg">تسجيل دفعة</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="hotel-status" class="text-xs" aria-live="polite"></div>
             </section>
 
             <!-- === COST CENTERS / DEPARTMENTAL P&L === -->
@@ -1901,7 +1999,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.60</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.61</span></p>
             </div>
         </footer>
 
@@ -2431,6 +2529,7 @@
             if (id === 'diving') loadDiving();
             if (id === 'kitchen') { loadKitchen(); try { loadFlash(true); } catch (e2) {} }
             if (id === 'housing') loadHousing();
+            if (id === 'hotels') loadHotels();
             if (id === 'controls') loadControls();
             if (id === 'settings') loadSettings(true);
             if (id === 'accounting') loadAccounting();
@@ -4754,6 +4853,219 @@
                 await loadAccounting();
             } catch (e) { _clearSystemStatus(e.message || 'فشل المسح', true); }
             finally { if (btn) { btn.disabled = false; btn.textContent = original; } }
+        }
+
+        // ---- Hotels / Serviced Apartments (Phase 1) ----
+        let _hotelRooms = []; let _hotelTypes = []; let _hotelPlans = []; let _hotelServices = [];
+        function _hotelStatus(text, error) { const el = document.getElementById('hotel-status'); if (!el) return; el.textContent = text || ''; el.className = 'text-xs ' + (error ? 'text-red-600 font-bold' : 'text-green-700'); }
+        function _hotelCell(text, cls) { const td = document.createElement('td'); td.className = cls || 'px-3 py-2'; td.textContent = text == null || text === '' ? '-' : String(text); return td; }
+        function _hotelFillSelect(id, rows, labelFn, emptyText) {
+            const el = document.getElementById(id); if (!el) return; const prev = el.value; el.replaceChildren();
+            const empty = document.createElement('option'); empty.value = ''; empty.textContent = emptyText; el.appendChild(empty);
+            (rows || []).forEach(r => { const o = document.createElement('option'); o.value = r.id; o.textContent = labelFn(r); el.appendChild(o); });
+            if (prev) el.value = prev;
+        }
+        async function hotelCreateProperty() {
+            const name = _val('hp-name').trim(); if (!name) { _hotelStatus('اسم المنشأة إلزامي.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/properties', { method: 'POST', body: JSON.stringify({
+                    name_ar: name, tourism_license: _val('hp-license') || null, tax_number: _val('hp-tax') || null,
+                    tourism_fee_percent: parseFloat(_val('hp-fee') || 0), free_cancel_days: parseInt(_val('hp-freecancel') || 1, 10) }) });
+                if (res.success === false) throw new Error(res.message || 'فشل الحفظ');
+                showToast('تم حفظ المنشأة'); await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل حفظ المنشأة', true); }
+        }
+        async function hotelCreateRoomType() {
+            const name = _val('hrt-name').trim(); if (!name) { _hotelStatus('اسم النوع إلزامي.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/room-types', { method: 'POST', body: JSON.stringify({
+                    property_id: _val('hotel-property') || null, name_ar: name, capacity: parseInt(_val('hrt-capacity') || 2, 10),
+                    standard_price: parseFloat(_val('hrt-price') || 0), extra_person_price: parseFloat(_val('hrt-extra') || 0) }) });
+                if (res.success === false) throw new Error(res.message || 'فشل الحفظ');
+                showToast('تم حفظ نوع الغرفة'); await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل حفظ النوع', true); }
+        }
+        async function hotelCreateRoom() {
+            const number = _val('hr-number').trim(); const typeId = _val('hr-type');
+            if (!number || !typeId) { _hotelStatus('رقم الغرفة ونوعها إلزاميان.', true); return; }
+            try {
+                const res = await fetchAPI('/hotels/rooms', { method: 'POST', body: JSON.stringify({
+                    property_id: _val('hotel-property') || null, room_type_id: parseInt(typeId, 10),
+                    room_number: number, floor: _val('hr-floor') || null }) });
+                if (res.success === false) throw new Error(res.message || 'فشل الحفظ');
+                showToast('تم حفظ الغرفة'); await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل حفظ الغرفة', true); }
+        }
+        async function hotelCreateReservation() {
+            const guest = _val('res-guest').trim(); const typeId = _val('res-type'); const from = _val('res-from'); const to = _val('res-to');
+            if (!guest || !typeId || !from || !to) { _hotelStatus('النزيل ونوع الغرفة وتاريخا الوصول والمغادرة إلزاميون.', true); return; }
+            const deposit = parseFloat(_val('res-deposit') || 0);
+            try {
+                const res = await fetchAPI('/hotels/reservations', { method: 'POST', body: JSON.stringify({
+                    property_id: _val('hotel-property') || null, guest_name: guest, guest_phone: _val('res-phone') || null,
+                    room_type_id: parseInt(typeId, 10), rate_plan_id: _val('res-plan') ? parseInt(_val('res-plan'), 10) : null,
+                    checkin_date: from, checkout_date: to, adults: parseInt(_val('res-adults') || 1, 10),
+                    deposit_amount: deposit, deposit_paid_now: deposit > 0, payment_method: 'cash' }) });
+                if (res.success === false) throw new Error(res.message || 'فشل إنشاء الحجز');
+                showToast('تم إنشاء الحجز ' + (res.reservation_number || '')); await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل إنشاء الحجز', true); }
+        }
+        async function hotelReservationAction(action, res) {
+            try {
+                let endpoint = '', payload = {};
+                if (action === 'confirm') { endpoint = `/hotels/reservations/${res.id}/confirm`; }
+                else if (action === 'checkin') {
+                    const num = window.prompt('رقم الغرفة الفعلية للتسكين:'); if (!num) return;
+                    const room = _hotelRooms.find(r => String(r.room_number) === String(num).trim());
+                    if (!room) { _hotelStatus('الغرفة غير موجودة في القائمة.', true); return; }
+                    const force = room.housekeeping_status !== 'clean' && room.housekeeping_status !== 'inspected'
+                        && window.confirm('الغرفة بحالة «' + (room.housekeeping_status === 'dirty' ? 'متسخة' : room.housekeeping_status) + '». التجاوز بصلاحية مدير؟');
+                    endpoint = `/hotels/reservations/${res.id}/check-in`; payload = { room_id: room.id, force: !!force };
+                } else if (action === 'deposit') {
+                    const amt = window.prompt('مبلغ العربون (نقدي):'); if (!amt) return;
+                    endpoint = `/hotels/reservations/${res.id}/deposit`; payload = { amount: parseFloat(amt), payment_method: 'cash' };
+                } else if (action === 'checkout') {
+                    if (!window.confirm('إغلاق المغادرة وتسوية حساب النزيل؟ سيتم ترحيل الليالي المتبقية وتطبيق العربون.')) return;
+                    const paid = window.prompt('مبلغ يدفعه النزيل نقدًا عند المغادرة (اتركه فارغًا إن كان مسددًا):', '');
+                    endpoint = `/hotels/reservations/${res.id}/check-out`;
+                    payload = paid ? { payments: [{ amount: parseFloat(paid), payment_method: 'cash' }] } : {};
+                } else if (action === 'cancel') {
+                    if (!window.confirm('إلغاء الحجز؟ سيُحتسب رسم إلغاء حسب سياسة المنشأة ويُسترد العربون الزائد.')) return;
+                    endpoint = `/hotels/reservations/${res.id}/cancel`; payload = { payment_method: 'cash' };
+                } else if (action === 'noshow') {
+                    if (!window.confirm('تسجيل عدم حضور واحتساب رسم الليلة الأولى؟')) return;
+                    endpoint = `/hotels/reservations/${res.id}/no-show`; payload = { payment_method: 'cash' };
+                }
+                const r = await fetchAPI(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+                if (r.success === false) throw new Error(r.message || 'فشل التنفيذ');
+                showToast('تم التنفيذ بنجاح'); await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل التنفيذ', true); }
+        }
+        async function loadHotels() {
+            try {
+                const [props, types, rooms, plans, services, reservations] = await Promise.all([
+                    fetchAPI('/hotels/properties'), fetchAPI('/hotels/room-types'), fetchAPI('/hotels/rooms'),
+                    fetchAPI('/hotels/rate-plans'), fetchAPI('/hotels/services'), fetchAPI('/hotels/reservations')]);
+                _hotelTypes = types.room_types || []; _hotelRooms = rooms.rooms || []; _hotelPlans = plans.rate_plans || []; _hotelServices = services.services || [];
+                _hotelFillSelect('hotel-property', props.properties || [], p => p.name_ar, 'اختر المنشأة (أو الأولى)');
+                _hotelFillSelect('hr-type', _hotelTypes, t => t.name_ar, 'اختر النوع');
+                _hotelFillSelect('res-type', _hotelTypes, t => `${t.name_ar} — ${_statementMoney(t.standard_price || 0)}`, 'نوع الغرفة');
+                _hotelFillSelect('res-plan', _hotelPlans, p => p.name_ar, 'خطة السعر الافتراضية');
+                _hotelFillSelect('folio-service', _hotelServices, s => `${s.name_ar} — ${_statementMoney(s.price || 0)}`, 'خدمة…');
+                // Rooms table
+                const rb = document.getElementById('hotel-rooms-body'); if (rb) {
+                    rb.replaceChildren();
+                    if (!_hotelRooms.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا غرف بعد'); td.colSpan = 4; tr.appendChild(td); rb.appendChild(tr); }
+                    _hotelRooms.forEach(room => { const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(room.room_number)); tr.appendChild(_hotelCell(room.room_type_name || '-'));
+                        tr.appendChild(_hotelCell(room.operational_status)); tr.appendChild(_hotelCell(room.housekeeping_status)); rb.appendChild(tr); });
+                }
+                // Reservations table
+                const tb = document.getElementById('hotel-reservations-body'); if (tb) {
+                    tb.replaceChildren(); const list = reservations.reservations || [];
+                    if (!list.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا حجوزات'); td.colSpan = 6; tr.appendChild(td); tb.appendChild(tr); }
+                    list.forEach(res => {
+                        const tr = document.createElement('tr');
+                        tr.appendChild(_hotelCell(res.reservation_number)); tr.appendChild(_hotelCell(res.guest_name));
+                        tr.appendChild(_hotelCell(`${String(res.checkin_date).slice(0, 10)} ← ${String(res.checkout_date).slice(0, 10)}`));
+                        tr.appendChild(_hotelCell(_statementMoney(res.total_net || 0))); tr.appendChild(_hotelCell(res.status));
+                        const act = document.createElement('td'); act.className = 'px-3 py-2';
+                        const mk = (label, action, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = (cls || 'bg-gray-100 hover:bg-gray-200') + ' px-2 py-1 rounded-lg text-xs font-medium ml-1'; b.addEventListener('click', () => hotelReservationAction(action, res)); act.appendChild(b); };
+                        if (res.status === 'tentative' || res.status === 'waitlist') mk('تأكيد', 'confirm', 'bg-green-100 text-green-800 hover:bg-green-200');
+                        if (res.status === 'confirmed') { mk('تسكين', 'checkin', 'bg-brand-100 text-brand-800 hover:bg-brand-200'); mk('عربون', 'deposit'); mk('إلغاء', 'cancel', 'bg-red-100 text-red-700 hover:bg-red-200'); mk('عدم حضور', 'noshow', 'bg-amber-100 text-amber-800 hover:bg-amber-200'); }
+                        if (res.status === 'inhouse') { mk('مغادرة', 'checkout', 'bg-brand-600 text-white hover:bg-brand-700'); mk('عربون', 'deposit'); }
+                        tr.appendChild(act); tb.appendChild(tr);
+                    });
+                }
+                const rf = document.getElementById('res-from'); const rt2 = document.getElementById('res-to');
+                if (rf && !rf.value) rf.value = _riyadhToday();
+                if (rt2 && !rt2.value) { const d = new Date(_riyadhToday() + 'T00:00:00'); d.setDate(d.getDate() + 1); rt2.value = d.toISOString().slice(0, 10); }
+                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport();
+                _hotelStatus('تم التحميل وجميع الحجوزات والحسابات محدثة.');
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل بيانات الفنادق', true); }
+        }
+        async function loadHotelBoard() {
+            const tb = document.getElementById('hotel-board-body'); if (!tb) return;
+            try {
+                const data = await fetchAPI(`/hotels/room-board?date=${_riyadhToday()}`); tb.replaceChildren();
+                const rows = data.rooms || [];
+                if (!rows.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا غرف'); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); return; }
+                rows.forEach(room => { const tr = document.createElement('tr');
+                    tr.appendChild(_hotelCell(room.room_number)); tr.appendChild(_hotelCell(room.room_type_name || '-'));
+                    tr.appendChild(_hotelCell(room.guest_name ? `${room.guest_name} (${room.reservation_status})` : room.operational_status));
+                    tr.appendChild(_hotelCell(room.housekeeping_status)); tb.appendChild(tr); });
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل لوحة الغرف', true); }
+        }
+        async function loadHotelFolios() {
+            try {
+                const data = await fetchAPI('/hotels/folios?status=open');
+                _hotelFillSelect('hotel-folio-select', data.folios || [], f => `#${f.id} — ${f.guest_name || ''} (${f.reservation_number || ''})`, 'اختر حساب نزيل مفتوح');
+                await loadHotelFolio();
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل حسابات النزلاء', true); }
+        }
+        async function loadHotelFolio() {
+            const folioId = _val('hotel-folio-select'); const tb = document.getElementById('hotel-folio-body'); const sum = document.getElementById('hotel-folio-summary');
+            if (!tb || !folioId) { if (sum) sum.textContent = 'اختر حساب نزيل لعرض بنوده.'; return; }
+            try {
+                const data = await fetchAPI(`/hotels/folios/${folioId}`); const folio = data.folio || {}; tb.replaceChildren();
+                if (sum) sum.textContent = `${folio.guest_name || ''} · رصيد الحساب: ${_statementMoney(folio.balance || 0)} ${folio.status || ''}`;
+                (folio.items || []).forEach(item => {
+                    const total = Number(item.amount || 0) + Number(item.vat_amount || 0) + Number(item.tourism_fee_amount || 0);
+                    const tr = document.createElement('tr');
+                    tr.appendChild(_hotelCell(String(item.created_at || '').slice(0, 10)));
+                    tr.appendChild(_hotelCell(item.description || item.item_type || '-'));
+                    tr.appendChild(_hotelCell(total > 0 ? _statementMoney(total) : '', 'px-3 py-2 font-mono text-right'));
+                    tr.appendChild(_hotelCell(total < 0 ? _statementMoney(-total) : '', 'px-3 py-2 font-mono text-right'));
+                    tr.appendChild(_hotelCell(item.item_type || '-')); tb.appendChild(tr);
+                });
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل حساب النزيل', true); }
+        }
+        async function hotelFolioService() {
+            const folioId = _val('hotel-folio-select'); const svcId = _val('folio-service');
+            if (!folioId || !svcId) { _hotelStatus('اختر حساب النزيل والخدمة أولًا.', true); return; }
+            try {
+                const res = await fetchAPI(`/hotels/folios/${folioId}/items`, { method: 'POST', body: JSON.stringify({
+                    item_type: 'service', service_id: parseInt(svcId, 10), quantity: parseFloat(_val('folio-service-qty') || 1) }) });
+                if (res.success === false) throw new Error(res.message || 'فشل إضافة الخدمة');
+                showToast('تمت إضافة الخدمة'); await loadHotelFolio(); await loadHotelFolios();
+            } catch (e) { _hotelStatus(e.message || 'فشل إضافة الخدمة', true); }
+        }
+        async function hotelFolioPayment() {
+            const folioId = _val('hotel-folio-select'); const amount = parseFloat(_val('folio-pay-amount') || 0);
+            if (!folioId || !(amount > 0)) { _hotelStatus('اختر حساب النزيل وأدخل مبلغًا موجبًا.', true); return; }
+            try {
+                const res = await fetchAPI(`/hotels/folios/${folioId}/payments`, { method: 'POST', body: JSON.stringify({
+                    amount, payment_method: _val('folio-pay-method') || 'cash' }) });
+                if (res.success === false) throw new Error(res.message || 'فشل تسجيل الدفعة');
+                showToast('تم تسجيل الدفعة'); await loadHotelFolio();
+            } catch (e) { _hotelStatus(e.message || 'فشل تسجيل الدفعة', true); }
+        }
+        async function runHotelNightAudit() {
+            try {
+                const payload = { date: _riyadhToday() }; const prop = _val('hotel-property'); if (prop) payload.property_id = parseInt(prop, 10);
+                const res = await fetchAPI('/hotels/night-audit/run', { method: 'POST', body: JSON.stringify(payload) });
+                if (res.success === false) throw new Error(res.message || 'فشل التدقيق الليلي');
+                showToast(res.duplicate ? 'التدقيق الليلي لهذا اليوم منفذ مسبقًا' : 'تم ترحيل رسوم الليلة بنجاح');
+                await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل التدقيق الليلي', true); }
+        }
+        async function loadHotelReport() {
+            try {
+                const rf = document.getElementById('hotel-rep-from'); const rt = document.getElementById('hotel-rep-to');
+                const today = _riyadhToday();
+                if (rf && !rf.value) rf.value = today.slice(0, 8) + '01';
+                if (rt && !rt.value) rt.value = today;
+                const q = new URLSearchParams(); q.set('from', _val('hotel-rep-from') || today); q.set('to', _val('hotel-rep-to') || today);
+                const data = await fetchAPI(`/hotels/reports/daily?${q.toString()}`);
+                _renderStatementSummary('hotel-report-summary', [
+                    ['إشغال %', Number(data.occupancy_percent || 0).toFixed(2) + '%'],
+                    ['متوسط سعر الليلة ADR', _statementMoney(data.adr || 0)],
+                    ['إيراد لكل غرفة متاحة RevPAR', _statementMoney(data.revpar || 0)],
+                    ['ليالي مباعة / متاحة', `${data.room_nights_sold || 0} / ${data.available_nights || 0}`],
+                    ['إيراد الغرف', _statementMoney(data.room_revenue || 0)],
+                    ['وصولات / مغادرات', `${data.arrivals || 0} / ${data.departures || 0}`]
+                ]);
+            } catch (e) { _hotelStatus(e.message || 'فشل تحميل مؤشرات الفنادق', true); }
         }
 
         async function loadGeneralLedger() {
