@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.67'
+        'version': '3.4.68'
     })
 
 # ============================================================
@@ -4764,6 +4764,8 @@ def add_internal_transfer(current_user):
         if not item:
             return jsonify({'success': False, 'message': 'Item not found'}), 400
         qty = float(data.get('quantity', 0) or 0)
+        if qty <= 0:
+            return jsonify({'success': False, 'message': 'كمية التحويل يجب أن تكون أكبر من صفر.'}), 400
         unit_cost = float(item.get('current_cost') or 0)
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO internal_transfers (transfer_number,item_id,quantity,from_store_id,to_store_id,from_center_id,to_center_id,notes,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
@@ -4779,6 +4781,11 @@ def add_internal_transfer(current_user):
         record_movement(cursor, db_type, current_user['company_id'], item['id'], 'in', qty, unit_cost,
                         store_id=data.get('to_store_id'), cost_center_id=data.get('to_center_id'),
                         reference_type='internal_transfer', reference_id=tid, notes=transfer_number)
+        audit_insert(cursor, db_type, current_user, 'create', 'internal_transfer', tid, None,
+                     {'transfer_number': transfer_number, 'item_id': item['id'], 'quantity': qty,
+                      'from_store_id': data.get('from_store_id'), 'to_store_id': data.get('to_store_id'),
+                      'from_center_id': data.get('from_center_id'), 'to_center_id': data.get('to_center_id'),
+                      'notes': data.get('notes', '')})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': tid, 'transfer_number': transfer_number})
     except Exception as e:
@@ -5677,7 +5684,7 @@ def export_purchase_requisition_xlsx(current_user):
     _tot_fill = PatternFill('solid', fgColor='DDEBF7')
     _money_fmt = '#,##0.00_);[Red](#,##0.00)'
     ws['A1'] = _crow.get('name_ar') or 'Z Cust Man ERP'; ws['A1'].font = Font(bold=True, size=16, color='1F3864')
-    ws['A2'] = 'طلب شراء (Purchase Requisition)'; ws['A2'].font = bold
+    ws['A2'] = 'طلب شراء'; ws['A2'].font = bold
     info = [
         ('رقم الطلب', pr.get('pr_number')),
         ('المستفيد', pr.get('center_name') or '-'),

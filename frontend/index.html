@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.67 -->
+    <!-- Z Cust Man ERP v3.4.68 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v53';
+      var SW_VERSION = 'v54';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.67</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.68</span></p>
         </div>
     </div>
 
@@ -925,6 +925,24 @@
                     <button onclick="openWorkOrderModal()" class="bg-purple-600 hover:bg-purple-700 text-white px-5 py-2 rounded-lg font-medium shadow-sm flex items-center gap-2">
                         <i class="fa-solid fa-plus"></i> أمر إنتاج جديد
                     </button>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <h3 class="font-bold text-gray-900 mb-3">قائمة إنتاج جديدة (BOM) — ربط منتج بمكوناته</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
+                        <input id="bom-code" placeholder="كود القائمة (BOM-001)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input id="bom-name" placeholder="اسم القائمة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <select id="bom-product" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                        <input id="bom-qty-produced" type="number" step="0.01" min="0.01" value="1" placeholder="الكمية المنتجة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-2 mb-2">
+                        <select id="bom-comp-item" class="p-2 border border-gray-300 rounded-lg bg-white md:col-span-2"></select>
+                        <input id="bom-comp-qty" type="number" step="0.01" min="0.01" placeholder="الكمية المطلوبة" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <button type="button" onclick="bomAddLine()" class="bg-gray-700 text-white px-3 py-2 rounded-lg">+ مكوّن</button>
+                    </div>
+                    <div id="bom-lines" class="text-xs text-gray-700 leading-6 mb-2"></div>
+                    <button type="button" onclick="hotelBomCreate()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium">حفظ قائمة الإنتاج</button>
+                    <span class="text-xs text-gray-500 mr-2">اختر الصنف المنتج النهائي أولًا، ثم أضف مكوناته — بعدها تظهر في قائمة BOM عند إنشاء أمر الإنتاج.</span>
                 </div>
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
@@ -2079,7 +2097,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.67</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.68</span></p>
             </div>
         </footer>
 
@@ -2283,6 +2301,49 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Maintenance Complete Modal (replaces prompt dialogs) -->
+    <div id="mo-complete-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-label="إنهاء أمر شغل">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="closeModal('mo-complete-modal')"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto"><div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+            <div class="relative transform overflow-hidden rounded-lg bg-white text-left shadow-xl sm:my-8 sm:w-full sm:max-w-md" onclick="event.stopPropagation()">
+                <div class="px-4 py-5 sm:p-6">
+                    <h3 class="text-lg font-bold text-gray-900 mb-4">إنهاء أمر الشغل — تكاليف الإقفال</h3>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">تكلفة العمالة (<span id="mo-labor-cur"></span>)</label>
+                    <input id="mo-labor" type="number" step="0.01" min="0" value="0" class="w-full p-2 border border-gray-300 rounded-lg mb-3">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">تكلفة قطع الغيار (<span id="mo-parts-cur"></span>)</label>
+                    <input id="mo-parts" type="number" step="0.01" min="0" value="0" class="w-full p-2 border border-gray-300 rounded-lg mb-4">
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="closeModal('mo-complete-modal')" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg font-medium">إلغاء</button>
+                        <button type="button" onclick="submitCompleteMO()" class="px-5 py-2 bg-brand-600 text-white rounded-lg font-medium">حفظ الإقفال</button>
+                    </div>
+                </div>
+            </div>
+        </div></div>
+    </div>
+
+    <!-- Hotel Check-in Modal (replaces prompt dialogs) -->
+    <div id="hotel-checkin-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-label="تسكين نزيل">
+        <div class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="closeModal('hotel-checkin-modal')"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto"><div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+            <div class="relative transform overflow-hidden rounded-lg bg-white text-left shadow-xl sm:my-8 sm:w-full sm:max-w-md" onclick="event.stopPropagation()">
+                <div class="px-4 py-5 sm:p-6">
+                    <h3 class="text-lg font-bold text-gray-900 mb-1">تسكين النزيل — اختر الغرفة الفعلية</h3>
+                    <p id="hc-guest" class="text-sm text-gray-600 mb-3"></p>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">الغرفة</label>
+                    <select id="hc-room" onchange="hotelCheckinRoomChanged()" class="w-full p-2 border border-gray-300 rounded-lg mb-2"></select>
+                    <p id="hc-room-state" class="text-xs text-gray-600 mb-3"></p>
+                    <label id="hc-force-row" class="hidden items-center gap-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+                        <input type="checkbox" id="hc-force"> الغرفة ليست نظيفة/جاهزة — التجاوز بصلاحية مدير
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="closeModal('hotel-checkin-modal')" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg font-medium">إلغاء</button>
+                        <button type="button" onclick="submitHotelCheckin()" class="px-5 py-2 bg-brand-600 text-white rounded-lg font-medium">تأكيد التسكين</button>
+                    </div>
+                </div>
+            </div>
+        </div></div>
     </div>
 
     <!-- Work Order Modal -->
@@ -3399,11 +3460,54 @@
                         if (_prevBom) _bsel.value = _prevBom;
                     }
                 } catch (e) { console.error('preload boms', e); }
+                loadBomFormItems();
             } catch (err) {
                 console.error(err);
             }
         }
 
+        let _bomLines = []; let _bomItemCosts = {};
+        async function loadBomFormItems() {
+            try {
+                const data = await fetchAPI('/items');
+                const items = data.items || [];
+                _bomItemCosts = {};
+                items.forEach(it => { _bomItemCosts[it.id] = Number(it.current_cost || it.standard_cost || 0); });
+                const fill = (id, emptyText) => {
+                    const el = document.getElementById(id); if (!el) return; const prev = el.value; el.replaceChildren();
+                    const o = document.createElement('option'); o.value = ''; o.textContent = emptyText; el.appendChild(o);
+                    items.forEach(it => { const op = document.createElement('option'); op.value = it.id; op.textContent = `${it.sku || ''} - ${it.name_ar || ''}`; el.appendChild(op); });
+                    if (prev) el.value = prev;
+                };
+                fill('bom-product', 'الصنف المنتج النهائي');
+                fill('bom-comp-item', 'صنف المكوّن');
+            } catch (e) { console.error(e); }
+        }
+        function bomAddLine() {
+            const itemId = _val('bom-comp-item'); const qty = parseFloat(_val('bom-comp-qty') || 0);
+            if (!itemId || !(qty > 0)) { showToast('اختر صنف المكوّن وأدخل كمية موجبة', 'danger'); return; }
+            const sel = document.getElementById('bom-comp-item');
+            const label = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : ('#' + itemId);
+            _bomLines.push({ component_item_id: parseInt(itemId, 10), quantity_required: qty, unit_cost: _bomItemCosts[itemId] || 0, _label: label });
+            const el = document.getElementById('bom-lines');
+            if (el) el.textContent = _bomLines.map((l, i) => `${i + 1}) ${l._label} × ${l.quantity_required}`).join('  |  ');
+            const q = document.getElementById('bom-comp-qty'); if (q) q.value = '';
+        }
+        async function hotelBomCreate() {
+            const code = _val('bom-code').trim(); const name = _val('bom-name').trim();
+            const productId = _val('bom-product'); const qtyP = parseFloat(_val('bom-qty-produced') || 1);
+            if (!code || !name || !productId) { showToast('كود القائمة واسمها والصنف المنتج إلزامية', 'danger'); return; }
+            if (!_bomLines.length) { showToast('أضف مكوّنًا واحدًا على الأقل للقائمة', 'danger'); return; }
+            try {
+                const res = await fetchAPI('/boms', { method: 'POST', body: JSON.stringify({
+                    code, name_ar: name, product_item_id: parseInt(productId, 10), quantity_produced: qtyP,
+                    bom_items: _bomLines.map(l => ({ component_item_id: l.component_item_id, quantity_required: l.quantity_required, unit_cost: l.unit_cost })) }) });
+                if (res.success === false) throw new Error(res.message || 'فشل حفظ القائمة');
+                showToast('تم حفظ قائمة الإنتاج — تظهر الآن عند إنشاء أمر الإنتاج');
+                _bomLines = []; const el = document.getElementById('bom-lines'); if (el) el.textContent = '';
+                await loadWorkOrders();
+            } catch (e) { showToast(e.message || 'فشل حفظ القائمة', 'danger'); }
+        }
         async function workOrderAction(action, wo) {
             const isConsume = action === 'consume';
             const msg = isConsume
@@ -3947,16 +4051,29 @@
             } catch (e) { console.error(e); }
         }
 
+        let _moCompleteId = null;
         async function completeMO(id) {
-            const labor = prompt('تكلفة العمالة (' + CURR.symbol + ')', '0');
-            if (labor === null) return;
-            const parts = prompt('تكلفة قطع الغيار (' + CURR.symbol + ')', '0');
-            if (parts === null) return;
-            const _labor = parseFloat(labor || 0); const _parts = parseFloat(parts || 0);
+            _moCompleteId = id;
+            const laborEl = document.getElementById('mo-labor'); const partsEl = document.getElementById('mo-parts');
+            if (laborEl) laborEl.value = '0';
+            if (partsEl) partsEl.value = '0';
+            const sym = (typeof CURR !== 'undefined' && CURR) ? CURR.symbol : '';
+            const lc = document.getElementById('mo-labor-cur'); if (lc) lc.textContent = sym;
+            const pc = document.getElementById('mo-parts-cur'); if (pc) pc.textContent = sym;
+            document.getElementById('mo-complete-modal')?.classList.remove('hidden');
+            if (laborEl) laborEl.focus();
+        }
+        async function submitCompleteMO() {
+            const id = _moCompleteId; if (!id) return;
+            const _laborRaw = (document.getElementById('mo-labor')?.value ?? '').trim();
+            const _partsRaw = (document.getElementById('mo-parts')?.value ?? '').trim();
+            const _labor = _laborRaw === '' ? 0 : parseFloat(_laborRaw);
+            const _parts = _partsRaw === '' ? 0 : parseFloat(_partsRaw);
             if (isNaN(_labor) || isNaN(_parts) || _labor < 0 || _parts < 0) {
                 showToast('أدخل تكلفتي عمالة وقطع غيار رقميتين صحيحتين (0 أو أكثر) ثم حاول مرة أخرى — لم يُحفظ الإقفال', 'danger');
                 return;
             }
+            closeModal('mo-complete-modal');
             let res;
             try {
                 res = await fetchAPI(`/maintenance-orders/${id}/complete`, { method: 'PUT', body: JSON.stringify({ labor_cost: _labor, parts_cost: _parts }) });
@@ -5091,17 +5208,57 @@
                 showToast('تم إنشاء الحجز ' + (res.reservation_number || '')); await loadHotels();
             } catch (e) { _hotelStatus(e.message || 'فشل إنشاء الحجز', true); }
         }
+        let _pendingCheckinRes = null;
+        function openHotelCheckinModal(res) {
+            _pendingCheckinRes = res;
+            const g = document.getElementById('hc-guest');
+            if (g) g.textContent = (res.guest_name || '') + ' — ' + (res.reservation_number || '');
+            const sel = document.getElementById('hc-room');
+            if (sel) {
+                const prev = sel.value; sel.replaceChildren();
+                const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'اختر الغرفة الفعلية'; sel.appendChild(empty);
+                (_hotelRooms || []).forEach(room => {
+                    const o = document.createElement('option'); o.value = room.id;
+                    o.textContent = `${room.room_number} — ${room.room_type_name || ''} (${room.housekeeping_status || ''}${room.operational_status !== 'available' ? ' — خارج الخدمة' : ''})`;
+                    sel.appendChild(o);
+                });
+                if (prev) sel.value = prev;
+            }
+            const fc = document.getElementById('hc-force'); if (fc) fc.checked = false;
+            hotelCheckinRoomChanged();
+            document.getElementById('hotel-checkin-modal')?.classList.remove('hidden');
+        }
+        function hotelCheckinRoomChanged() {
+            const sel = document.getElementById('hc-room');
+            const room = (_hotelRooms || []).find(r => String(r.id) === String((sel && sel.value) || ''));
+            const st = document.getElementById('hc-room-state');
+            const row = document.getElementById('hc-force-row');
+            const dirty = !!room && room.housekeeping_status !== 'clean' && room.housekeeping_status !== 'inspected';
+            if (st) st.textContent = room ? `حالة النظافة: ${room.housekeeping_status} — التشغيل: ${room.operational_status}` : 'اختر غرفة لعرض حالتها.';
+            if (row) {
+                row.classList.toggle('hidden', !dirty); row.classList.toggle('flex', !!dirty);
+                const fc = document.getElementById('hc-force');
+                if (fc) fc.disabled = !['admin', 'general_manager'].includes(window._myRole || '');
+            }
+        }
+        async function submitHotelCheckin() {
+            const res = _pendingCheckinRes;
+            const roomId = document.getElementById('hc-room')?.value;
+            if (!res || !roomId) { _hotelStatus('اختر الغرفة الفعلية للتسكين.', true); return; }
+            const force = !!document.getElementById('hc-force')?.checked;
+            closeModal('hotel-checkin-modal');
+            try {
+                const r = await fetchAPI(`/hotels/reservations/${res.id}/check-in`, { method: 'POST', body: JSON.stringify({ room_id: parseInt(roomId, 10), force }) });
+                if (r.success === false) throw new Error(r.message || 'فشل التسكين');
+                showToast('تم التسكين بنجاح'); _pendingCheckinRes = null; await loadHotels();
+            } catch (e) { _hotelStatus(e.message || 'فشل التسكين', true); }
+        }
         async function hotelReservationAction(action, res) {
             try {
                 let endpoint = '', payload = {};
                 if (action === 'confirm') { endpoint = `/hotels/reservations/${res.id}/confirm`; }
                 else if (action === 'checkin') {
-                    const num = window.prompt('رقم الغرفة الفعلية للتسكين:'); if (!num) return;
-                    const room = _hotelRooms.find(r => String(r.room_number) === String(num).trim());
-                    if (!room) { _hotelStatus('الغرفة غير موجودة في القائمة.', true); return; }
-                    const force = room.housekeeping_status !== 'clean' && room.housekeeping_status !== 'inspected'
-                        && window.confirm('الغرفة بحالة «' + (room.housekeeping_status === 'dirty' ? 'متسخة' : room.housekeeping_status) + '». التجاوز بصلاحية مدير؟');
-                    endpoint = `/hotels/reservations/${res.id}/check-in`; payload = { room_id: room.id, force: !!force };
+                    openHotelCheckinModal(res); return;
                 } else if (action === 'deposit') {
                     const amt = window.prompt('مبلغ العربون (نقدي):'); if (!amt) return;
                     endpoint = `/hotels/reservations/${res.id}/deposit`; payload = { amount: parseFloat(amt), payment_method: 'cash' };

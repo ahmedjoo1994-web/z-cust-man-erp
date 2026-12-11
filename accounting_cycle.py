@@ -205,7 +205,7 @@ def register_accounting_cycle(app, require_roles):
                 out["description"] = str(line.get("description") or "Opening balance"); lines.append(out)
             conn = app_helpers.get_db(); db_type = app_helpers.get_db_type(); cursor = conn.cursor(); p = _p(db_type); cid = current_user["company_id"]
             if app_helpers.is_period_closed(cursor, db_type, entry_day.isoformat()): raise ValueError("الفترة المحاسبية مغلقة.")
-            cursor.execute(f"SELECT id FROM journal_entries WHERE company_id={p} AND reference_type='opening_balance' AND description={p} LIMIT 1", (cid, "Opening balances " + period))
+            cursor.execute(f"SELECT id FROM journal_entries WHERE company_id={p} AND reference_type='opening_balance' AND description LIKE {p} LIMIT 1", (cid, "Opening balances " + period + "%"))
             if cursor.fetchone(): raise ValueError("يوجد رصيد افتتاحي لهذه الفترة.")
             jid = post_journal(cursor, db_type, cid, current_user.get("username"), entry_day.isoformat(), "Opening balances " + period + " — " + reason,
                                "opening_balance", None, lines)
