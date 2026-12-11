@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.63'
+        'version': '3.4.64'
     })
 
 # ============================================================
@@ -5309,6 +5309,8 @@ def stock_card(current_user, item_id):
 def _clean_cell(v):
     # openpyxl cannot write Decimal/datetime objects (PostgreSQL returns them) - normalize to float/str
     from decimal import Decimal as _Dec
+    if isinstance(v, bool):
+        return 'نعم' if v else 'لا'
     if isinstance(v, _Dec):
         return float(v)
     if isinstance(v, (datetime.datetime, datetime.date)):
@@ -5317,18 +5319,223 @@ def _clean_cell(v):
         return json.dumps(v, ensure_ascii=False, default=str)
     return v
 
-def _xlsx_response(rows, filename, headers=None):
+# Professional Excel styling shared by every export (and the PR document).
+_XL_TITLES = {
+    'items.xlsx': 'الأصناف والمخزون', 'recipes-cost.xlsx': 'تكاليف الوصفات',
+    'stock-card.xlsx': 'كارت صنف — حركات المخزون', 'departmental-pl.xlsx': 'قائمة الدخل القطاعية',
+    'cpor.xlsx': 'تكلفة الليلة المشغولة CPOR', 'variance.xlsx': 'انحرافات الاستهلاك (نظري مقابل فعلي)',
+    'trial-balance.xlsx': 'ميزان المراجعة', 'balance-sheet.xlsx': 'الميزانية العمومية',
+    'cash-flow.xlsx': 'قائمة التدفقات النقدية', 'cost-summary.xlsx': 'ملخص التكاليف حسب الحساب',
+    'inventory-value.xlsx': 'قيمة المخزون', 'depreciation.xlsx': 'إهلاك الأصول',
+    'receivables.xlsx': 'ذمم العملاء', 'payables.xlsx': 'ذمم الموردين',
+    'pos-sales.xlsx': 'المبيعات (نقاط البيع)', 'sales-returns.xlsx': 'مرتجعات المبيعات — الإشعارات الدائنة',
+    'purchase-requisitions.xlsx': 'طلبات الشراء', 'income-statement.xlsx': 'قائمة الدخل',
+    'changes-in-equity.xlsx': 'قائمة التغيرات في حقوق الملكية', 'general-ledger.xlsx': 'دفتر الأستاذ العام',
+    'ledger.xlsx': 'دفتر الأستاذ العام', 'template-items.xlsx': 'قالب استيراد الأصناف',
+    'template-occupancy.xlsx': 'قالب استيراد الإشغال',
+}
+_XL_LABELS = {
+    'sku': 'كود الصنف', 'name_ar': 'الاسم', 'name_en': 'الاسم (EN)', 'category': 'التصنيف', 'type': 'النوع',
+    'purchase_uom': 'وحدة الشراء', 'issue_uom': 'وحدة الصرف', 'conversion_factor': 'معامل التحويل',
+    'yield_percent': 'العائد %', 'execution_type': 'نوع التنفيذ', 'current_stock': 'الرصيد الحالي',
+    'current_cost': 'التكلفة الحالية', 'last_purchase_price': 'آخر سعر شراء', 'reorder_point': 'حد إعادة الطلب',
+    'max_stock': 'الحد الأقصى للمخزون', 'code': 'الكود', 'selling_price': 'سعر البيع',
+    'computed_cost': 'التكلفة المحسوبة', 'cost_pct': 'نسبة التكلفة %', 'target_cost_pct': 'المستهدف %',
+    'over_target': 'تجاوز المستهدف', 'date': 'التاريخ', 'reference': 'المرجع', 'reference_doc_id': 'المرجع',
+    'qty_in': 'وارد', 'qty_out': 'منصرف', 'balance_qty': 'الرصيد', 'unit_cost': 'تكلفة الوحدة',
+    'total_cost': 'إجمالي التكلفة', 'center': 'المركز', 'sale_type': 'نوع البيع', 'revenue': 'الإيراد',
+    'cost': 'التكلفة', 'credit_note_number': 'رقم الإشعار الدائن', 'original_sale': 'البيع الأصلي',
+    'return_date': 'تاريخ المرتجع', 'customer': 'العميل', 'reason': 'السبب', 'payment_method': 'طريقة الدفع',
+    'total_amount': 'الإجمالي', 'net_amount': 'الصافي', 'vat_amount': 'الضريبة', 'returned_lines': 'بنود مرتجعة',
+    'gross': 'الإجمالي قبل الضريبة', 'vat': 'الضريبة', 'net': 'الصافي', 'description': 'البيان',
+    'unit_code': 'كود الوحدة', 'record_date': 'التاريخ', 'occupied_nights': 'ليالي مشغولة', 'guests': 'النزلاء',
+    'standard_cost': 'التكلفة القياسية',
+}
+_XL_HEADER_FILL = None  # built lazily inside _xlsx_response (openpyxl import there)
+
+def _xl_title_for(filename):
+    base = str(filename or '').rsplit('/', 1)[-1]
+    if base in _XL_TITLES:
+        return _XL_TITLES[base]
+    for prefix, title in (('vat-', 'تقرير ضريبة القيمة المضافة'), ('flash-', 'الفلاش ريبورت اليومي')):
+        if base.startswith(prefix):
+            return title
+    stem = base[:-5] if base.endswith('.xlsx') else base
+    return stem.replace('-', ' ').replace('_', ' ').strip() or 'تقرير'
+
+def _xl_number_format(key, label):
+    text = f"{key} {label}".lower()
+    if 'pct' in str(key).lower() or 'percent' in str(key).lower() or '%' in str(label) or '٪' in str(label):
+        return '#,##0.00"%"'
+    if any(w in text for w in ('عدد', 'بنود', 'سطور', 'count', 'returned_lines', 'source_count', 'entry_count', 'leg_id', 'line_id')):
+        return '#,##0'
+    if any(w in text for w in ('quantity', 'qty', 'stock', 'nights', 'guests', 'كمية', 'ليالي', 'نزلاء')):
+        return '#,##0.###_);[Red](#,##0.###)'
+    return '#,##0.00_);[Red](#,##0.00)'
+
+def _xl_print_setup(ws, title, ncols, header_row=4):
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = 'landscape' if ncols > 6 else 'portrait'
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = f'1:{header_row}'
+    ws.page_margins.left = ws.page_margins.right = 0.4
+    ws.page_margins.top = ws.page_margins.bottom = 0.5
+    ws.oddHeader.center.text = title
+    ws.oddHeader.center.size = 11
+    ws.oddFooter.center.text = 'صفحة &P من &N'
+    ws.oddFooter.right.text = '&D'
+
+def _xlsx_response(rows, filename, headers=None, title=None, totals=None):
+    """Professional workbook: title + meta subtitle, dark-blue header row,
+    banded bordered data, formatted numbers/dates, frozen panes, filters,
+    fitted column widths, RTL sheet and print setup. `totals` lists column
+    keys/labels to sum into a styled grand-total row."""
     from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    rows = rows or []
+    # Columns = explicit headers, else union of row keys in first-seen order
+    # (ledger/SCE rows have varying keys; union avoids silently dropping them).
+    columns = list(headers) if headers else []
+    if not columns:
+        seen = set()
+        for r in rows:
+            for k in (r.keys() if isinstance(r, dict) else []):
+                if k not in seen:
+                    seen.add(k); columns.append(k)
+    if not columns:
+        columns = ['البيان']
+    labels = [_XL_LABELS.get(str(c), str(c).replace('_', ' ')) for c in columns]
+    title = title or _xl_title_for(filename)
+    ncols = len(columns)
     wb = Workbook()
     ws = wb.active
-    ws.title = "Sheet1"
-    headers = headers or (list(rows[0].keys()) if rows else [])
-    if headers:
-        ws.append(list(headers))
-        for r in rows:
-            ws.append([_clean_cell(r.get(h)) for h in headers])
-    elif not rows:
-        ws.append(['لا توجد بيانات'])
+    ws.title = re.sub(r'[\[\]:*?/\\]', ' ', title)[:31] or 'تقرير'
+    ws.sheet_view.rightToLeft = True
+    dark = '1F3864'
+    header_fill = PatternFill('solid', fgColor=dark)
+    band_fill = PatternFill('solid', fgColor='F2F2F2')
+    total_fill = PatternFill('solid', fgColor='DDEBF7')
+    thin = Side(style='thin', color='BFBFBF')
+    cell_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    last_col = get_column_letter(ncols)
+    # --- Title + subtitle ---
+    ws.merge_cells(f'A1:{last_col}1')
+    c1 = ws['A1']; c1.value = title
+    c1.font = Font(name='Calibri', bold=True, size=16, color=dark)
+    c1.alignment = Alignment(horizontal='center', vertical='center')
+    ws.row_dimensions[1].height = 26
+    ws.merge_cells(f'A2:{last_col}2')
+    generated = _today_riyadh().strftime('%Y-%m-%d %H:%M')
+    meta = f'تم الإنشاء: {generated} | عدد السجلات: {len(rows)}'
+    _stem = str(filename or '').rsplit('/', 1)[-1]
+    if _stem.startswith('vat-') and len(_stem) > 9:
+        meta += f" | الفترة: {_stem[4:-5] if _stem.endswith('.xlsx') else _stem[4:]}"
+    elif _stem.startswith('flash-') and len(_stem) > 11:
+        meta += f" | تاريخ اليوم: {_stem[6:-5] if _stem.endswith('.xlsx') else _stem[6:]}"
+    c2 = ws['A2']; c2.value = meta
+    c2.font = Font(name='Calibri', size=10, color='595959')
+    c2.alignment = Alignment(horizontal='center', vertical='center')
+    ws.row_dimensions[2].height = 17
+    ws.row_dimensions[3].height = 6
+    # --- Header row (row 4) ---
+    header_row = 4
+    for ci, label in enumerate(labels, start=1):
+        cell = ws.cell(row=header_row, column=ci, value=label)
+        cell.font = Font(name='Calibri', bold=True, size=11, color='FFFFFF')
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        cell.border = cell_border
+    ws.row_dimensions[header_row].height = 30
+    # --- Data rows ---
+    def _date_value(v):
+        if isinstance(v, datetime.datetime):
+            return v, 'yyyy-mm-dd hh:mm'
+        if isinstance(v, datetime.date):
+            return v, 'yyyy-mm-dd'
+        if isinstance(v, str):
+            m = re.match(r'^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?', v.strip())
+            if m:
+                try:
+                    if m.group(2):
+                        return datetime.datetime.fromisoformat(v.strip().replace(' ', 'T')), 'yyyy-mm-dd hh:mm'
+                    return datetime.date.fromisoformat(m.group(1)), 'yyyy-mm-dd'
+                except Exception:
+                    return v, None
+        return v, None
+    first_data_row = header_row + 1
+    for ri, r in enumerate(rows):
+        row_idx = first_data_row + ri
+        banded = (ri % 2 == 1)
+        for ci, col in enumerate(columns, start=1):
+            raw = r.get(col) if isinstance(r, dict) else None
+            cell = ws.cell(row=row_idx, column=ci)
+            key_text = str(col); label_text = labels[ci - 1]
+            is_date_col = any(w in f"{key_text} {label_text}".lower() for w in ('date', 'تاريخ', 'التاريخ'))
+            if isinstance(raw, bool):
+                cell.value = 'نعم' if raw else 'لا'
+            elif is_date_col:
+                converted, fmt = _date_value(raw)
+                cell.value = converted
+                if fmt:
+                    cell.number_format = fmt
+            else:
+                cell.value = _clean_cell(raw)
+            if isinstance(raw, bool):
+                pass
+            elif isinstance(cell.value, (int, float)):
+                cell.number_format = _xl_number_format(col, label_text)
+            cell.font = Font(name='Calibri', size=11, color='262626')
+            if banded:
+                cell.fill = band_fill
+            cell.border = cell_border
+            txt_len = len(str(cell.value or ''))
+            cell.alignment = Alignment(horizontal='right', vertical='center', wrap_text=txt_len > 60)
+        ws.row_dimensions[row_idx].height = 18
+    last_row = first_data_row + len(rows) - 1 if rows else header_row
+    if not rows:
+        ws.cell(row=first_data_row, column=1, value='لا توجد بيانات').font = Font(name='Calibri', size=11, color='595959')
+        last_row = first_data_row
+    # --- Optional grand-total row ---
+    if totals and rows:
+        total_row = last_row + 1
+        total_keys = set(totals)
+        for ci, col in enumerate(columns, start=1):
+            cell = ws.cell(row=total_row, column=ci)
+            cell.font = Font(name='Calibri', bold=True, size=11, color='1F3864')
+            cell.fill = total_fill
+            cell.border = Border(left=thin, right=thin, top=Side(style='double', color=dark), bottom=Side(style='double', color=dark))
+            cell.alignment = Alignment(horizontal='right', vertical='center')
+            if ci == 1:
+                cell.value = 'الإجمالي'
+            elif col in total_keys or labels[ci - 1] in total_keys:
+                ssum = 0.0; seen_num = False
+                for r in rows:
+                    v = r.get(col) if isinstance(r, dict) else None
+                    if isinstance(v, bool):
+                        continue
+                    try:
+                        ssum += float(v); seen_num = True
+                    except (TypeError, ValueError):
+                        continue
+                if seen_num:
+                    cell.value = round(ssum, 2)
+                    cell.number_format = _xl_number_format(col, labels[ci - 1])
+        ws.row_dimensions[total_row].height = 21
+        last_row = total_row
+    # --- Widths, freeze, filter, print ---
+    for ci, col in enumerate(columns, start=1):
+        letter = get_column_letter(ci)
+        width = len(str(labels[ci - 1])) + 4
+        for r in rows[:60]:
+            v = r.get(col) if isinstance(r, dict) else None
+            width = max(width, min(len(str(v or '')), 45) + 3)
+        ws.column_dimensions[letter].width = max(11, min(width, 46))
+    ws.freeze_panes = f'A{header_row + 1}'
+    ws.auto_filter.ref = f'A{header_row}:{last_col}{last_row}'
+    _xl_print_setup(ws, title, ncols, header_row)
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -5421,7 +5628,7 @@ def export_flash_xlsx(current_user):
             a['revenue'] += _sale_net_amount(s)
         a['cost'] += float(_cost_by_sale.get(s.get('id'), 0) or 0)
     cursor.close()
-    return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx')
+    return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx', totals=['revenue', 'cost'])
 
 # ============================================================
 # v3.4.6: EXPORT CENTER — every report/screen can be pulled as Excel,
@@ -5455,13 +5662,20 @@ def export_purchase_requisition_xlsx(current_user):
     food_total = round(sum(float(l['total_price'] or 0) for l in lines if l.get('execution_type') == 'food'), 2)
     general_total = round(sum(float(l['total_price'] or 0) for l in lines if l.get('execution_type') != 'food'), 2)
     from openpyxl import Workbook
-    from openpyxl.styles import Font, Alignment
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
     wb = Workbook()
     ws = wb.active
     ws.title = "طلب الشراء"
     ws.sheet_view.rightToLeft = True
     bold = Font(bold=True, size=13)
-    ws['A1'] = _crow.get('name_ar') or 'Z Cust Man ERP'; ws['A1'].font = Font(bold=True, size=16)
+    _hdr_fill = PatternFill('solid', fgColor='1F3864')
+    _hdr_font = Font(name='Calibri', bold=True, size=11, color='FFFFFF')
+    _thin = Side(style='thin', color='BFBFBF')
+    _border = Border(left=_thin, right=_thin, top=_thin, bottom=_thin)
+    _band = PatternFill('solid', fgColor='F2F2F2')
+    _tot_fill = PatternFill('solid', fgColor='DDEBF7')
+    _money_fmt = '#,##0.00_);[Red](#,##0.00)'
+    ws['A1'] = _crow.get('name_ar') or 'Z Cust Man ERP'; ws['A1'].font = Font(bold=True, size=16, color='1F3864')
     ws['A2'] = 'طلب شراء (Purchase Requisition)'; ws['A2'].font = bold
     info = [
         ('رقم الطلب', pr.get('pr_number')),
@@ -5478,40 +5692,55 @@ def export_purchase_requisition_xlsx(current_user):
         r += 1
     r += 1
     headers = ['م', 'كود الصنف', 'الصنف', f'الكمية المطلوبة', 'الوحدة', 'الرصيد الحالي', f'السعر التقديري ({curr_label})', f'الإجمالي ({curr_label})', 'النوع']
+    _hdr_row = r
     for c, h in enumerate(headers, start=1):
         cell = ws.cell(row=r, column=c, value=h)
-        cell.font = bold
-        cell.alignment = Alignment(horizontal='center')
+        cell.font = _hdr_font
+        cell.fill = _hdr_fill
+        cell.border = _border
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    ws.row_dimensions[_hdr_row].height = 30
     r += 1
+    _first_line_row = r
     for i, l in enumerate(lines, start=1):
-        ws.cell(row=r, column=1, value=i)
-        ws.cell(row=r, column=2, value=l.get('sku') or '')
-        ws.cell(row=r, column=3, value=l.get('item_name') or '')
-        ws.cell(row=r, column=4, value=float(l.get('quantity') or 0))
-        ws.cell(row=r, column=5, value=l.get('uom') or '')
-        ws.cell(row=r, column=6, value=float(l.get('current_stock') or 0))
-        ws.cell(row=r, column=7, value=float(l.get('estimated_price') or 0))
-        ws.cell(row=r, column=8, value=float(l.get('total_price') or 0))
-        ws.cell(row=r, column=9, value=l.get('execution_type') or '')
+        _vals = [i, l.get('sku') or '', l.get('item_name') or '', float(l.get('quantity') or 0),
+                 l.get('uom') or '', float(l.get('current_stock') or 0),
+                 float(l.get('estimated_price') or 0), float(l.get('total_price') or 0), l.get('execution_type') or '']
+        for c, _v in enumerate(_vals, start=1):
+            cell = ws.cell(row=r, column=c, value=_v)
+            cell.font = Font(name='Calibri', size=11, color='262626')
+            cell.border = _border
+            cell.alignment = Alignment(horizontal='right', vertical='center')
+            if c in (7, 8):
+                cell.number_format = _money_fmt
+            if i % 2 == 0:
+                cell.fill = _band
         r += 1
     r += 1
     for label, val in [('إجمالي أغذية', food_total), ('إجمالي عمومي', general_total), ('الإجمالي العام', round(food_total + general_total, 2))]:
-        ws.cell(row=r, column=7, value=label).font = bold
-        ws.cell(row=r, column=8, value=val).font = bold
+        _lc = ws.cell(row=r, column=7, value=label); _lc.font = bold; _lc.fill = _tot_fill; _lc.border = _border
+        _vc = ws.cell(row=r, column=8, value=val); _vc.font = bold; _vc.fill = _tot_fill; _vc.border = _border
+        _vc.number_format = _money_fmt
         r += 1
     for col, w in zip('ABCDEFGHI', [6, 14, 34, 16, 10, 15, 20, 18, 12]):
         ws.column_dimensions[col].width = w
+    ws.freeze_panes = f'A{_hdr_row + 1}'
+    ws.auto_filter.ref = f'A{_hdr_row}:I{max(_first_line_row, r - 4)}'
+    _xl_print_setup(ws, 'طلب شراء', 9, _hdr_row)
     ws2 = wb.create_sheet("الاعتمادات")
     ws2.sheet_view.rightToLeft = True
     ws2.append(['رقم الطلب', pr.get('pr_number')])
     ws2.append([])
     ws2.append(['الخطوة', 'الإجراء', 'المستخدم', 'الدور', 'التاريخ', 'ملاحظة'])
     for c in range(1, 7):
-        ws2.cell(row=3, column=c).font = bold
+        _hc = ws2.cell(row=3, column=c)
+        _hc.font = _hdr_font; _hc.fill = _hdr_fill; _hc.border = _border
+        _hc.alignment = Alignment(horizontal='center', vertical='center')
     for a in approvals:
         ws2.append([a.get('step'), a.get('action'), a.get('username'), a.get('role'), str(a.get('created_at') or '')[:19], a.get('note') or ''])
     for col, w in zip('ABCDEF', [18, 14, 18, 18, 22, 34]):
         ws2.column_dimensions[col].width = w
+    _xl_print_setup(ws2, 'اعتمادات طلب الشراء', 6, 3)
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -5545,7 +5774,7 @@ def export_departmental_pl_xlsx(current_user):
     rows = [{'المركز': r.get('center_name'), 'الإيراد': r.get('revenue'), 'التكاليف المباشرة + COGS': r.get('direct_costs'),
              'ضيافة/عاملين': r.get('complimentary_staff_cost'), 'هالك': r.get('spoilage_cost'),
              'المُحمّل': r.get('allocated_overhead'), 'صافي الربح': r.get('net_profit')} for r in data.get('departmental_pl', [])]
-    return _xlsx_response(rows, 'departmental-pl.xlsx')
+    return _xlsx_response(rows, 'departmental-pl.xlsx', totals=['الإيراد', 'التكاليف المباشرة + COGS', 'ضيافة/عاملين', 'هالك', 'المُحمّل', 'صافي الربح'])
 
 @app.route('/api/export/cpor.xlsx', methods=['GET'])
 @token_required
@@ -5553,16 +5782,17 @@ def export_cpor_xlsx(current_user):
     data = _call_view_json(cpor_report, current_user)
     rows = [{'المركز': r.get('center_name'), 'ليالي مشغولة': r.get('occupied_nights'), 'تكاليف مباشرة': r.get('direct_costs'),
              'تكاليف صرف مخزون': r.get('issue_costs'), 'إجمالي التكلفة': r.get('total_cost'), 'CPOR': r.get('cpor')} for r in data.get('cpor', [])]
-    return _xlsx_response(rows, 'cpor.xlsx')
+    return _xlsx_response(rows, 'cpor.xlsx', totals=['ليالي مشغولة', 'تكاليف مباشرة', 'تكاليف صرف مخزون', 'إجمالي التكلفة'])
 
 @app.route('/api/export/variance.xlsx', methods=['GET'])
 @token_required
 def export_variance_xlsx(current_user):
     data = _call_view_json(variance_report, current_user)
     rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('item_name'), 'نظري': r.get('theoretical_qty'),
-             'فعلي': r.get('actual_qty'), 'فرق الكمية': r.get('variance_qty'), 'فرق القيمة': r.get('variance_value'),
+             'فعلي': r.get('actual_qty'), 'خصم مبيعات POS': r.get('sales_deduction_qty'), 'هالك': r.get('spoilage_qty'),
+             'فرق الكمية': r.get('variance_qty'), 'فرق القيمة': r.get('variance_value'),
              'جرد فعلي': r.get('physical_qty'), 'رصيد دفتري': r.get('book_stock')} for r in data.get('variance', [])]
-    return _xlsx_response(rows, 'variance.xlsx')
+    return _xlsx_response(rows, 'variance.xlsx', totals=['نظري', 'فعلي', 'خصم مبيعات POS', 'هالك', 'فرق الكمية', 'فرق القيمة'])
 
 @app.route('/api/export/trial-balance.xlsx', methods=['GET'])
 @token_required
@@ -5571,7 +5801,7 @@ def export_trial_balance_xlsx(current_user):
     rows = [{'الكود': r.get('code'), 'الحساب': r.get('name_ar'), 'النوع': r.get('account_type'),
              'إجمالي مدين': float(r.get('total_debit') or 0), 'إجمالي دائن': float(r.get('total_credit') or 0),
              'رصيد مدين': r.get('balance_debit'), 'رصيد دائن': r.get('balance_credit')} for r in data.get('trial_balance', [])]
-    return _xlsx_response(rows, 'trial-balance.xlsx')
+    return _xlsx_response(rows, 'trial-balance.xlsx', totals=['إجمالي مدين', 'إجمالي دائن', 'رصيد مدين', 'رصيد دائن'])
 
 @app.route('/api/export/balance-sheet.xlsx', methods=['GET'])
 @token_required
@@ -5605,7 +5835,7 @@ def export_cost_summary_xlsx(current_user):
     data = _call_view_json(cost_summary_report, current_user)
     rows = [{'الحساب': r.get('account_name'), 'النوع': r.get('account_type'),
              'الإجمالي': float(r.get('total_amount') or 0), 'عدد القيود': r.get('entry_count')} for r in data.get('summary', [])]
-    return _xlsx_response(rows, 'cost-summary.xlsx', headers=['الحساب', 'النوع', 'الإجمالي', 'عدد القيود'])
+    return _xlsx_response(rows, 'cost-summary.xlsx', headers=['الحساب', 'النوع', 'الإجمالي', 'عدد القيود'], totals=['الإجمالي', 'عدد القيود'])
 
 @app.route('/api/export/inventory-value.xlsx', methods=['GET'])
 @token_required
@@ -5613,7 +5843,7 @@ def export_inventory_value_xlsx(current_user):
     data = _call_view_json(inventory_value_report, current_user)
     rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('name_ar'), 'الرصيد': float(r.get('current_stock') or 0),
              'التكلفة الحالية': float(r.get('current_cost') or 0), 'القيمة': float(r.get('total_value') or 0)} for r in data.get('inventory', [])]
-    return _xlsx_response(rows, 'inventory-value.xlsx', headers=['كود الصنف', 'الصنف', 'الرصيد', 'التكلفة الحالية', 'القيمة'])
+    return _xlsx_response(rows, 'inventory-value.xlsx', headers=['كود الصنف', 'الصنف', 'الرصيد', 'التكلفة الحالية', 'القيمة'], totals=['القيمة'])
 
 @app.route('/api/export/depreciation.xlsx', methods=['GET'])
 @token_required
@@ -5622,7 +5852,7 @@ def export_depreciation_xlsx(current_user):
     rows = [{'كود الأصل': r.get('asset_code'), 'الأصل': r.get('name_ar'), 'التكلفة': r.get('purchase_cost'),
              'القسط الشهري': r.get('monthly'), 'المُرحّل': r.get('posted'), 'المتبقي ترحيله': r.get('pending'),
              'القيمة الدفترية': r.get('book_value')} for r in data.get('depreciation', [])]
-    return _xlsx_response(rows, 'depreciation.xlsx')
+    return _xlsx_response(rows, 'depreciation.xlsx', totals=['التكلفة', 'القسط الشهري', 'المُرحّل', 'المتبقي ترحيله', 'القيمة الدفترية'])
 
 @app.route('/api/export/receivables.xlsx', methods=['GET'])
 @token_required
@@ -5630,7 +5860,7 @@ def export_receivables_xlsx(current_user):
     data = _call_view_json(receivables_report, current_user)
     rows = [{'العميل': r.get('customer_name'), 'المُحمّل': r.get('charged'), 'المحصّل': r.get('paid'),
              'المتبقي': r.get('outstanding')} for r in data.get('receivables', [])]
-    return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المتبقي'])
+    return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المتبقي'], totals=['المُحمّل', 'المحصّل', 'المتبقي'])
 
 @app.route('/api/export/payables.xlsx', methods=['GET'])
 @token_required
@@ -5638,7 +5868,7 @@ def export_payables_xlsx(current_user):
     data = _call_view_json(payables_report, current_user)
     rows = [{'المورد': r.get('supplier'), 'مشتريات': r.get('purchases_gross'), 'مدفوع': r.get('paid'),
              'المتبقي': r.get('outstanding')} for r in data.get('payables', [])]
-    return _xlsx_response(rows, 'payables.xlsx', headers=['المورد', 'مشتريات', 'مدفوع', 'المتبقي'])
+    return _xlsx_response(rows, 'payables.xlsx', headers=['المورد', 'مشتريات', 'مدفوع', 'المتبقي'], totals=['مشتريات', 'مدفوع', 'المتبقي'])
 
 @app.route('/api/export/pos-sales.xlsx', methods=['GET'])
 @token_required
@@ -5657,7 +5887,7 @@ def export_pos_sales_xlsx(current_user):
                      'الإجمالي': float(s.get('total_amount') or 0), 'الصافي (بدون ضريبة)': round(_sale_net_amount(s), 2),
                      'الضريبة': float(s.get('vat_amount') or 0), 'التكلفة': float(tc.get('tc') or 0)})
     cursor.close()
-    return _xlsx_response(rows, 'pos-sales.xlsx')
+    return _xlsx_response(rows, 'pos-sales.xlsx', totals=['الإجمالي', 'الصافي (بدون ضريبة)', 'الضريبة', 'التكلفة'])
 
 def _parse_tabular(upload):
     fname = (upload.filename or '').lower()
@@ -7175,7 +7405,7 @@ def export_sales_returns_xlsx(current_user):
             'total_cost': round(float(r.get('total_cost') or 0), 2),
             'returned_lines': len(r.get('items') or []),
         })
-    return _xlsx_response(rows, 'sales-returns.xlsx')
+    return _xlsx_response(rows, 'sales-returns.xlsx', totals=['total_amount', 'net_amount', 'vat_amount', 'total_cost'])
 
 
 @app.route('/api/export/vat.xlsx', methods=['GET'])
