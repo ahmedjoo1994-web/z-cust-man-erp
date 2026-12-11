@@ -2946,7 +2946,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.56'
+        'version': '3.4.57'
     })
 
 # ============================================================
@@ -6188,26 +6188,54 @@ def _clear_system_tables(cursor, db_type, p, company_id):
     Returns per-table deleted counts."""
     counts = {}
 
-    def _purge(table, where_clause, params):
-        cursor.execute(f"SELECT COUNT(*) AS c FROM {table} WHERE {where_clause}", tuple(params))
-        row = cursor.fetchone()
-        n = int(row['c'] if isinstance(row, dict) else row[0])
-        counts[table] = n
-        if n:
-            cursor.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(params))
-        return n
+    def _purge(table, where_clause, params, optional=False):
+        # Postgres aborts the whole transaction on any statement error, so
+        # probe optional tables inside a savepoint (SQLite needs none: a
+        # failed statement there does not abort the transaction, and an
+        # outermost RELEASE would commit early and break atomicity).
+        use_sp = db_type == 'postgres'
+        if use_sp:
+            cursor.execute("SAVEPOINT clear_purge")
+        try:
+            cursor.execute(f"SELECT COUNT(*) AS c FROM {table} WHERE {where_clause}", tuple(params))
+            row = cursor.fetchone()
+            n = int(row['c'] if isinstance(row, dict) else row[0])
+            counts[table] = n
+            if n:
+                cursor.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(params))
+            if use_sp:
+                cursor.execute("RELEASE SAVEPOINT clear_purge")
+            return n
+        except Exception as e:
+            if use_sp:
+                try:
+                    cursor.execute("ROLLBACK TO SAVEPOINT clear_purge")
+                    cursor.execute("RELEASE SAVEPOINT clear_purge")
+                except Exception:
+                    raise e
+            msg = str(e).lower(); tname = type(e).__name__
+            missing = (tname in ('UndefinedTable', 'UndefinedColumn')
+                       or 'no such table' in msg or 'does not exist' in msg
+                       or 'no such column' in msg)
+            if optional and missing:
+                counts[table] = 0
+                return 0
+            raise
 
     # 1. Journal lines + entries (financial core)
     _purge('journal_lines', f"journal_id IN (SELECT id FROM journal_entries WHERE company_id = {p})", [company_id])
     _purge('journal_entries', f"company_id = {p}", [company_id])
 
-    # 2. Sales / POS
-    _purge('pos_sale_items', f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})", [company_id])
-    _purge('pos_sales', f"company_id = {p}", [company_id])
-
-    # 3. Sales returns
+    # 2. Sales returns + package allocations BEFORE sales (FK: sales_returns.sale_id,
+    #    sales_return_items.sale_item_id, package_allocations.sale_id -> pos_sales/pos_sale_items)
     _purge('sales_return_items', f"return_id IN (SELECT id FROM sales_returns WHERE company_id = {p})", [company_id])
     _purge('sales_returns', f"company_id = {p}", [company_id])
+    _purge('package_allocations', f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})", [company_id], optional=True)
+    _purge('pos_sale_fingerprints', f"company_id = {p}", [company_id], optional=True)
+
+    # 3. Sales / POS items then sales
+    _purge('pos_sale_items', f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})", [company_id])
+    _purge('pos_sales', f"company_id = {p}", [company_id])
 
     # 4. Customer settlements (collections)
     _purge('customer_settlements', f"company_id = {p}", [company_id])
@@ -6248,28 +6276,25 @@ def _clear_system_tables(cursor, db_type, p, company_id):
     _purge('recipe_ingredients', f"recipe_id IN (SELECT id FROM recipes WHERE company_id = {p})", [company_id])
     _purge('recipes', f"company_id = {p}", [company_id])
 
-    # 15. Items
+    # 14b. Item/asset dependents BEFORE items/assets (FK: spoilage_log.item_id,
+    #      internal_transfers.item_id -> items; staff_custody.asset_id,
+    #      maintenance_orders.asset_id -> assets)
+    _purge('spoilage_log', f"company_id = {p}", [company_id])
+    _purge('internal_transfers', f"company_id = {p}", [company_id])
+    _purge('staff_custody', f"company_id = {p}", [company_id])
+    _purge('maintenance_orders', f"company_id = {p}", [company_id])
+
+    # 15. Assets then items (after bom_items/recipe_ingredients referenced them)
+    _purge('assets', f"company_id = {p}", [company_id])
     _purge('items', f"company_id = {p}", [company_id])
 
-    # 16. Customers
+    # 16. Sales orders then customers
+    _purge('sales_orders', f"company_id = {p}", [company_id], optional=True)
     _purge('customers', f"company_id = {p}", [company_id])
-
-    # 17. Assets + maintenance
-    _purge('maintenance_orders', f"company_id = {p}", [company_id])
-    _purge('assets', f"company_id = {p}", [company_id])
 
     # 18. Accommodation + occupancy
     _purge('occupancy_records', f"company_id = {p}", [company_id])
     _purge('accommodation_units', f"company_id = {p}", [company_id])
-
-    # 19. Staff custody
-    _purge('staff_custody', f"company_id = {p}", [company_id])
-
-    # 20. Spoilage
-    _purge('spoilage_log', f"company_id = {p}", [company_id])
-
-    # 21. Internal transfers
-    _purge('internal_transfers', f"company_id = {p}", [company_id])
 
     # 22. Labor timesheets
     _purge('labor_timesheets', f"company_id = {p}", [company_id])
@@ -6277,12 +6302,19 @@ def _clear_system_tables(cursor, db_type, p, company_id):
     # 23. Budgets
     _purge('budgets', f"company_id = {p}", [company_id])
 
-    # 24. Document reversals + idempotency + test archive
+    # 24. Periods (fresh start) + price lists + platform notifications for this company
+    _purge('accounting_periods', f"company_id = {p}", [company_id])
+    _purge('price_lists', f"company_id = {p}", [company_id], optional=True)
+    _purge('platform_notifications', f"ref_company_id = {p}", [company_id], optional=True)
+
+    # 25. Document reversals + idempotency (no FK to documents; safe anytime)
     _purge('document_reversals', f"company_id = {p}", [company_id])
     _purge('idempotency_keys', f"company_id = {p}", [company_id])
-    _purge('test_data_archive', f"1=1", [])  # clear the whole archive table
+    # NOTE: test_data_archive is intentionally KEPT — it holds the verified backup
+    # archive written by clear_system just before deletion. Purging it would destroy
+    # the only restore copy (and earlier code purged everything incl. other companies).
 
-    # 25. Alerts
+    # 26. Alerts
     _purge('alerts_tbl', f"company_id = {p}", [company_id])
 
     return counts
@@ -6314,7 +6346,7 @@ def clear_system(current_user):
 
     dry_run = bool(data.get('dry_run'))
     company_id = current_user['company_id']
-    conn = None
+    conn = None; cursor = None
     try:
         conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
 
@@ -6328,38 +6360,80 @@ def clear_system(current_user):
             'supplier_payments','customer_deposits','labor_timesheets','budgets','accounting_periods',
             'audit_log','sales_returns','sales_return_items','customer_settlements','petty_cash_expenses',
             'work_orders','production_boms','production_bom_items','test_data_archive','idempotency_keys',
-            'password_resets','alerts_tbl','welcome_messages','welcome_template_settings','document_reversals'
+            'password_resets','alerts_tbl','welcome_messages','welcome_template_settings','document_reversals',
+            'pos_sale_fingerprints','sales_orders','price_lists','platform_notifications'
         ]
-        _non_company_tables = {'users','chart_of_accounts','cost_centers','stores','cost_accounts','companies',
-                               'company_settings','password_resets','welcome_messages','welcome_template_settings',
-                               'test_data_archive','idempotency_keys','audit_log','document_reversals'}
-        before_counts = {}
-        for t in backup_tables:
+        # Child tables have NO company_id column: scope them via their parent
+        # (probing them with WHERE company_id raises on Postgres and ABORTS the
+        # whole transaction, which made the production clear fail outright).
+        _child_where = {
+            'journal_lines': f"journal_id IN (SELECT id FROM journal_entries WHERE company_id = {p})",
+            'pos_sale_items': f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})",
+            'package_allocations': f"sale_id IN (SELECT id FROM pos_sales WHERE company_id = {p})",
+            'sales_return_items': f"return_id IN (SELECT id FROM sales_returns WHERE company_id = {p})",
+            'grn_items': f"grn_id IN (SELECT id FROM goods_receipts WHERE company_id = {p})",
+            'pr_items': f"pr_id IN (SELECT id FROM purchase_requisitions WHERE company_id = {p})",
+            'pr_approvals': f"pr_id IN (SELECT id FROM purchase_requisitions WHERE company_id = {p})",
+            'production_bom_items': f"bom_id IN (SELECT id FROM production_boms WHERE company_id = {p})",
+            'recipe_ingredients': f"recipe_id IN (SELECT id FROM recipes WHERE company_id = {p})",
+            'platform_notifications': f"ref_company_id = {p}",
+        }
+        _kept_global = {'users','chart_of_accounts','cost_centers','stores','cost_accounts','companies',
+                        'company_settings','password_resets','welcome_messages','welcome_template_settings',
+                        'test_data_archive'}
+        _operational_tables = [t for t in backup_tables
+                               if t not in _kept_global and t != 'audit_log']
+
+        def _spec(table):
+            if table in _child_where:
+                return _child_where[table], [company_id]
+            if table in _kept_global:
+                return "1=1", []
+            return f"company_id = {p}", [company_id]
+
+        def _safe_rows(sql, params):
+            # Postgres: wrap probes in a savepoint so a missing optional table
+            # cannot abort the whole clear transaction.
+            if db_type == 'postgres':
+                cursor.execute("SAVEPOINT clear_probe")
             try:
-                if t in _non_company_tables:
-                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t}")
-                    row = cursor.fetchone()
-                else:
-                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t} WHERE company_id = {p}", (company_id,))
-                    row = cursor.fetchone()
-                before_counts[t] = int(row['c'] if isinstance(row, dict) else row[0])
-            except Exception:
-                before_counts[t] = 0
+                cursor.execute(sql, tuple(params))
+                rows = dict_fetchall(cursor, db_type)
+                if db_type == 'postgres':
+                    cursor.execute("RELEASE SAVEPOINT clear_probe")
+                return rows
+            except Exception as e:
+                if db_type == 'postgres':
+                    try:
+                        cursor.execute("ROLLBACK TO SAVEPOINT clear_probe")
+                        cursor.execute("RELEASE SAVEPOINT clear_probe")
+                    except Exception:
+                        raise e
+                msg = str(e).lower(); tname = type(e).__name__
+                if tname in ('UndefinedTable', 'UndefinedColumn') or 'no such table' in msg or 'does not exist' in msg or 'no such column' in msg:
+                    return []
+                raise
+
+        def _count_for(table):
+            where, params = _spec(table)
+            rows = _safe_rows(f"SELECT COUNT(*) AS c FROM {table} WHERE {where}", params)
+            if not rows:
+                return 0
+            r0 = rows[0]
+            return int(r0['c'] if isinstance(r0, dict) else r0[0])
+
+        def _rows_for(table):
+            where, params = _spec(table)
+            return _safe_rows(f"SELECT * FROM {table} WHERE {where}", params)
+
+        before_counts = {t: _count_for(t) for t in backup_tables}
 
         # sha256 of all operational row data (company-scoped)
         import hashlib, json as _json
         all_rows = []
         for t in backup_tables:
-            try:
-                if t in _non_company_tables:
-                    cursor.execute(f"SELECT * FROM {t}")
-                else:
-                    cursor.execute(f"SELECT * FROM {t} WHERE company_id = {p}", (company_id,))
-                rows = dict_fetchall(cursor, db_type)
-                for r in rows:
-                    all_rows.append({'t': t, 'r': r})
-            except Exception:
-                pass
+            for r in _rows_for(t):
+                all_rows.append({'t': t, 'r': r})
         backup_sha = hashlib.sha256(_json.dumps(all_rows, ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
 
         if dry_run:
@@ -6372,19 +6446,12 @@ def clear_system(current_user):
                             'company_id': company_id,
                             'will_keep': ['users','company_settings','chart_of_accounts','cost_centers','stores','cost_accounts']})
 
-        # ---- 2. Archive every row about to be deleted ----
+        # ---- 2. Archive every row about to be deleted (operational tables of
+        # THIS company only; kept tables and other companies are excluded) ----
         archive_rows = []
-        for t in backup_tables:
-            try:
-                if t in _non_company_tables:
-                    cursor.execute(f"SELECT * FROM {t}")
-                else:
-                    cursor.execute(f"SELECT * FROM {t} WHERE company_id = {p}", (company_id,))
-                rows = dict_fetchall(cursor, db_type)
-                for r in rows:
-                    archive_rows.append((t, _json.dumps(r, default=str)))
-            except Exception:
-                pass
+        for t in _operational_tables:
+            for r in _rows_for(t):
+                archive_rows.append((t, _json.dumps(r, default=str)))
         if archive_rows:
             if db_type == 'postgres':
                 from psycopg2.extras import execute_values
@@ -6400,22 +6467,20 @@ def clear_system(current_user):
 
         # ---- 4. Verify: trial balance must be zero ----
         cursor.execute(f"SELECT COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_id WHERE je.company_id = {p}", (company_id,))
-        gt = cursor.fetchone() or {}
+        gt = dict_fetchone(cursor, db_type) or {}
         gl_d = float(gt.get('d') or 0); gl_c = float(gt.get('c') or 0)
 
         # After-deletion counts
-        after_counts = {}
-        for t in backup_tables:
-            try:
-                if t in _non_company_tables:
-                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t}")
-                    row = cursor.fetchone()
-                else:
-                    cursor.execute(f"SELECT COUNT(*) AS c FROM {t} WHERE company_id = {p}", (company_id,))
-                    row = cursor.fetchone()
-                after_counts[t] = int(row['c'] if isinstance(row, dict) else row[0])
-            except Exception:
-                after_counts[t] = 0
+        after_counts = {t: _count_for(t) for t in backup_tables}
+
+        # Strict audit row inside the same transaction (direct insert; the
+        # swallow-errors audit_insert helper would mask a real failure here).
+        cursor.execute(
+            f"INSERT INTO audit_log (user_id,username,action,entity,entity_id,before_json,after_json,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
+            (current_user.get('id'), current_user.get('username'), 'clear_system', 'company', company_id, None,
+             _json.dumps({'reason': reason, 'backup_sha256': backup_sha,
+                          'deleted_counts': deleted_counts, 'archived_rows': len(archive_rows)}, default=str),
+             company_id))
 
         conn.commit()
         cursor.close()
@@ -6435,10 +6500,16 @@ def clear_system(current_user):
             'archived_rows': len(archive_rows)
         })
     except Exception as e:
+        try:
+            from flask import current_app
+            current_app.logger.exception('Clear system failed (company=%s)', company_id)
+        except Exception:
+            pass
         if conn:
             try: conn.rollback()
             except Exception: pass
-        try: cursor.close()
+        try:
+            if cursor is not None: cursor.close()
         except Exception: pass
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
