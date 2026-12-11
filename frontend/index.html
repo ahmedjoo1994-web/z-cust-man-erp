@@ -1421,6 +1421,20 @@
                     <button type="button" onclick="obSubmit()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg font-medium">ترحيل الرصيد الافتتاحي</button>
                 </div>
 
+                <div class="bg-white rounded-xl shadow-sm border border-red-200 p-5 mb-6" id="clear-system-card" data-admin-only style="display:none">
+                    <h3 class="font-bold text-red-700 mb-2">تصفير بيانات الشركة (مسح البيانات التشغيلية)</h3>
+                    <p class="text-sm text-gray-600 mb-3">يحذف كل البيانات التشغيلية للشركة الحالية فقط (مبيعات، مشتريات، مخزون، موردين، عملاء، قيود، مرتجعات، ذمم، تكاليف، أوامر إنتاج، ميزانيات...) مع أرشفتها احتياطيًا في <b>test_data_archive</b> وعرض SHA256 قبل الحذف. يبقي: <b>المستخدمين، الإعدادات، شجرة الحسابات، مراكز التكلفة، المخازن، حسابات التكلفة</b>. لا يمس أي شركة أخرى.</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
+                        <input id="clear-reason" required minlength="3" maxlength="500" placeholder="سبب المسح (3 أحرف على الأقل)" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
+                        <input id="clear-confirm-word" placeholder="اكتب: تصفير" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
+                    </div>
+                    <div class="flex flex-wrap gap-2 mb-2">
+                        <button type="button" onclick="clearSystemDryRun()" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg font-medium">معاينة فقط (بدون حذف)</button>
+                        <button type="button" id="clear-system-submit" onclick="clearSystemSubmit()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-medium">تصفير بيانات الشركة</button>
+                    </div>
+                    <div id="clear-system-status" class="text-xs whitespace-pre-line" aria-live="polite"></div>
+                </div>
+
                 <div class="grid grid-cols-1 gap-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5" id="income-statement-card">
                         <div class="flex flex-wrap gap-2 items-center mb-3">
@@ -4703,6 +4717,43 @@
             if (Math.abs(dr - cr) > .01) { showToast('الرصيد الافتتاحي غير متوازن', 'danger'); return; }
             try { const res = await fetchAPI('/periods/opening-balance', { method: 'POST', body: JSON.stringify({ period, entry_date, reason, lines }) }); if (res.success === false) throw new Error(res.message || 'فشل الترحيل');
                 showToast('تم ترحيل الأرصدة الافتتاحية'); window._obLines = []; obRender(); await loadAccounting(); } catch (e) { showToast(e.message || 'فشل ترحيل الرصيد الافتتاحي', 'danger'); }
+        }
+
+        function _clearSystemStatus(text, error) {
+            const el = document.getElementById('clear-system-status'); if (!el) return;
+            el.textContent = text; el.className = 'text-xs whitespace-pre-line ' + (error ? 'text-red-600 font-bold' : 'text-green-700');
+        }
+        function _clearSystemPayload(dryRun) {
+            const reason = (_val('clear-reason') || '').trim();
+            if (reason.length < 3 || reason.length > 500) throw new Error('سبب المسح إلزامي (3–500 حرف).');
+            return { confirm: true, reason, dry_run: !!dryRun };
+        }
+        async function clearSystemDryRun() {
+            let payload;
+            try { payload = _clearSystemPayload(true); } catch (e) { _clearSystemStatus(e.message, true); return; }
+            try {
+                const res = await fetchAPI('/admin/clear-system', { method: 'POST', body: JSON.stringify(payload) });
+                if (res.success === false) throw new Error(res.message || 'فشل');
+                _clearSystemStatus(`معاينة (لم يُحذف شيء):\nالشركة: ${res.company_id}\nSHA256 للنسخة الاحتياطية: ${res.backup_sha256}\nسيُبقى: ${(res.will_keep || []).join('، ')}\nعدد الصفوف الحالية بالجداول التشغيلية: ${Object.entries(res.before_counts || {}).filter(([k, v]) => v > 0 && !['users', 'chart_of_accounts', 'companies'].includes(k)).map(([k, v]) => k + '=' + v).join('، ') || 'لا توجد'}`);
+            } catch (e) { _clearSystemStatus(e.message || 'فشل المعاينة', true); }
+        }
+        async function clearSystemSubmit() {
+            const word = (_val('clear-confirm-word') || '').trim();
+            if (word !== 'تصفير') { _clearSystemStatus('اكتب كلمة التأكيد «تصفير» حرفيًا للمتابعة.', true); return; }
+            let payload;
+            try { payload = _clearSystemPayload(false); } catch (e) { _clearSystemStatus(e.message, true); return; }
+            if (!window.confirm('سيتم حذف كل البيانات التشغيلية للشركة الحالية نهائيًا مع أرشفتها احتياطيًا. هل أنت متأكد؟')) return;
+            const btn = document.getElementById('clear-system-submit'); const original = btn ? btn.textContent : '';
+            if (btn) { btn.disabled = true; btn.textContent = 'جارٍ المسح...'; }
+            try {
+                const res = await fetchAPI('/admin/clear-system', { method: 'POST', body: JSON.stringify(payload) });
+                if (res.success === false) throw new Error(res.message || 'فشل المسح');
+                const gl = res.gl || {};
+                _clearSystemStatus(`تم المسح بنجاح.\nSHA256 للنسخة الاحتياطية: ${res.backup_sha256}\nالصفوف المؤرشفة: ${res.archived_rows}\nميزان المراجعة بعد المسح: مدين ${gl.total_debit} / دائن ${gl.total_credit} — ${gl.trial_balance_zero ? 'أصفار ✓' : 'غير متوازن ✗'}\nالمحذوف: ${Object.entries(res.deleted_counts || {}).filter(([k, v]) => v > 0).map(([k, v]) => k + '=' + v).join('، ') || 'لا شيء'}`);
+                ['clear-reason', 'clear-confirm-word'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+                await loadAccounting();
+            } catch (e) { _clearSystemStatus(e.message || 'فشل المسح', true); }
+            finally { if (btn) { btn.disabled = false; btn.textContent = original; } }
         }
 
         async function loadGeneralLedger() {

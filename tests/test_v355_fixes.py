@@ -77,17 +77,25 @@ check("income after reversal: COGS=0", close(inc_after.get("cost_of_goods_sold_t
 check("income after reversal: net=0", close(inc_after.get("net_profit"), 0), inc_after.get("net_profit"))
 check("income after reversal: reconciliation", inc_after.get("reconciliation", {}).get("all_posted_journals_balanced") is True, inc_after.get("reconciliation"))
 
-# ---- Test 2: VAT Report ----
+# ---- Test 2: VAT Report (fresh sale so earlier reversal can't contaminate "before") ----
+vat_zero = c.get(f"/api/reports/vat?from={FROM}&to={TO}", headers=H).get_json()
+base_out = float((vat_zero.get("output") or {}).get("vat") or 0)
+r = c.post("/api/pos-sales", json=sale_payload, headers=H)
+check("VAT sale created", r.status_code == 200 and r.get_json().get("success"), (r.status_code, r.get_json()))
+vat_sale_id = r.get_json()["id"]
 vat_before = c.get(f"/api/reports/vat?from={FROM}&to={TO}", headers=H).get_json()
-check("VAT before: output VAT > 0", float((vat_before.get("output") or {}).get("vat") or 0) > 0, vat_before.get("output"))
+check("VAT before: output VAT increases by sale VAT",
+      close(float((vat_before.get("output") or {}).get("vat") or 0), base_out + 30), vat_before.get("output"))
 
-r = c.post(f"/api/documents/invoice/{sale_id}/reverse", json={"reason": "TEST VAT逆转", "reversal_date": today}, headers=H)
+r = c.post(f"/api/documents/invoice/{vat_sale_id}/reverse", json={"reason": "TEST VAT逆转", "reversal_date": today}, headers=H)
+check("VAT reverse accepted", r.get_json().get("success") is True, r.get_json())
+r2 = c.post(f"/api/documents/invoice/{vat_sale_id}/reverse", json={"reason": "TEST VAT逆转", "reversal_date": today}, headers=H)
 # Note: second reverse should return duplicate
-check("reverse duplicate returns duplicate", r.get_json().get("duplicate") is True, r.get_json())
+check("reverse duplicate returns duplicate", r2.get_json().get("duplicate") is True, r2.get_json())
 
 vat_after = c.get(f"/api/reports/vat?from={FROM}&to={TO}", headers=H).get_json()
-check("VAT after: output VAT = 0", close((vat_after.get("output") or {}).get("vat"), 0), vat_after.get("output"))
-check("VAT after: net VAT = 0", close((vat_after.get("net_vat_payable") or 0), 0), vat_after.get("net_vat_payable"))
+check("VAT after: output VAT back to base", close((vat_after.get("output") or {}).get("vat"), base_out), vat_after.get("output"))
+check("VAT after: net VAT back to base", close((vat_after.get("net_vat_payable") or 0), float((vat_zero.get("net_vat_payable") or 0)), 0.01), vat_after.get("net_vat_payable"))
 
 # ---- Test 3: Statement of Changes in Equity ----
 sce_before = c.get(f"/api/reports/changes-in-equity?from={FROM}&to={TO}", headers=H)
