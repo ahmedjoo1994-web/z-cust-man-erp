@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.68'
+        'version': '3.4.69'
     })
 
 # ============================================================
@@ -3383,17 +3383,39 @@ def complete_maintenance_order(current_user, order_id):
                 return _nonnegative_float(raw, key)
             except ValueError:
                 return _nonnegative_float(fallback or 0, key)
+        if (order.get('status') or '') == 'completed':
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': 'أمر الصيانة منجز بالفعل — لا يمكن إقفاله مرتين.'}), 400
         _labor = _amt('labor_cost', order.get('labor_cost') or 0)
         _parts = _amt('parts_cost', order.get('parts_cost') or 0)
+        _completed_day = str(data.get('completed_date') or _today_riyadh().isoformat())[:10]
+        # GL follow-through: completion costs hit expense 5130 paid from treasury,
+        # guarded like every other disbursement (manager override only).
+        _total_cost = round(float(_labor) + float(_parts), 2)
+        _journal_id = None; _cash_override = False
+        if _total_cost > 0.005:
+            _ok, _cash_override, _err = _cash_guard(cursor, db_type, current_user['company_id'], '1110', _total_cost, data, current_user)
+            if not _ok:
+                conn.rollback(); cursor.close()
+                return jsonify(_err), 400
+            if is_period_closed(cursor, db_type, _completed_day, current_user['company_id']):
+                conn.rollback(); cursor.close()
+                return jsonify({'success': False, 'message': 'الفترة المحاسبية مغلقة — لا يمكن ترحيل تكلفة الصيانة في هذا التاريخ.'}), 400
+            _journal_id = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
+                                       _completed_day, f"Maintenance completion {order.get('wo_number') or order_id}",
+                                       'maintenance_completion', order_id,
+                                       [{'account_code': '5130', 'debit': _total_cost, 'credit': 0, 'cost_center_id': order.get('cost_center_id')},
+                                        {'account_code': '1110', 'debit': 0, 'credit': _total_cost}])
         cursor.execute(f"""UPDATE maintenance_orders SET status='completed', completed_date={p}, labor_cost={p}, parts_cost={p}
             WHERE id={p} AND company_id={p}""",
-            (str(data.get('completed_date') or _today_riyadh().isoformat())[:10], _labor, _parts, order_id, current_user['company_id']))
+            (_completed_day, _labor, _parts, order_id, current_user['company_id']))
         if order.get('asset_id'):
             cursor.execute(f"UPDATE assets SET status='available' WHERE id={p} AND company_id={p}", (order['asset_id'], current_user['company_id']))
         audit_insert(cursor, db_type, current_user, 'complete', 'maintenance_order', order_id, None,
-                     {'labor_cost': _labor, 'parts_cost': _parts})
+                     {'labor_cost': _labor, 'parts_cost': _parts, 'journal_id': _journal_id, 'cash_override': _cash_override})
         conn.commit(); cursor.close()
-        return jsonify({'success': True, 'labor_cost': _labor, 'parts_cost': _parts})
+        return jsonify({'success': True, 'labor_cost': _labor, 'parts_cost': _parts,
+                        'journal_id': _journal_id, 'cash_override': _cash_override})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
@@ -5357,8 +5379,16 @@ _XL_LABELS = {
     'total_amount': 'الإجمالي', 'net_amount': 'الصافي', 'vat_amount': 'الضريبة', 'returned_lines': 'بنود مرتجعة',
     'gross': 'الإجمالي قبل الضريبة', 'vat': 'الضريبة', 'net': 'الصافي', 'description': 'البيان',
     'unit_code': 'كود الوحدة', 'record_date': 'التاريخ', 'occupied_nights': 'ليالي مشغولة', 'guests': 'النزلاء',
-    'standard_cost': 'التكلفة القياسية',
+    'standard_cost': 'التكلفة القياسية', 'pr_number': 'رقم الطلب', 'requested_by': 'مقدّم الطلب',
+    'created_at': 'تاريخ الإنشاء', 'center_name': 'المركز', 'item_name': 'الصنف', 'uom': 'الوحدة',
+    'quantity': 'الكمية', 'estimated_price': 'السعر التقديري', 'total_price': 'الإجمالي',
+    'status': 'الحالة', 'notes': 'ملاحظات',
 }
+
+def _pr_status_label(v):
+    return {'requested': 'بانتظار الاعتماد', 'pending': 'قيد الانتظار', 'approved': 'معتمد',
+            'rejected': 'مرفوض', 'completed': 'مكتمل', 'closed': 'مغلق', 'cancelled': 'ملغي',
+            'canceled': 'ملغي', 'open': 'مفتوح'}.get(str(v or '').strip().lower(), v)
 _XL_HEADER_FILL = None  # built lazily inside _xlsx_response (openpyxl import there)
 
 def _xl_title_for(filename):
@@ -5688,7 +5718,7 @@ def export_purchase_requisition_xlsx(current_user):
     info = [
         ('رقم الطلب', pr.get('pr_number')),
         ('المستفيد', pr.get('center_name') or '-'),
-        ('الحالة', pr.get('status')),
+        ('الحالة', _pr_status_label(pr.get('status'))),
         ('مقدّم الطلب', pr.get('requested_by') or '-'),
         ('تاريخ الطلب', str(pr.get('created_at') or '')[:19]),
         ('ملاحظات', pr.get('notes') or '-'),
@@ -5767,7 +5797,7 @@ def export_purchase_requisitions_xlsx(current_user):
         LEFT JOIN items i ON i.id = pi.item_id
         WHERE pr.company_id = {p} ORDER BY pr.id DESC, pi.id""", (current_user['company_id'],))
     rows = dict_fetchall(cursor, db_type); cursor.close()
-    out = [{'pr_number': r.get('pr_number'), 'المستفيد': r.get('center_name'), 'الحالة': r.get('status'),
+    out = [{'pr_number': r.get('pr_number'), 'المستفيد': r.get('center_name'), 'الحالة': _pr_status_label(r.get('status')),
             'مقدّم الطلب': r.get('requested_by'), 'تاريخ الطلب': str(r.get('created_at') or '')[:19],
             'كود الصنف': r.get('sku'), 'الصنف': r.get('item_name'), 'الوحدة': r.get('uom'),
             'الرصيد الحالي': float(r.get('current_stock') or 0), 'الكمية المطلوبة': float(r.get('quantity') or 0),

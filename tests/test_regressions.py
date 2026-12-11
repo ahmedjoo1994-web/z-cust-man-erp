@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v54" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v55" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -814,6 +814,7 @@ check("hotels phase2 housekeeping/maintenance/tourism/shams wired", "loadHotelPh
 check("hotels phase34 outlets/company-invoices/channel/portal wired", "loadHotelPhase34" in _fe_src and "hotelOutletAction" in _fe_src and "hotelCiGenerate" in _fe_src and "hotelChannelImport" in _fe_src and "/hotels-portal" in _fe_src)
 check("internal transfer audited + PR header Arabic + prompt-free modals + BOM form", "'internal_transfer', tid" in src and "ws['A2'] = 'طلب شراء'" in src and "mo-complete-modal" in _fe_src and "hotel-checkin-modal" in _fe_src and "bomAddLine" in _fe_src and "hotelBomCreate" in _fe_src)
 check("opening-balance duplicate guard uses LIKE prefix", "opening_balance' AND description LIKE" in (ROOT / "accounting_cycle.py").read_text(encoding="utf-8"))
+check("QA2 fixes: occupied rooms + maintenance GL + PR labels + BOM auto-code", "operational_status='occupied'" in (ROOT / "hotels.py").read_text(encoding="utf-8") and "'maintenance_completion'" in src and "'pr_number': 'رقم الطلب'" in src and "_pr_status_label" in src and "BOM-' + Date.now()" in _fe_src)
 
 _tb_p0, _ = tb_by_code()
 _r = c.post("/api/petty-cash", json={"employee_name": "RG-PETTY", "description": "فحص ترحيل", "amount": 9,
@@ -840,8 +841,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.68<" in _fe_src and "<!-- Z Cust Man ERP v3.4.68 -->" in _fe_src and "'version': '3.4.68'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v54" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.69<" in _fe_src and "<!-- Z Cust Man ERP v3.4.69 -->" in _fe_src and "'version': '3.4.69'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v55" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)

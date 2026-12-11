@@ -535,7 +535,7 @@ def register_hotels(app, require_roles):
                 return m.jsonify({"success": False, "message": "الغرفة غير موجودة."}), 404
             op = str(data.get("operational_status") or room.get("operational_status") or "available").strip()
             hk = str(data.get("housekeeping_status") or room.get("housekeeping_status") or "clean").strip()
-            if op not in ("available", "maintenance", "out_of_service"):
+            if op not in ("available", "maintenance", "out_of_service", "occupied"):
                 raise ValueError("حالة تشغيل غير صالحة.")
             if hk not in ("clean", "dirty", "cleaning", "inspected"):
                 raise ValueError("حالة نظافة غير صالحة.")
@@ -1006,6 +1006,8 @@ def register_hotels(app, require_roles):
             # First night charged at check-in; remaining nights at night audit / checkout.
             _charge_night_if_missing(cursor, db_type, current_user, folio, res, prop, rtype, plan, ci)
             cursor.execute(f"UPDATE hotel_reservations SET status='inhouse', room_id={p} WHERE id={p} AND company_id={p}", (int(room_id), reservation_id, cid))
+            # Occupied rooms must stop showing as available for new bookings.
+            cursor.execute(f"UPDATE hotel_rooms SET operational_status='occupied' WHERE id={p} AND company_id={p}", (int(room_id), cid))
             _apply_deposit(cursor, db_type, current_user, folio, res, today)
             audit(cursor, db_type, current_user, "check_in", "hotel_reservation", reservation_id,
                   {"room_id": int(room_id), "folio_id": folio_id, "stay_id": stay_id})
@@ -1294,7 +1296,7 @@ def register_hotels(app, require_roles):
             cursor.execute(f"UPDATE hotel_stays SET status='completed', actual_checkout={p} WHERE reservation_id={p} AND company_id={p}", (today, reservation_id, cid))
             cursor.execute(f"UPDATE hotel_reservations SET status='checked_out' WHERE id={p} AND company_id={p}", (reservation_id, cid))
             if res.get("room_id"):
-                cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='dirty' WHERE id={p} AND company_id={p}", (int(res["room_id"]), cid))
+                cursor.execute(f"UPDATE hotel_rooms SET housekeeping_status='dirty', operational_status='available' WHERE id={p} AND company_id={p}", (int(res["room_id"]), cid))
                 # Phase 2: checkout automatically opens a cleaning task for the room.
                 _create_hk_task(cursor, db_type, current_user, int(res["room_id"]), int(res["property_id"]),
                                 "checkout_clean", today, notes=f"تنظيف مغادرة {res.get('reservation_number') or ''}".strip(),
