@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.69 -->
+    <!-- Z Cust Man ERP v3.4.70 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v55';
+      var SW_VERSION = 'v56';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.69</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.70</span></p>
         </div>
     </div>
 
@@ -2097,7 +2097,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.69</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.70</span></p>
             </div>
         </footer>
 
@@ -2309,7 +2309,8 @@
         <div class="fixed inset-0 z-50 overflow-y-auto"><div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
             <div class="relative transform overflow-hidden rounded-lg bg-white text-left shadow-xl sm:my-8 sm:w-full sm:max-w-md" onclick="event.stopPropagation()">
                 <div class="px-4 py-5 sm:p-6">
-                    <h3 class="text-lg font-bold text-gray-900 mb-4">إنهاء أمر الشغل — تكاليف الإقفال</h3>
+                    <h3 class="text-lg font-bold text-gray-900 mb-1">إنهاء أمر الشغل — تكاليف الإقفال</h3>
+                    <p class="text-xs text-gray-500 mb-3">القيم المعبّأة هي المخططة/المسجلة على الأمر — عدّلها إلى التكلفة الفعلية قبل الحفظ.</p>
                     <label class="block text-sm font-medium text-gray-700 mb-1">تكلفة العمالة (<span id="mo-labor-cur"></span>)</label>
                     <input id="mo-labor" type="number" step="0.01" min="0" value="0" class="w-full p-2 border border-gray-300 rounded-lg mb-3">
                     <label class="block text-sm font-medium text-gray-700 mb-1">تكلفة قطع الغيار (<span id="mo-parts-cur"></span>)</label>
@@ -4045,18 +4046,19 @@
                 (mos.maintenance_orders || []).forEach(m => {
                     const tr = document.createElement('tr');
                     tr.innerHTML = `<td class="px-3 py-2 font-medium">${m.wo_number}</td><td class="px-3 py-2">${m.asset_name || '-'}</td><td class="px-3 py-2">${m.order_type}</td><td class="px-3 py-2">${m.status}</td>
-                        <td class="px-3 py-2">${m.status !== 'completed' ? `<button onclick="completeMO(${m.id})" class="text-green-600"><i class="fa-solid fa-check"></i></button>` : '-'}</td>`;
+                        <td class="px-3 py-2">${m.status !== 'completed' ? `<button onclick="completeMO(${m.id}, ${Number(m.labor_cost || 0)}, ${Number(m.parts_cost || 0)})" class="text-green-600"><i class="fa-solid fa-check"></i></button>` : '-'}</td>`;
                     tb2.appendChild(tr);
                 });
             } catch (e) { console.error(e); }
         }
 
         let _moCompleteId = null;
-        async function completeMO(id) {
+        async function completeMO(id, plannedLabor, plannedParts) {
             _moCompleteId = id;
             const laborEl = document.getElementById('mo-labor'); const partsEl = document.getElementById('mo-parts');
-            if (laborEl) laborEl.value = '0';
-            if (partsEl) partsEl.value = '0';
+            // Prefill the planned/recorded amounts (editable) instead of forcing 0.
+            if (laborEl) laborEl.value = String(Number(plannedLabor || 0));
+            if (partsEl) partsEl.value = String(Number(plannedParts || 0));
             const sym = (typeof CURR !== 'undefined' && CURR) ? CURR.symbol : '';
             const lc = document.getElementById('mo-labor-cur'); if (lc) lc.textContent = sym;
             const pc = document.getElementById('mo-parts-cur'); if (pc) pc.textContent = sym;
@@ -5329,15 +5331,22 @@
         }
         async function loadHotelBoard() {
             const tb = document.getElementById('hotel-board-body'); if (!tb) return;
+            const _boardError = (msg) => {
+                tb.replaceChildren();
+                const tr = document.createElement('tr'); const td = _hotelCell(msg || 'تعذر تحميل لوحة الغرف — حاول التحديث مرة أخرى');
+                td.colSpan = 4; td.className = 'px-3 py-2 text-red-600 font-bold'; tr.appendChild(td); tb.appendChild(tr);
+            };
             try {
-                const data = await fetchAPI(`/hotels/room-board?date=${_riyadhToday()}`); tb.replaceChildren();
+                const data = await fetchAPI(`/hotels/room-board?date=${_riyadhToday()}`);
+                if (data.success === false) { _boardError(data.message || 'تعذر تحميل لوحة الغرف — حاول التحديث مرة أخرى'); _hotelStatus(data.message || 'فشل تحميل لوحة الغرف', true); return; }
+                tb.replaceChildren();
                 const rows = data.rooms || [];
-                if (!rows.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا غرف'); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); return; }
+                if (!rows.length) { const tr = document.createElement('tr'); const td = _hotelCell('لا توجد غرف مسجلة بعد'); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); return; }
                 rows.forEach(room => { const tr = document.createElement('tr');
                     tr.appendChild(_hotelCell(room.room_number)); tr.appendChild(_hotelCell(room.room_type_name || '-'));
                     tr.appendChild(_hotelCell(room.guest_name ? `${room.guest_name} (${room.reservation_status})` : room.operational_status));
                     tr.appendChild(_hotelCell(room.housekeeping_status)); tb.appendChild(tr); });
-            } catch (e) { _hotelStatus(e.message || 'فشل تحميل لوحة الغرف', true); }
+            } catch (e) { _boardError(); _hotelStatus(e.message || 'فشل تحميل لوحة الغرف', true); }
         }
         async function loadHotelFolios() {
             try {

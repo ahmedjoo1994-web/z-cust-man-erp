@@ -2143,7 +2143,7 @@ def add_item(current_user):
             data.get('issue_uom') or data.get('uom', 'piece'), float(data.get('conversion_factor', 1) or 1),
             float(data.get('yield_percent', 100) or 100), data.get('execution_type', 'general'),
             float(data.get('reorder_point', 0) or 0), float(data.get('max_stock', 0) or 0),
-            float(data.get('last_purchase_price', data.get('current_cost', 0)) or 0),
+            float(data.get('last_purchase_price', 0) or 0),  # no purchase history yet: never seed gross-basis last price from net current_cost
         )
         if db_type == 'postgres':
             cursor.execute("""
@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.69'
+        'version': '3.4.70'
     })
 
 # ============================================================
@@ -4021,7 +4021,14 @@ def add_goods_receipt(current_user):
             net_unit, _vat_u, gross_unit = _split_amount(entered_unit, line_rate, line_treatment)
             last_gross = float(item.get('last_purchase_price') or 0)
             last_net = last_gross / (1 + line_rate / 100.0) if line_rate > 0 else last_gross
-            if last_net > 0 and net_unit > last_net * 1.05:
+            # Only warn against a real purchase baseline (same gross/net basis):
+            # items seeded with a cost but never purchased must not false-alarm.
+            _has_prior_purchase = False
+            if last_gross > 0:
+                cursor.execute(f"SELECT COUNT(*) AS c FROM grn_items gi JOIN goods_receipts gr ON gr.id = gi.grn_id WHERE gi.item_id = {p} AND gr.company_id = {p}", (item['id'], current_user['company_id']))
+                _hc = dict_fetchone(cursor, db_type) or {}
+                _has_prior_purchase = int(_hc.get('c') or 0) > 0
+            if _has_prior_purchase and last_net > 0 and net_unit > last_net * 1.05:
                 warnings.append({'item_id': item['id'], 'item_name': item.get('name_ar'), 'last_price': round(last_net, 2), 'new_price': round(net_unit, 2),
                                    'variance_pct': round((net_unit / last_net - 1) * 100, 2)})
             plans.append({
@@ -4447,21 +4454,51 @@ def add_pos_sale(current_user):
         for a in allocations:
             cursor.execute(f"INSERT INTO package_allocations (sale_id,cost_center_id,percent) VALUES ({p},{p},{p})",
                            (sale_id, a.get('cost_center_id'), float(a.get('percent', 0) or 0)))
+        # Package allocations (validated to sum 100) split revenue/VAT/COGS
+        # journal lines by cost center so the GL and departmental reports agree.
+        _allocs = [a for a in (allocations or []) if isinstance(a, dict) and a.get('cost_center_id')]
+        _use_allocs = bool(_allocs) and abs(sum(float(a.get('percent') or 0) for a in _allocs) - 100) <= 0.01
+        def _alloc_parts(amount):
+            parts = []; remaining = round(float(amount), 2)
+            for i, a in enumerate(_allocs):
+                if i == len(_allocs) - 1:
+                    amt = remaining
+                else:
+                    amt = round(float(amount) * float(a.get('percent') or 0) / 100.0, 2); remaining = round(remaining - amt, 2)
+                parts.append((amt, a.get('cost_center_id')))
+            return parts
         if total_amount > 0:
             _cash_code = _pos_debit_account(payment_method)
             _net_rev = round(net_amount, 2)
             _slines = [{'account_code': _cash_code, 'debit': round(total_amount, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')}]
             if _net_rev > 0:
-                _slines.append({'account_code': '4110', 'debit': 0, 'credit': _net_rev, 'cost_center_id': data.get('cost_center_id')})
+                if _use_allocs:
+                    for _amt, _cc in _alloc_parts(_net_rev):
+                        if _amt > 0:
+                            _slines.append({'account_code': '4110', 'debit': 0, 'credit': _amt, 'cost_center_id': _cc})
+                else:
+                    _slines.append({'account_code': '4110', 'debit': 0, 'credit': _net_rev, 'cost_center_id': data.get('cost_center_id')})
             if vat_amount > 0.005:
-                _slines.append({'account_code': '2130', 'debit': 0, 'credit': round(vat_amount, 2), 'cost_center_id': data.get('cost_center_id')})
+                if _use_allocs:
+                    for _amt, _cc in _alloc_parts(round(vat_amount, 2)):
+                        if _amt > 0:
+                            _slines.append({'account_code': '2130', 'debit': 0, 'credit': _amt, 'cost_center_id': _cc})
+                else:
+                    _slines.append({'account_code': '2130', 'debit': 0, 'credit': round(vat_amount, 2), 'cost_center_id': data.get('cost_center_id')})
             safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
                               f"POS sale {sale_number}", 'pos_sale', sale_id, _slines)
         if total_cost > 0:
+            _cogs_acct = '5130' if sale_type in ('complimentary', 'staff_meal') else '5110'
+            _clines = []
+            if _use_allocs:
+                for _amt, _cc in _alloc_parts(round(total_cost, 2)):
+                    if _amt > 0:
+                        _clines.append({'account_code': _cogs_acct, 'debit': _amt, 'credit': 0, 'cost_center_id': _cc})
+            else:
+                _clines.append({'account_code': _cogs_acct, 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')})
+            _clines.append({'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': data.get('cost_center_id')})
             safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
-                              f"COGS {sale_number}", 'pos_cogs', sale_id,
-                              [{'account_code': ('5130' if sale_type in ('complimentary', 'staff_meal') else '5110'), 'debit': round(total_cost, 2), 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
-                               {'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': data.get('cost_center_id')}])
+                              f"COGS {sale_number}", 'pos_cogs', sale_id, _clines)
         audit_insert(cursor, db_type, current_user, 'create', 'pos_sale', sale_id, None, {'sale_number': sale_number, 'total': total_amount, 'cost': total_cost})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': sale_id, 'sale_number': sale_number, 'total_amount': round(total_amount, 2),
@@ -5202,7 +5239,10 @@ def departmental_pl(current_user):
                 revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
         elif s.get('cost_center_id'):
             revenue[s['cost_center_id']] = revenue.get(s['cost_center_id'], 0) + amt
-        if s.get('cost_center_id'):
+        if s.get('sale_type') == 'package' and allocations_by_sale.get(s.get('id')):
+            for a in allocations_by_sale[s.get('id')]:
+                cogs[a['cost_center_id']] = cogs.get(a['cost_center_id'], 0) + sale_cost * float(a.get('percent') or 0) / 100.0
+        elif s.get('cost_center_id'):
             cogs[s['cost_center_id']] = cogs.get(s['cost_center_id'], 0) + sale_cost
     # Credit notes / sales returns reduce revenue + COGS in the return period.
     return_q = f"""SELECT sr.cost_center_id, COALESCE(SUM(sr.net_amount),0) AS revenue_return,
@@ -5377,7 +5417,7 @@ _XL_LABELS = {
     'cost': 'التكلفة', 'credit_note_number': 'رقم الإشعار الدائن', 'original_sale': 'البيع الأصلي',
     'return_date': 'تاريخ المرتجع', 'customer': 'العميل', 'reason': 'السبب', 'payment_method': 'طريقة الدفع',
     'total_amount': 'الإجمالي', 'net_amount': 'الصافي', 'vat_amount': 'الضريبة', 'returned_lines': 'بنود مرتجعة',
-    'gross': 'الإجمالي قبل الضريبة', 'vat': 'الضريبة', 'net': 'الصافي', 'description': 'البيان',
+    'gross': 'الإجمالي شامل الضريبة', 'vat': 'الضريبة', 'net': 'الصافي', 'description': 'البيان',
     'unit_code': 'كود الوحدة', 'record_date': 'التاريخ', 'occupied_nights': 'ليالي مشغولة', 'guests': 'النزلاء',
     'standard_cost': 'التكلفة القياسية', 'pr_number': 'رقم الطلب', 'requested_by': 'مقدّم الطلب',
     'created_at': 'تاريخ الإنشاء', 'center_name': 'المركز', 'item_name': 'الصنف', 'uom': 'الوحدة',
@@ -5644,29 +5684,15 @@ def export_stock_card_xlsx(current_user):
 @app.route('/api/export/flash.xlsx', methods=['GET'])
 @token_required
 def export_flash_xlsx(current_user):
-    _day = _parse_iso_date(request.args.get('date')) or _today_riyadh()
-    date_q = _day.isoformat()
-    _next_day = (_day + datetime.timedelta(days=1)).isoformat()
-    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    # Accurate aggregation in python (net revenue); raw-column range uses the index.
-    cursor.execute(f"SELECT ps.*, cc.name_ar AS center_name FROM pos_sales ps LEFT JOIN cost_centers cc ON ps.cost_center_id = cc.id WHERE ps.company_id = {p} AND ps.sale_date >= {p} AND ps.sale_date < {p}", (current_user['company_id'], date_q, _next_day))
-    sales = dict_fetchall(cursor, db_type)
-    _cost_by_sale = {}
-    _sale_ids = [s.get('id') for s in sales if s.get('id') is not None]
-    if _sale_ids:
-        _marks = ','.join([p] * len(_sale_ids))
-        cursor.execute(f"SELECT sale_id, COALESCE(SUM(total_cost),0) AS tc FROM pos_sale_items WHERE sale_id IN ({_marks}) GROUP BY sale_id", tuple(_sale_ids))
-        for _cr in dict_fetchall(cursor, db_type):
-            _cost_by_sale[_cr.get('sale_id')] = float(_cr.get('tc') or 0)
-    agg = {}
-    for s in sales:
-        key = (s.get('center_name') or '', s.get('sale_type') or '')
-        a = agg.setdefault(key, {'date': date_q, 'center': key[0], 'sale_type': key[1], 'revenue': 0.0, 'cost': 0.0})
-        if s.get('sale_type') not in ('complimentary', 'staff_meal'):
-            a['revenue'] += _sale_net_amount(s)
-        a['cost'] += float(_cost_by_sale.get(s.get('id'), 0) or 0)
-    cursor.close()
-    return _xlsx_response(list(agg.values()), f'flash-{date_q}.xlsx', totals=['revenue', 'cost'])
+    # Same source as the on-screen flash report (net of returns, spoilage in
+    # center cost) so screen and Excel can never diverge again.
+    data = _call_view_json(flash_report, current_user) or {}
+    rows = [{'التاريخ': data.get('date'), 'المركز': r.get('center'),
+             'الإيراد الصافي بعد المرتجعات': round(float(r.get('revenue') or 0), 2),
+             'التكلفة بعد المرتجعات وشاملة الهالك': round(float(r.get('cost') or 0), 2)}
+            for r in (data.get('by_center') or [])]
+    return _xlsx_response(rows, f"flash-{data.get('date')}.xlsx",
+                          totals=['الإيراد الصافي بعد المرتجعات', 'التكلفة بعد المرتجعات وشاملة الهالك'])
 
 # ============================================================
 # v3.4.6: EXPORT CENTER — every report/screen can be pulled as Excel,
@@ -5897,8 +5923,9 @@ def export_depreciation_xlsx(current_user):
 def export_receivables_xlsx(current_user):
     data = _call_view_json(receivables_report, current_user)
     rows = [{'العميل': r.get('customer_name'), 'المُحمّل': r.get('charged'), 'المحصّل': r.get('paid'),
+             'المرتجعات': round(float(r.get('returns') or 0), 2),
              'المتبقي': r.get('outstanding')} for r in data.get('receivables', [])]
-    return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المتبقي'], totals=['المُحمّل', 'المحصّل', 'المتبقي'])
+    return _xlsx_response(rows, 'receivables.xlsx', headers=['العميل', 'المُحمّل', 'المحصّل', 'المرتجعات', 'المتبقي'], totals=['المُحمّل', 'المحصّل', 'المرتجعات', 'المتبقي'])
 
 @app.route('/api/export/payables.xlsx', methods=['GET'])
 @token_required
@@ -6104,7 +6131,7 @@ def import_items_confirm(current_user):
                         (sku, name_ar, row.get('name_en',''), row.get('type','product'), issue_uom, cur_cost, cur_cost, 0,
                          row.get('category') or row.get('group'), row.get('purchase_uom') or issue_uom, issue_uom,
                          _fval(row, 'conversion_factor', default=1) or 1, _fval(row, 'yield_percent', default=100) or 100,
-                         row.get('execution_type','general'), _fval(row, 'reorder_point'), _fval(row, 'max_stock'), cur_cost, current_user['company_id']))
+                         row.get('execution_type','general'), _fval(row, 'reorder_point'), _fval(row, 'max_stock'), 0, current_user['company_id']))
                     new_id = cursor.fetchone()['id']
                 else:
                     cursor.execute(f"""INSERT INTO items (sku,name_ar,name_en,type,uom,standard_cost,current_cost,current_stock,category,purchase_uom,issue_uom,conversion_factor,yield_percent,execution_type,reorder_point,max_stock,last_purchase_price,company_id)
@@ -6112,7 +6139,7 @@ def import_items_confirm(current_user):
                         (sku, name_ar, row.get('name_en',''), row.get('type','product'), issue_uom, cur_cost, cur_cost, 0,
                          row.get('category') or row.get('group'), row.get('purchase_uom') or issue_uom, issue_uom,
                          _fval(row, 'conversion_factor', default=1) or 1, _fval(row, 'yield_percent', default=100) or 100,
-                         row.get('execution_type','general'), _fval(row, 'reorder_point'), _fval(row, 'max_stock'), cur_cost, current_user['company_id']))
+                         row.get('execution_type','general'), _fval(row, 'reorder_point'), _fval(row, 'max_stock'), 0, current_user['company_id']))
                     new_id = cursor.lastrowid
                 stock_in = _fval(row, 'current_stock')
                 if stock_in > 0:
@@ -7391,6 +7418,16 @@ def vat_report(current_user):
     output_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '2130', 'credit_debit', from_date, to_date)
     output_net = _income_ledger_amount(cursor, db_type, current_user['company_id'], from_date, to_date)
     output_gross = round(output_net + output_vat, 2)
+    # Per-rate detail is document-based (POS sales minus returns/reversals);
+    # hotel folio and other journal-only VAT is not in any sales document.
+    # Append it as an explicit residual row so detail always reconciles to
+    # the GL totals instead of silently understating them.
+    _detail_gross = round(sum(float(r.get('gross') or 0) for r in output_by_rate), 2)
+    _detail_vat = round(sum(float(r.get('vat') or 0) for r in output_by_rate), 2)
+    _res_gross = round(output_gross - _detail_gross, 2); _res_vat = round(output_vat - _detail_vat, 2)
+    if abs(_res_gross) > 0.005 or abs(_res_vat) > 0.005:
+        output_by_rate.append({'rate': None, 'gross': _res_gross, 'vat': _res_vat,
+                               'label': 'فواليو فنادق وقيود أخرى (تسوية مع الدفتر)', 'residual': True})
     input_details = []
     # Source rows retain supplier + rate detail; totals reconcile to journal VAT + reversal.
     input_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '1130', 'debit_credit', from_date, to_date)
@@ -7418,7 +7455,7 @@ def vat_report(current_user):
                     'currency': settings.get('base_currency'), 'default_vat_rate': settings.get('vat_rate'),
                     'output': {'gross': round(output_gross, 2), 'vat': round(output_vat, 2),
                                'net': round(output_net, 2),
-                               'by_rate': [{'vat_rate': float(r.get('rate') or 0), 'gross': round(float(r['gross'] or 0), 2), 'vat': round(float(r['vat'] or 0), 2)} for r in output_by_rate]},
+                               'by_rate': [{'vat_rate': float(r.get('rate') or 0), 'gross': round(float(r['gross'] or 0), 2), 'vat': round(float(r['vat'] or 0), 2), 'label': r.get('label'), 'residual': bool(r.get('residual'))} for r in output_by_rate]},
                     'input': {'gross': round(input_gross, 2), 'vat': round(input_vat, 2),
                               'net': round(input_gross - input_vat, 2), 'details': input_details},
                     'net_vat_payable': round(output_vat - input_vat, 2)})
@@ -7458,10 +7495,14 @@ def export_vat_xlsx(current_user):
     data = _call_view_json(vat_report, current_user) or {}
     output = data.get('output') or {}; inp = data.get('input') or {}
     rows = [
-        {'type': 'output_vat', 'description': 'Sales VAT (output)', 'gross': output.get('gross', 0), 'vat': output.get('vat', 0), 'net': output.get('net', 0)},
-        {'type': 'input_vat', 'description': 'Purchase VAT (input)', 'gross': inp.get('gross', 0), 'vat': inp.get('vat', 0), 'net': inp.get('net', 0)},
-        {'type': 'net_vat_payable', 'description': 'Net VAT payable', 'gross': '', 'vat': data.get('net_vat_payable', 0), 'net': ''},
+        {'type': 'ضريبة مخرجات', 'description': 'ضريبة المبيعات (مخرجات)', 'gross': output.get('gross', 0), 'vat': output.get('vat', 0), 'net': output.get('net', 0)},
+        {'type': 'ضريبة مدخلات', 'description': 'ضريبة المشتريات (مدخلات)', 'gross': inp.get('gross', 0), 'vat': inp.get('vat', 0), 'net': inp.get('net', 0)},
+        {'type': 'صافي مستحق', 'description': 'صافي الضريبة المستحقة', 'gross': '', 'vat': data.get('net_vat_payable', 0), 'net': ''},
     ]
+    for _r in (output.get('by_rate') or []):
+        _lbl = _r.get('label') or f"تفصيل مخرجات — نسبة {_r.get('vat_rate')}%"
+        rows.append({'type': 'تفصيل نسبة', 'description': _lbl, 'gross': _r.get('gross'), 'vat': _r.get('vat'),
+                     'net': round(float(_r.get('gross') or 0) - float(_r.get('vat') or 0), 2)})
     return _xlsx_response(rows, f'vat-{period}.xlsx')
 
 def _add_months(d, months):

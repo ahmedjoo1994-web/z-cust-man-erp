@@ -207,6 +207,20 @@ def register_hotels(app, require_roles):
             conn.commit()
         except Exception:
             conn.rollback()
+        # Repair legacy room statuses: rooms with an in-house guest are occupied;
+        # occupied rooms without one fall back to available (unless maintenance).
+        try:
+            cursor.execute("""UPDATE hotel_rooms SET operational_status='occupied'
+                WHERE operational_status='available'
+                AND EXISTS (SELECT 1 FROM hotel_reservations r WHERE r.company_id = hotel_rooms.company_id
+                            AND r.room_id = hotel_rooms.id AND r.status = 'inhouse')""")
+            cursor.execute("""UPDATE hotel_rooms SET operational_status='available'
+                WHERE operational_status='occupied'
+                AND NOT EXISTS (SELECT 1 FROM hotel_reservations r WHERE r.company_id = hotel_rooms.company_id
+                                AND r.room_id = hotel_rooms.id AND r.status = 'inhouse')""")
+            conn.commit()
+        except Exception:
+            conn.rollback()
         ready["done"] = True
 
     def ctx():
@@ -683,7 +697,7 @@ def register_hotels(app, require_roles):
                 FROM hotel_rooms r LEFT JOIN hotel_room_types t ON t.id=r.room_type_id
                 LEFT JOIN hotel_reservations res ON res.room_id=r.id AND res.status IN ('confirmed','inhouse')
                     AND res.checkin_date <= {p} AND res.checkout_date > {p}
-                WHERE r.company_id={p} AND r.is_active ORDER BY r.property_id, r.room_number""", (cid, day, day, cid))
+                WHERE r.company_id={p} AND r.is_active ORDER BY r.property_id, r.room_number""", (day, day, cid))
             return m.jsonify({"success": True, "date": day, "rooms": allrows(cursor, db_type)})
         finally:
             conn.rollback(); cursor.close()
