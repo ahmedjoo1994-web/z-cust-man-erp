@@ -2946,7 +2946,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.58'
+        'version': '3.4.59'
     })
 
 # ============================================================
@@ -6619,6 +6619,29 @@ def _vat_ledger_amount(cursor, db_type, company_id, account_code, direction,
     return round((cr - dr) if direction == 'credit_debit' else (dr - cr), 2)
 
 
+def _income_ledger_amount(cursor, db_type, company_id, from_date='', to_date=''):
+    """Net revenue (credit-debit) across all income accounts from journal lines.
+
+    This is the GL twin of the Income Statement revenue total, so the VAT
+    report's taxable base can never disagree with the ledger when documents
+    are reversed (including reversing a sales return itself).
+    """
+    p = _ph(db_type)
+    date_expr = "to_char(je.entry_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(je.entry_date AS TEXT),1,10)"
+    q = f"""SELECT COALESCE(SUM(jl.credit),0) - COALESCE(SUM(jl.debit),0) AS amt
+        FROM journal_lines jl
+        JOIN journal_entries je ON je.id=jl.journal_id
+        JOIN chart_of_accounts a ON a.id=jl.account_id
+        WHERE je.company_id={p} AND a.company_id={p} AND a.account_type='income'"""
+    params = [company_id, company_id]
+    if from_date:
+        q += f" AND {date_expr} >= {p}"; params.append(from_date)
+    if to_date:
+        q += f" AND {date_expr} <= {p}"; params.append(to_date)
+    cursor.execute(q, tuple(params)); row = dict_fetchone(cursor, db_type) or {}
+    return round(float(row.get('amt') or 0), 2)
+
+
 @app.route('/api/reports/vat', methods=['GET'])
 @token_required
 def vat_report(current_user):
@@ -6663,12 +6686,25 @@ def vat_report(current_user):
     cursor.execute(q2, tuple(params2))
     input_rows = dict_fetchall(cursor, db_type)
     # Sales returns reverse output VAT in the return period (including returns
-    # on sales originally invoiced in an earlier period).
+    # on sales originally invoiced in an earlier period). Returns that were
+    # themselves reversed must NOT be subtracted again: their mirror journals
+    # already reinstated the revenue/VAT in the GL.
+    reversed_return_ids = set()
+    try:
+        cursor.execute(f"SELECT doc_id FROM document_reversals WHERE company_id={p} AND doc_type='sales_return' AND mode='reverse'", (current_user['company_id'],))
+        reversed_return_ids = {int(r['doc_id'] if isinstance(r, dict) else r[0]) for r in cursor.fetchall()}
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        cursor = conn.cursor(); reversed_return_ids = set()
     rdate = "to_char(sr.return_date,'YYYY-MM-DD')" if db_type == 'postgres' else "substr(CAST(sr.return_date AS TEXT),1,10)"
     return_query = f"""SELECT COALESCE(ps.vat_rate,0) AS rate,
         COALESCE(SUM(sr.total_amount),0) AS gross_return, COALESCE(SUM(sr.vat_amount),0) AS vat_return
         FROM sales_returns sr JOIN pos_sales ps ON ps.id = sr.sale_id WHERE sr.company_id = {p}"""
     return_params = [current_user['company_id']]
+    if reversed_return_ids:
+        marks = ','.join([p] * len(reversed_return_ids))
+        return_query += f" AND sr.id NOT IN ({marks})"; return_params.extend(sorted(reversed_return_ids))
     if from_date:
         return_query += f" AND {rdate} >= {p}"; return_params.append(from_date)
     if to_date:
@@ -6676,19 +6712,51 @@ def vat_report(current_user):
     return_query += " GROUP BY COALESCE(ps.vat_rate,0)"
     cursor.execute(return_query, tuple(return_params))
     return_rows = dict_fetchall(cursor, db_type)
-    for ret in return_rows:
-        rate = float(ret.get('rate') or 0); gross_ret = float(ret.get('gross_return') or 0); vat_ret = float(ret.get('vat_return') or 0)
-        for out_row in output_by_rate:
-            if abs(float(out_row.get('rate') or 0) - rate) < 0.0001:
-                out_row['gross'] = float(out_row.get('gross') or 0) - gross_ret
-                out_row['vat'] = float(out_row.get('vat') or 0) - vat_ret
-                break
-        else:
-            output_by_rate.append({'rate': rate, 'gross': -gross_ret, 'vat': -vat_ret})
-    output_gross = sum(float(r['gross'] or 0) for r in output_by_rate)
-    # VAT amounts are sourced from actual output/input VAT journal accounts;
-    # reversal + correcting entries therefore restore both output and input VAT.
+
+    def _subtract_by_rate(rows):
+        for ret in rows:
+            rate = float(ret.get('rate') or 0); gross_ret = float(ret.get('gross_return', ret.get('gross')) or 0); vat_ret = float(ret.get('vat_return', ret.get('vat')) or 0)
+            for out_row in output_by_rate:
+                if abs(float(out_row.get('rate') or 0) - rate) < 0.0001:
+                    out_row['gross'] = float(out_row.get('gross') or 0) - gross_ret
+                    out_row['vat'] = float(out_row.get('vat') or 0) - vat_ret
+                    break
+            else:
+                output_by_rate.append({'rate': rate, 'gross': -gross_ret, 'vat': -vat_ret})
+
+    _subtract_by_rate(return_rows)
+
+    # Sales reversed directly as journals (journal_entry_reversal mirrors of the
+    # pos_sale journal) have no sales_returns document: subtract them here so
+    # the per-rate detail reconciles with the GL totals below.
+    jrev_query = f"""SELECT COALESCE(ps.vat_rate,0) AS rate,
+        COALESCE(SUM(ps.total_amount),0) AS gross, COALESCE(SUM(ps.vat_amount),0) AS vat
+        FROM pos_sales ps
+        JOIN journal_entries orig ON orig.reference_type='pos_sale' AND orig.reference_id=ps.id AND orig.company_id={p}
+        JOIN journal_entries rev ON rev.reference_type='journal_entry_reversal' AND rev.reference_id=orig.id AND rev.company_id={p}
+        WHERE ps.company_id={p}
+          AND NOT EXISTS (SELECT 1 FROM sales_returns sr WHERE sr.sale_id=ps.id)"""
+    jrev_params = [current_user['company_id'], current_user['company_id'], current_user['company_id']]
+    if from_date:
+        jrev_query += f" AND {sdate} >= {p}"; jrev_params.append(from_date)
+    if to_date:
+        jrev_query += f" AND {sdate} <= {p}"; jrev_params.append(to_date)
+    jrev_query += " GROUP BY COALESCE(ps.vat_rate,0)"
+    try:
+        cursor.execute(jrev_query, tuple(jrev_params))
+        _subtract_by_rate(dict_fetchall(cursor, db_type))
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        cursor = conn.cursor()
+
+    # Accounting-standard totals come from the GL control accounts, exactly
+    # like the Income Statement: net sales = income accounts (Cr-Dr),
+    # output VAT = account 2130 (Cr-Dr), gross = net + VAT. Document totals
+    # alone go stale when a return (or its reversal) is journal-mirrored.
     output_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '2130', 'credit_debit', from_date, to_date)
+    output_net = _income_ledger_amount(cursor, db_type, current_user['company_id'], from_date, to_date)
+    output_gross = round(output_net + output_vat, 2)
     input_details = []
     # Source rows retain supplier + rate detail; totals reconcile to journal VAT + reversal.
     input_vat = _vat_ledger_amount(cursor, db_type, current_user['company_id'], '1130', 'debit_credit', from_date, to_date)
@@ -6715,7 +6783,7 @@ def vat_report(current_user):
     return jsonify({'from': from_date, 'to': to_date, 'period': period,
                     'currency': settings.get('base_currency'), 'default_vat_rate': settings.get('vat_rate'),
                     'output': {'gross': round(output_gross, 2), 'vat': round(output_vat, 2),
-                               'net': round(output_gross - output_vat, 2),
+                               'net': round(output_net, 2),
                                'by_rate': [{'vat_rate': float(r.get('rate') or 0), 'gross': round(float(r['gross'] or 0), 2), 'vat': round(float(r['vat'] or 0), 2)} for r in output_by_rate]},
                     'input': {'gross': round(input_gross, 2), 'vat': round(input_vat, 2),
                               'net': round(input_gross - input_vat, 2), 'details': input_details},
