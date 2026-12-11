@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.73 -->
+    <!-- Z Cust Man ERP v3.4.74 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v59';
+      var SW_VERSION = 'v60';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.73</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.74</span></p>
         </div>
     </div>
 
@@ -2112,7 +2112,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.73</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.74</span></p>
             </div>
         </footer>
 
@@ -4000,7 +4000,7 @@
                         <td class="px-4 py-3">${s.sale_type}</td><td class="px-4 py-3">${(s.total_amount || 0).toFixed(2)}</td>
                         <td class="px-4 py-3">${saleCost.toFixed(2)}</td>
                         <td class="px-4 py-3">${s.sale_date ? new Date(s.sale_date).toLocaleDateString('ar-SA') : '-'}</td>
-                        <td class="px-4 py-3"><button type="button" class="bg-teal-50 text-teal-700 hover:bg-teal-100 px-2 py-1 rounded-lg text-xs font-medium ml-1" onclick="downloadAuthFile('/export/zatca-invoice.xml?sale_id=${s.id}','zatca-${s.sale_number || s.id}.xml')">ZATCA XML</button><button type="button" class="bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded-lg text-xs font-medium" onclick="downloadAuthFile('/export/zatca-qr.png?sale_id=${s.id}','zatca-qr-${s.sale_number || s.id}.png')">QR</button></td>`;
+                        <td class="px-4 py-3"><button type="button" class="bg-brand-50 text-brand-700 hover:bg-brand-100 px-2 py-1 rounded-lg text-xs font-medium ml-1" onclick="printSaleInvoice(${s.id})">طباعة فاتورة</button><button type="button" class="bg-teal-50 text-teal-700 hover:bg-teal-100 px-2 py-1 rounded-lg text-xs font-medium ml-1" onclick="downloadAuthFile('/export/zatca-invoice.xml?sale_id=${s.id}','zatca-${s.sale_number || s.id}.xml')">ZATCA XML</button><button type="button" class="bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded-lg text-xs font-medium" onclick="downloadAuthFile('/export/zatca-qr.png?sale_id=${s.id}','zatca-qr-${s.sale_number || s.id}.png')">QR</button></td>`;
                     appendDocumentActions(tr, 'invoice', s.id, s.sale_number || 'فاتورة'); tb.appendChild(tr);
                 });
                 setOptions('return-sale', window._salesCache, s => `${s.sale_number || '-'} — ${(parseFloat(s.total_amount || 0)).toFixed(2)}`, window._salesCache.length ? 'اختر البيع' : 'لا توجد مبيعات للإرجاع');
@@ -4352,40 +4352,122 @@
             } catch (e) { showToast('فشل تصدير Excel', 'danger'); }
         }
 
-        // ---- Clean printable document (Arabic-safe; user can print or save as PDF from the dialog) ----
-        function _printDoc(title, bodyHtml) {
+        // ---- Professional printable documents (shared shell for every print) ----
+        function _printEsc(v) {
+            return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        function _printDoc(title, bodyHtml, opts) {
+            opts = opts || {};
             const w = window.open('', '_blank');
             if (!w) { showToast('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى', 'danger'); return; }
             const curr = (typeof CURR !== 'undefined' && CURR) ? ((CURR.name || '') + ' ' + (CURR.symbol || '')).trim() : '';
             const company = window._companyName || 'نظام زد كوست';
+            const meta = window._companyMeta || {};
+            const nowStr = new Date().toLocaleString('ar-EG', { timeZone: 'Asia/Riyadh' });
+            let landscape = !!opts.landscape;
+            if (opts.landscape == null) {
+                try {
+                    const maxCols = Math.max(0, ...String(bodyHtml || '').split('<table').slice(1).map(t => (t.match(/<th[\s>]/g) || []).length));
+                    landscape = maxCols > 6;
+                } catch (e) { landscape = false; }
+            }
+            const companyLines = [
+                meta.tax_number ? 'الرقم الضريبي: ' + _printEsc(meta.tax_number) : '',
+                [meta.city || '', meta.postal_code || '', meta.address || ''].filter(Boolean).join(' — ')
+            ].filter(Boolean).map(x => '<div>' + x + '</div>').join('');
+            const sigBlock = opts.signatures
+                ? '<div class="sigs"><div class="sig"><div class="sig-line"></div><div>إعداد / توقيع</div></div><div class="sig"><div class="sig-line"></div><div>اعتماد / ختم الشركة</div></div><div class="sig"><div class="sig-line"></div><div>استلام العميل</div></div></div>'
+                : '';
             w.document.write(
-                '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + title + '</title>' +
-                '<style>body{font-family:Tahoma,Arial,sans-serif;margin:18px;color:#111}' +
-                '.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0284c7;padding-bottom:10px;margin-bottom:14px}' +
-                'h1{font-size:19px;margin:0;color:#0369a1}h2{font-size:16px;margin:4px 0 0}.meta{font-size:12px;text-align:left;color:#444;white-space:nowrap}' +
-                'table{border-collapse:collapse;width:100%;font-size:12.5px;margin:10px 0}' +
-                'th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}th{background:#f1f5f9}' +
+                '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + _printEsc(title) + '</title>' +
+                '<style>' +
+                '@page{size:A4;margin:12mm 10mm 16mm 10mm;@bottom-center{content:"صفحة " counter(page) " من " counter(pages);font-family:Tahoma,Arial,sans-serif;font-size:10px;color:#64748b}}' +
+                '@page landscape{size:A4 landscape;margin:10mm}' +
+                'body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;margin:0;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+                'body.landscape{page:landscape}' +
+                '.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1F3864;padding-bottom:10px;margin-bottom:14px}' +
+                'h1{font-size:20px;margin:0;color:#1F3864}h2{font-size:16px;margin:4px 0 0;color:#1F3864}' +
+                '.company-meta{font-size:11.5px;color:#475569;margin-top:4px;line-height:1.7}' +
+                '.meta{font-size:12px;text-align:left;color:#444;white-space:nowrap;line-height:1.8}' +
+                'table{border-collapse:collapse;width:100%;font-size:12px;margin:10px 0}' +
+                'thead{display:table-header-group}tfoot{display:table-footer-group}tr{page-break-inside:avoid}' +
+                'th,td{border:1px solid #BFBFBF;padding:6px 8px;text-align:right;vertical-align:middle}' +
+                'th{background:#1F3864;color:#fff;font-weight:700;text-align:center}' +
+                'tbody tr:nth-child(even) td{background:#F2F6FB}' +
+                'tfoot td{background:#DDEBF7;font-weight:700}' +
                 '.badge{border:1px solid #94a3b8;border-radius:10px;padding:1px 8px;font-size:11px}' +
-                'button{display:none!important}.foot{margin-top:18px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px}</style></head><body>' +
-                '<div class="head"><div><h1>' + company + '</h1><h2>' + title + '</h2></div>' +
-                '<div class="meta">التاريخ: ' + new Date().toLocaleString('ar-EG') + (curr ? '<br>العملة: ' + curr : '') + '</div></div>' +
+                '.sigs{display:flex;justify-content:space-between;gap:30px;margin-top:34px}' +
+                '.sig{flex:1;text-align:center;font-size:12px;color:#334155}.sig-line{border-bottom:1px solid #334155;height:38px;margin-bottom:6px}' +
+                '.qr{width:110px;height:110px}' +
+                'button{display:none!important}' +
+                '.foot{margin-top:16px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;display:flex;justify-content:space-between}' +
+                '</style></head><body class="' + (landscape ? 'landscape' : '') + '">' +
+                '<div class="head"><div><h1>' + _printEsc(company) + '</h1><div class="company-meta">' + companyLines + '</div><h2>' + _printEsc(title) + '</h2></div>' +
+                '<div class="meta">التاريخ: ' + _printEsc(nowStr) + (curr ? '<br>العملة: ' + _printEsc(curr) : '') + '</div></div>' +
                 bodyHtml +
-                '<div class="foot">Z Cust Man ERP — ' + company + '</div>' +
-                '<script>window.onload=function(){setTimeout(function(){window.print();},350);};<\/script>' +
+                sigBlock +
+                '<div class="foot"><span>Z Cust Man ERP — ' + _printEsc(company) + '</span><span>طُبع في ' + _printEsc(nowStr) + '</span></div>' +
+                '<script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script>' +
                 '</body></html>');
             w.document.close();
         }
 
         function printElements(title, ids) {
-            let html = '';
+            let html = ''; let wide = false;
             (ids || []).forEach(id => {
                 const el = document.getElementById(id);
                 if (!el) return;
-                if (el.tagName === 'TBODY') { const t = el.closest('table'); if (t) html += t.outerHTML; }
-                else html += el.innerHTML;
+                if (el.tagName === 'TBODY') {
+                    const t = el.closest('table');
+                    if (t) { html += t.outerHTML; if ((t.querySelectorAll('th').length || 0) > 6) wide = true; }
+                } else {
+                    html += el.innerHTML;
+                    const t = el.querySelector('table');
+                    if (t && (t.querySelectorAll('th').length || 0) > 6) wide = true;
+                }
             });
             if (!html.trim()) { showToast('اعرض التقرير أولاً ثم اطبع', 'danger'); return; }
-            _printDoc(title, html);
+            _printDoc(title, html, { landscape: wide });
+        }
+
+        async function printSaleInvoice(saleId) {
+            const sale = (window._salesCache || []).find(s => String(s.id) === String(saleId));
+            if (!sale) { showToast('الفاتورة غير موجودة في القائمة الحالية', 'danger'); return; }
+            let qrImg = '';
+            try {
+                const res = await fetch(`${API}/export/zatca-qr.png?sale_id=${sale.id}`, { headers: currentToken ? { 'Authorization': 'Bearer ' + currentToken } : {} });
+                if (res.ok) {
+                    const blob = await res.blob();
+                    qrImg = await new Promise(resolve => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result || '');
+                        reader.onerror = () => resolve('');
+                        reader.readAsDataURL(blob);
+                    });
+                }
+            } catch (e) { qrImg = ''; }
+            const money = v => (typeof _statementMoney === 'function' ? _statementMoney(v || 0) : Number(v || 0).toFixed(2));
+            const net = Number(sale.net_amount ?? (Number(sale.total_amount || 0) - Number(sale.vat_amount || 0)));
+            const vat = Number(sale.vat_amount || 0);
+            const gross = Number(sale.total_amount || 0);
+            const lines = (sale.items || []).map((it, i) => {
+                const lineNet = Number(it.net_amount ?? (Number(it.total_price || 0) - Number(it.vat_amount || 0)));
+                return '<tr><td>' + (i + 1) + '</td><td>' + _printEsc(it.item_name || it.recipe_name || it.sku || 'بند') + '</td><td>' + _printEsc(it.quantity ?? '-') + '</td><td>' + money(it.unit_price) + '</td><td>' + money(lineNet) + '</td></tr>';
+            }).join('');
+            const meta = window._companyMeta || {};
+            const html =
+                '<table><tbody>' +
+                '<tr><th>رقم الفاتورة</th><td>' + _printEsc(sale.sale_number || sale.id) + '</td><th>التاريخ</th><td>' + _printEsc(sale.sale_date ? String(sale.sale_date).slice(0, 16) : '-') + '</td></tr>' +
+                '<tr><th>العميل</th><td>' + _printEsc(sale.customer_name || 'عميل نقدي') + '</td><th>طريقة الدفع</th><td>' + _printEsc(sale.payment_method || '-') + '</td></tr>' +
+                '<tr><th>المركز</th><td>' + _printEsc(sale.center_name || '-') + '</td><th>الرقم الضريبي للمنشأة</th><td>' + _printEsc(meta.tax_number || '-') + '</td></tr>' +
+                '</tbody></table>' +
+                '<table><thead><tr><th>م</th><th>البيان</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي قبل الضريبة</th></tr></thead><tbody>' + lines + '</tbody>' +
+                '<tfoot><tr><td colspan="4">الإجمالي قبل الضريبة</td><td>' + money(net) + '</td></tr>' +
+                '<tr><td colspan="4">ضريبة القيمة المضافة (' + _printEsc(sale.vat_rate ?? '') + '%)</td><td>' + money(vat) + '</td></tr>' +
+                '<tr><td colspan="4">الإجمالي المستحق (شامل الضريبة)</td><td>' + money(gross) + '</td></tr></tfoot></table>' +
+                (qrImg ? '<div style="text-align:left;margin-top:6px"><img class="qr" src="' + qrImg + '"><div style="font-size:11px;color:#475569">فاتورة إلكترونية — امسح الرمز للتحقق</div></div>' : '') +
+                '<p style="font-size:12px;color:#475569;margin-top:10px">شكرًا لتعاملكم معنا — هذه الفاتورة إلكترونية ولا تحتاج ختمًا عند وجود رمز التحقق.</p>';
+            _printDoc('فاتورة مبيعات ' + (sale.sale_number || ''), html, { signatures: true });
         }
 
         async function printPR(prId) {
@@ -4846,6 +4928,7 @@
                     symbol: st.currency_symbol || ''
                 };
                 if (data.company && data.company.name_ar) window._companyName = data.company.name_ar;
+                window._companyMeta = { tax_number: st.tax_number || '', city: st.city || '', postal_code: st.postal_code || '', address: st.address || '' };
                 applyCurrency();
                 if (sel) sel.value = st.country_code || 'SA';
                 const cnAr = document.getElementById('company-name-ar'); if (cnAr && data.company) cnAr.value = data.company.name_ar || '';
