@@ -3185,7 +3185,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.70'
+        'version': '3.4.71'
     })
 
 # ============================================================
@@ -3908,7 +3908,7 @@ def approve_purchase_requisition(current_user, pr_id):
     action = data.get('action', 'approve')
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
-        cursor.execute(f"SELECT * FROM purchase_requisitions WHERE id = {p} LIMIT 1", (pr_id,))
+        cursor.execute(f"SELECT * FROM purchase_requisitions WHERE id = {p} AND company_id = {p} LIMIT 1", (pr_id, current_user['company_id']))
         pr = dict_fetchone(cursor, db_type)
         if not pr:
             return jsonify({'success': False, 'message': 'PR not found'}), 404
@@ -3919,7 +3919,7 @@ def approve_purchase_requisition(current_user, pr_id):
         if current_user.get('role') != 'admin' and current_user.get('role') != expected_role:
             return jsonify({'success': False, 'message': f'This step requires role: {expected_role}'}), 403
         new_status = 'rejected' if action == 'reject' else next_status
-        cursor.execute(f"UPDATE purchase_requisitions SET status = {p} WHERE id = {p}", (new_status, pr_id))
+        cursor.execute(f"UPDATE purchase_requisitions SET status = {p} WHERE id = {p} AND company_id = {p}", (new_status, pr_id, current_user['company_id']))
         cursor.execute(f"INSERT INTO pr_approvals (pr_id,step,action,user_id,username,role,note) VALUES ({p},{p},{p},{p},{p},{p},{p})",
                        (pr_id, pr['status'], action, current_user.get('id'), current_user.get('username'), current_user.get('role'), data.get('note','')))
         audit_insert(cursor, db_type, current_user, 'pr_' + action, 'purchase_requisition', pr_id, {'status': pr['status']}, {'status': new_status})
