@@ -115,7 +115,7 @@ rg = c.post("/api/goods-receipts", json={"supplier_name": supplier, "store_id": 
 payables = (c.get("/api/reports/payables", headers=H).get_json() or {}).get("payables") or []
 supplier_row = next((x for x in payables if str(x.get("supplier") or "").casefold() == supplier.casefold()), {})
 outstanding = float(supplier_row.get("outstanding") or 0); check("supplier outstanding verified", close(outstanding, 115), supplier_row)
-payment = {"supplier_name": supplier, "grn_id": grn_pay, "amount": 60, "payment_date": today, "payment_method": "cash", "notes": "TEST partial payment"}
+payment = {"supplier_name": supplier, "grn_id": grn_pay, "amount": 60, "payment_date": today, "payment_method": "cash", "notes": "TEST partial payment", "allow_cash_overdraft": True}
 r1 = c.post("/api/supplier-payments", json=payment, headers=H); check("partial supplier payment accepted", r1.status_code == 200 and r1.get_json().get("success"), r1.get_json())
 payment["amount"] = 56; payment["notes"] = "TEST payment over remaining outstanding"; r2 = c.post("/api/supplier-payments", json=payment, headers=H)
 check("excessive supplier payment rejected", r2.status_code == 400 and r2.get_json().get("success") is False, (r2.status_code, r2.get_json()))
@@ -129,7 +129,7 @@ payment_id = r3.get_json()["id"]; rev_payment = reversal("supplier_payment", pay
 # ---------- Confirmed 5: petty cash positive-only + zero/negative rejection + generated + reversal ----------
 def petty(amount, suffix):
     return c.post("/api/petty-cash", json={"employee_name": "TEST", "description": "TEST petty " + suffix, "amount": amount,
-                                            "expense_date": today, "payment_method": "cash"}, headers=H)
+                                            "expense_date": today, "payment_method": "cash", "allow_cash_overdraft": True}, headers=H)
 
 for i, value in enumerate((-1, -0.01, 0, "0", "-1", "", None, "not-a-number", float("nan"), float("inf"), float("-inf"))):
     response = petty(value, f"invalid-{i}"); check("petty rejects negative + zero + invalid " + repr(value), response.status_code == 400 and response.get_json().get("success") is False, (response.status_code, response.get_json()))

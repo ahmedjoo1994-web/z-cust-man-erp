@@ -130,9 +130,9 @@ r = c.post("/api/supplier-payments", json={"supplier_name": "TEST-V355-SUP", "gr
              "amount": 200, "payment_date": today, "payment_method": "cash"}, headers=H)
 check("overpayment rejected", r.status_code == 400 and r.get_json().get("success") is False, (r.status_code, r.get_json()))
 
-# Exact payment
+# Exact payment (admin override: this fixture does not seed treasury cash)
 r = c.post("/api/supplier-payments", json={"supplier_name": "TEST-V355-SUP", "grn_id": grn_id,
-             "amount": outstanding, "payment_date": today, "payment_method": "cash"}, headers=H)
+             "amount": outstanding, "payment_date": today, "payment_method": "cash", "allow_cash_overdraft": True}, headers=H)
 check("exact payment accepted", r.status_code == 200 and r.get_json().get("success"), (r.status_code, r.get_json()))
 
 # ---- Test 6: Petty Cash Negative/Zero Rejection ----
@@ -143,7 +143,7 @@ for amt in [-1, 0, "0", "-1"]:
 
 # Positive petty
 r = c.post("/api/petty-cash", json={"employee_name": "TEST", "description": "TEST petty", "amount": 50,
-                                     "expense_date": today}, headers=H)
+                                     "expense_date": today, "allow_cash_overdraft": True}, headers=H)
 check("positive petty accepted", r.status_code == 200 and r.get_json().get("success"), (r.status_code, r.get_json()))
 petty_id = r.get_json()["id"]
 

@@ -1029,6 +1029,48 @@ def _customer_credit_check(cursor, db_type, company_id, customer_id, new_amount)
         return f"تجاوز حد الائتمان للعميل {name}: الحد {limit:.2f}، المستحق {outstanding:.2f}، البيع الجديد {float(new_amount or 0):.2f}"
     return None
 
+_CASH_MANAGER_ROLES = ('admin', 'general_manager')
+
+def _cash_account_balance(cursor, db_type, company_id, code):
+    """Gl-debit-minus-credit balance of a cash/bank account (1110/1120)."""
+    p = _ph(db_type)
+    cursor.execute(f"""SELECT COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0) AS bal
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id
+        JOIN chart_of_accounts a ON a.id = jl.account_id
+        WHERE je.company_id = {p} AND a.company_id = {p} AND a.code = {p}""", (company_id, company_id, code))
+    row = dict_fetchone(cursor, db_type) or {}
+    return round(float(row.get('bal') or 0), 2)
+
+def _cash_guard(cursor, db_type, company_id, cash_code, amount, data, user):
+    """Prevent a disbursement from driving treasury/bank negative.
+
+    Returns (allowed, override_used, error_payload). When the balance cannot
+    cover the amount, the caller must reject with error_payload unless an
+    admin/general_manager explicitly passes allow_cash_overdraft=true
+    (override_used is then True so the caller can flag/audit it)."""
+    amt = round(float(amount or 0), 2)
+    if db_type == 'postgres':
+        # Serialize concurrent cash-outs on the same account inside this txn.
+        cursor.execute(f"SELECT pg_advisory_xact_lock(hashtext({ _ph(db_type) }))", (f"{company_id}:{cash_code}",))
+    balance = _cash_account_balance(cursor, db_type, company_id, cash_code)
+    shortfall = round(amt - balance, 2)
+    if shortfall <= 0.005:
+        return True, False, None
+    is_manager = str((user or {}).get('role') or '') in _CASH_MANAGER_ROLES
+    allow = bool((data or {}).get('allow_cash_overdraft'))
+    label = 'البنك' if cash_code == '1120' else 'الخزينة'
+    if allow and is_manager:
+        return True, True, None
+    message = (f"رصيد {label} ({cash_code}) الحالي {balance:.2f} لا يكفي لمبلغ الصرف {amt:.2f} "
+               f"(العجز {shortfall:.2f}). لن يتم الحفظ حتى يتوفر الرصيد أو تُخفَّض الدفعة"
+               + ("، أو يتجاوز مدير صراحةً (allow_cash_overdraft)." if is_manager
+                  else "، والتجاوز يحتاج صلاحية مدير (admin/general_manager)."))
+    payload = {'success': False, 'message': message, 'insufficient_cash': True,
+               'cash_account': cash_code, 'cash_balance': balance, 'amount': amt,
+               'shortfall': shortfall, 'cash_override_required': True,
+               'manager_override_allowed': is_manager}
+    return False, False, payload
+
 def _spoilage_by_center(cursor, db_type, company_id, from_date=None, to_date=None):
     """Single source of truth for spoilage: GL debits on 5130 from spoilage journals and
     item-deletion write-offs (so deleted items are included). Returns {center_id_or_None: amount}."""
@@ -2998,7 +3040,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.61'
+        'version': '3.4.62'
     })
 
 # ============================================================
@@ -3474,6 +3516,14 @@ def add_petty_cash(current_user):
     if is_period_closed(cursor, db_type, _exp_date, current_user['company_id']):
         cursor.close()
         return jsonify({'success': False, 'message': 'Accounting period is closed'}), 400
+    # Cash guard: petty cash is a disbursement; block it when treasury/bank
+    # cannot cover it unless a manager explicitly overrides.
+    _cash_code = '1120' if str(data.get('payment_method') or 'cash').strip().lower() == 'bank' else '1110'
+    _cash_before = _cash_account_balance(cursor, db_type, current_user['company_id'], _cash_code)
+    _ok, _override, _err = _cash_guard(cursor, db_type, current_user['company_id'], _cash_code, _amount, data, current_user)
+    if not _ok:
+        conn.rollback(); cursor.close()
+        return jsonify(_err), 400
     try:
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO petty_cash_expenses (employee_name,description,amount,currency,cost_center_id,expense_date,company_id) VALUES ({p},{p},{p},{p},{p},{p},{p}) RETURNING id",
@@ -3486,13 +3536,20 @@ def add_petty_cash(current_user):
         # GL follow-through: petty cash is a cash operating expense
         # Dr 5130 (by cost center) / Cr 1110 treasury (or 1120 bank).
         if _amount > 0:
-            _cash_code = '1120' if str(data.get('payment_method') or 'cash').strip().lower() == 'bank' else '1110'
             post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), _exp_date,
                          f"Petty cash: {data.get('description','')}", 'petty_cash', new_id,
                          [{'account_code': '5130', 'debit': _amount, 'credit': 0, 'cost_center_id': data.get('cost_center_id')},
                           {'account_code': _cash_code, 'debit': 0, 'credit': _amount}])
+        _audit_after = dict(data)
+        _audit_after.update({'amount': _amount, 'cash_account': _cash_code, 'cash_balance_before': _cash_before})
+        if _override:
+            _audit_after.update({'cash_override': True, 'shortfall': round(float(_amount) - _cash_before, 2)})
+        audit_insert(cursor, db_type, current_user, 'create', 'petty_cash', new_id, None, _audit_after)
         conn.commit(); cursor.close()
-        return jsonify({'success': True, 'id': new_id})
+        _resp = {'success': True, 'id': new_id, 'cash_account': _cash_code, 'cash_balance_before': _cash_before}
+        if _override:
+            _resp.update({'cash_override': True, 'shortfall': round(float(_amount) - _cash_before, 2)})
+        return jsonify(_resp)
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
@@ -8071,6 +8128,15 @@ def add_supplier_payment(current_user):
         if amount > outstanding + 0.005:
             return reject(f'المبلغ أكبر من المستحق. الحد الأقصى المسموح الآن: {round(outstanding, 2)}.')
 
+        # Cash guard: never drive treasury/bank negative silently. A manager
+        # may explicitly override with allow_cash_overdraft=true (flagged below).
+        _cash_code = '1120' if str(method or 'cash').strip().lower() == 'bank' else '1110'
+        _cash_before = _cash_account_balance(cursor, db_type, company_id, _cash_code)
+        _ok, _override, _err = _cash_guard(cursor, db_type, company_id, _cash_code, amount, data, current_user)
+        if not _ok:
+            conn.rollback(); cursor.close()
+            return jsonify(_err), 400
+
         if db_type == 'postgres':
             cursor.execute(f"INSERT INTO supplier_payments (supplier_name,grn_id,amount,payment_date,payment_method,notes,company_id,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
                            (supplier_name, grn_id, amount, pay_date, method, data.get('notes',''), company_id, current_user.get('username')))
@@ -8082,10 +8148,18 @@ def add_supplier_payment(current_user):
         post_journal(cursor, db_type, company_id, current_user.get('username'), pay_date,
                      f"Supplier payment {supplier_name}", 'supplier_payment', new_id,
                      [{'account_code': '2110', 'debit': amount, 'credit': 0},
-                      {'account_code': '1120' if method == 'bank' else '1110', 'debit': 0, 'credit': amount}])
-        audit_insert(cursor, db_type, current_user, 'create', 'supplier_payment', new_id, None, data)
+                      {'account_code': _cash_code, 'debit': 0, 'credit': amount}])
+        _audit_after = dict(data)
+        if _override:
+            _audit_after.update({'cash_override': True, 'cash_account': _cash_code,
+                                 'cash_balance_before': _cash_before,
+                                 'shortfall': round(float(amount) - _cash_before, 2)})
+        audit_insert(cursor, db_type, current_user, 'create', 'supplier_payment', new_id, None, _audit_after)
         conn.commit(); cursor.close()
-        return jsonify({'success': True, 'id': new_id})
+        _resp = {'success': True, 'id': new_id, 'cash_account': _cash_code, 'cash_balance_before': _cash_before}
+        if _override:
+            _resp.update({'cash_override': True, 'shortfall': round(float(amount) - _cash_before, 2)})
+        return jsonify(_resp)
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400

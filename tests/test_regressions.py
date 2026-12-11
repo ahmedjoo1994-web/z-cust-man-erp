@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v47" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v48" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -802,10 +802,12 @@ check("asset form captures purchase cost, life and date", 'id="asset-cost"' in _
       and 'id="asset-purchase-date"' in _fe_src and "purchase_cost: parseFloat(document.getElementById('asset-cost')" in _fe_src)
 check("recipe ingredient add validates selection and surfaces failures", "اختر الصنف أولًا" in _fe_src and "لم يُضف المكوّن، حاول مرة أخرى" in _fe_src)
 check("manual journal lines can be removed individually", "function jeRemoveLine" in _fe_src and 'onclick="jeRemoveLine(${i})"' in _fe_src)
+check("cash guard confirm wired in supplier-payment + petty forms", "_cashGuardConfirm" in _fe_src and "res.insufficient_cash" in _fe_src and "allow_cash_overdraft" in _fe_src)
+check("stock views refresh immediately after operations", "async function refreshStockViews" in _fe_src and _fe_src.count("refreshStockViews()") >= 5)
 
 _tb_p0, _ = tb_by_code()
 _r = c.post("/api/petty-cash", json={"employee_name": "RG-PETTY", "description": "فحص ترحيل", "amount": 9,
-             "cost_center_id": centers["BAZAAR"]["id"], "expense_date": "2026-12-08"}, headers=Hadmin)
+             "cost_center_id": centers["BAZAAR"]["id"], "expense_date": "2026-12-08", "allow_cash_overdraft": True}, headers=Hadmin)
 check("petty cash recorded", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
 _tb_p1, _ = tb_by_code()
 check("petty cash posts GL Dr5130 / Cr1110 (+9)",
@@ -828,8 +830,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.61<" in _fe_src and "<!-- Z Cust Man ERP v3.4.61 -->" in _fe_src and "'version': '3.4.61'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v47" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.62<" in _fe_src and "<!-- Z Cust Man ERP v3.4.62 -->" in _fe_src and "'version': '3.4.62'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v48" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
@@ -994,7 +996,7 @@ from app import _today_riyadh  # noqa
 _v345_period = _today_riyadh().strftime("%Y-%m")
 _v345_center = c.post("/api/cost-centers", json={"code": "V345-PETTY", "name_ar": "مركز نثرية", "center_type": "profit"}, headers=Hadmin).get_json().get("id")
 _r = c.post("/api/petty-cash", json={"employee_name": "فحص", "description": "مصروف", "amount": 12,
-            "cost_center_id": _v345_center, "expense_date": _today_riyadh().isoformat()}, headers=Hadmin)
+            "cost_center_id": _v345_center, "expense_date": _today_riyadh().isoformat(), "allow_cash_overdraft": True}, headers=Hadmin)
 check("v345 petty cash fixture", (_r.get_json() or {}).get("success") is True, (_r.status_code, _r.get_json()))
 _r = c.get(f"/api/reports/departmental-pl?from={_v345_period}-01&to={_v345_period}-31", headers=Hadmin)
 _row = next((x for x in (_r.get_json() or {}).get("departmental_pl", []) if x.get("center_id") == _v345_center), None)

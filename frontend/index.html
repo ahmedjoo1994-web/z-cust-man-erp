@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.61 -->
+    <!-- Z Cust Man ERP v3.4.62 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v47';
+      var SW_VERSION = 'v48';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.61</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.62</span></p>
         </div>
     </div>
 
@@ -1999,7 +1999,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.61</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.62</span></p>
             </div>
         </footer>
 
@@ -2695,6 +2695,7 @@
                 typeof loadPayables === 'function' ? loadPayables() : Promise.resolve(),
                 typeof loadDeposits === 'function' ? loadDeposits() : Promise.resolve(),
                 typeof loadWorkOrders === 'function' ? loadWorkOrders() : Promise.resolve(),
+                typeof refreshStockViews === 'function' ? refreshStockViews() : Promise.resolve(),
                 typeof renderDocumentActionsCenter === 'function' ? renderDocumentActionsCenter() : Promise.resolve()
             ]);
         }
@@ -2895,6 +2896,28 @@
                 console.error(err);
                 showToast('فشل في تحميل الأصناف', 'danger');
             }
+        }
+
+        // Cash-guard: server rejects disbursements above treasury/bank balance
+        // with insufficient_cash details. Managers may explicitly override
+        // (documented in the audit log); everyone else must stop.
+        function _cashGuardConfirm(res) {
+            const isMgr = ['admin', 'general_manager'].includes(window._myRole || '');
+            const label = res.cash_account === '1120' ? 'البنك' : 'الخزينة';
+            const detail = `رصيد ${label} الحالي ${_statementMoney(res.cash_balance || 0)} لا يكفي للمبلغ ${_statementMoney(res.amount || 0)} (العجز ${_statementMoney(res.shortfall || 0)}).`;
+            if (!isMgr) {
+                showToast(detail + ' لم يُحفظ شيء — التجاوز يحتاج صلاحية مدير.', 'danger');
+                return false;
+            }
+            return window.confirm(detail + '\nهل تريد المتابعة بتجاوز رصيد ' + label + ' بصلاحيتك كمدير؟ سيتم توثيق التجاوز في سجل المراجعة.');
+        }
+
+        // Re-read stock everywhere (items table, balance dropdowns, movements)
+        // so a completed operation is visible immediately — no manual «عرض».
+        async function refreshStockViews() {
+            try { await loadItems(); } catch (e) { console.error(e); }
+            try { await loadInventoryItems(); } catch (e) { console.error(e); }
+            try { _movState.page = 1; await loadMovements(); } catch (e) { console.error(e); }
         }
 
         function openItemModal() {
@@ -3128,7 +3151,7 @@
                 if (res.success) {
                     closeModal('movement-modal');
                     _movState.page = 1;
-                    loadMovements();
+                    refreshStockViews();
                     loadDashboard();
                     showToast('تم تسجيل حركة المخزون بنجاح');
                 } else {
@@ -3772,7 +3795,7 @@
                 if (res.success) {
                     showToast(res.duplicate ? 'المرتجع مسجل بالفعل' : `تم إصدار إشعار دائن ${res.return_number || res.credit_note_number || ''}`);
                     window._returnPending=null; document.getElementById('return-reason').value='';
-                    await loadSalesSection(); loadDashboard(); loadReports(); if (document.getElementById('accounting')) loadAccounting();
+                    await loadSalesSection(); loadDashboard(); loadReports(); refreshStockViews(); if (document.getElementById('accounting')) loadAccounting();
                 } else { window._returnPending=null; showToast(res.message || 'فشل تسجيل المرتجع', 'danger'); }
             } catch (err) { showToast('تعذر الاتصال — لو تكرر الضغط سيتم منع التكرار', 'danger'); }
             finally { window._returnSubmitting=false; if(btn){btn.disabled=false;btn.textContent=original || 'تسجيل مرتجع + إشعار دائن';} }
@@ -3973,6 +3996,7 @@
         async function approveSpoilage(id) {
             const res = await fetchAPI(`/spoilage/${id}/approve`, { method: 'PUT', body: JSON.stringify({}) });
             showToast(res.success ? 'تم اعتماد الهالك' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) refreshStockViews();
             loadControls();
         }
 
@@ -4196,6 +4220,7 @@
                 document.getElementById('grn-warnings').innerHTML = w.length ? 'تنبيه انحراف سعر مورد: ' + w.map(x => `${x.item_name} +${x.variance_pct}%`).join('، ') : '';
                 showToast(res.success ? (res.duplicate ? 'تم تسجيل هذا الاستلام بالفعل — لم يتم تكراره' : 'تم تسجيل الاستلام') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
                 loadMeta();
+                if (res.success) refreshStockViews();
             } catch (err) {
                 console.error(err);
                 showToast('تعذر إتمام الاتصال بالخادم — تحقق من الاستلامات قبل الضغط مرة أخرى', 'danger');
@@ -4293,7 +4318,7 @@
                 } else {
                     showToast(res.success ? `تم البيع — الهامش الصافي بعد الضريبة: ${(res.margin || 0).toFixed(2)}` : (res.message || 'فشل البيع'), res.success ? 'success' : 'danger');
                 }
-                if (res.success) { loadSalesSection(); loadMeta(); }
+                if (res.success) { loadSalesSection(); loadMeta(); refreshStockViews(); }
             } catch (err) {
                 // Network/subscription interruption: keep the same key for an exact retry.
                 showToast('تعذر إتمام الاتصال بالخادم — تحقق من المبيعات قبل الضغط مرة أخرى', 'danger');
@@ -4433,13 +4458,18 @@
 
         document.getElementById('pc-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const res = await fetchAPI('/petty-cash', { method: 'POST', body: JSON.stringify({
+            const payload = {
                 employee_name: document.getElementById('pc-employee').value, description: document.getElementById('pc-desc').value,
                 amount: parseFloat(document.getElementById('pc-amount').value || 0),
                 payment_method: document.getElementById('pc-method')?.value || 'cash',
-                cost_center_id: document.getElementById('pc-center').value ? parseInt(document.getElementById('pc-center').value) : null }) });
-            showToast(res.success ? 'تم تسجيل النثريات' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset();
+                cost_center_id: document.getElementById('pc-center').value ? parseInt(document.getElementById('pc-center').value) : null };
+            let res = await fetchAPI('/petty-cash', { method: 'POST', body: JSON.stringify(payload) });
+            if (res && res.insufficient_cash && !res.success && _cashGuardConfirm(res)) {
+                payload.allow_cash_overdraft = true;
+                res = await fetchAPI('/petty-cash', { method: 'POST', body: JSON.stringify(payload) });
+            }
+            showToast(res.success ? (res.cash_override ? 'تم تسجيل النثريات (بتجاوز رصيد الخزينة الموثق)' : 'تم تسجيل النثريات') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadCosts(); loadTrialBalance(); }
         });
 
         document.getElementById('cost-entry-form')?.addEventListener('submit', async (e) => {
@@ -4464,7 +4494,7 @@
                 store_id: document.getElementById('movement-store').value ? parseInt(document.getElementById('movement-store').value) : null,
                 cost_center_id: document.getElementById('movement-center').value ? parseInt(document.getElementById('movement-center').value) : null }) });
             showToast(res.success ? 'تم تسجيل الحركة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset(); _movState.page = 1; loadMovements(); loadDashboard();
+            if (res.success) { e.target.reset(); _movState.page = 1; refreshStockViews(); loadDashboard(); }
         });
 
         // ---- Country / Currency / VAT settings ----
@@ -5445,13 +5475,18 @@
 
         document.getElementById('suppay-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const res = await fetchAPI('/supplier-payments', { method: 'POST', body: JSON.stringify({
+            const payload = {
                 supplier_name: document.getElementById('suppay-supplier').value,
                 amount: parseFloat(document.getElementById('suppay-amount').value || 0),
                 payment_method: document.getElementById('suppay-method').value,
-                payment_date: document.getElementById('suppay-date').value || undefined }) });
-            showToast(res.success ? 'تم تسجيل دفعة المورد' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
-            e.target.reset(); loadPayables(); loadTrialBalance();
+                payment_date: document.getElementById('suppay-date').value || undefined };
+            let res = await fetchAPI('/supplier-payments', { method: 'POST', body: JSON.stringify(payload) });
+            if (res && res.insufficient_cash && !res.success && _cashGuardConfirm(res)) {
+                payload.allow_cash_overdraft = true;
+                res = await fetchAPI('/supplier-payments', { method: 'POST', body: JSON.stringify(payload) });
+            }
+            showToast(res.success ? (res.cash_override ? 'تم تسجيل دفعة المورد (بتجاوز رصيد الخزينة الموثق)' : 'تم تسجيل دفعة المورد') : (res.message || 'فشل'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadPayables(); loadTrialBalance(); loadDashboard(); }
         });
 
         document.getElementById('dep-form')?.addEventListener('submit', async (e) => {
