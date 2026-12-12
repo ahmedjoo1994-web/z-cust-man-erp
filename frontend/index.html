@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.74 -->
+    <!-- Z Cust Man ERP v3.4.75 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v60';
+      var SW_VERSION = 'v61';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.74</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.75</span></p>
         </div>
     </div>
 
@@ -2112,7 +2112,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.74</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.75</span></p>
             </div>
         </footer>
 
@@ -4393,6 +4393,8 @@
                 'thead{display:table-header-group}tfoot{display:table-footer-group}tr{page-break-inside:avoid}' +
                 'th,td{border:1px solid #BFBFBF;padding:6px 8px;text-align:right;vertical-align:middle}' +
                 'th{background:#1F3864;color:#fff;font-weight:700;text-align:center}' +
+                'td,th{overflow-wrap:anywhere;word-break:break-word}' +
+                '.meta-table{margin:0}.meta-table td{border:none;border-bottom:1px solid #e5e7eb}.meta-table td:last-child{text-align:left;font-weight:700}' +
                 'tbody tr:nth-child(even) td{background:#F2F6FB}' +
                 'tfoot td{background:#DDEBF7;font-weight:700}' +
                 '.badge{border:1px solid #94a3b8;border-radius:10px;padding:1px 8px;font-size:11px}' +
@@ -4412,6 +4414,40 @@
             w.document.close();
         }
 
+        // Screen clones carry Tailwind/layout classes that do not exist in the
+        // print window (flex summaries collapse into overlapping blocks).
+        // Sanitize to clean semantic print markup: drop hidden/screen-only
+        // elements, turn label/value flex rows into meta tables, unwrap the
+        // rest, and strip every class/style attribute except spans.
+        function _sanitizeForPrint(html) {
+            try {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                doc.querySelectorAll('script,style,button,iframe,svg,input,select,textarea').forEach(el => el.remove());
+                doc.querySelectorAll('*').forEach(el => { if (el.classList && el.classList.contains('hidden')) el.remove(); });
+                [...doc.querySelectorAll('div')].forEach(div => {
+                    if (!div.isConnected) return;
+                    const kids = [...div.children];
+                    if (kids.length === 2 && !div.querySelector('table')) {
+                        const table = doc.createElement('table'); table.className = 'meta-table';
+                        const tbody = doc.createElement('tbody'); const tr = doc.createElement('tr');
+                        kids.forEach(k => { const td = doc.createElement('td'); td.appendChild(k.cloneNode(true)); tr.appendChild(td); });
+                        tbody.appendChild(tr); table.appendChild(tbody);
+                        div.replaceWith(table);
+                    }
+                });
+                [...doc.querySelectorAll('div')].reverse().forEach(div => {
+                    if (!div.isConnected) return;
+                    div.replaceWith(...div.childNodes);
+                });
+                doc.querySelectorAll('*').forEach(el => {
+                    [...el.attributes].forEach(attr => {
+                        if (!['colspan', 'rowspan'].includes(attr.name)) el.removeAttribute(attr.name);
+                    });
+                });
+                return doc.body.innerHTML;
+            } catch (e) { return html; }
+        }
+
         function printElements(title, ids) {
             let html = ''; let wide = false;
             (ids || []).forEach(id => {
@@ -4427,7 +4463,7 @@
                 }
             });
             if (!html.trim()) { showToast('اعرض التقرير أولاً ثم اطبع', 'danger'); return; }
-            _printDoc(title, html, { landscape: wide });
+            _printDoc(title, _sanitizeForPrint(html), { landscape: wide });
         }
 
         async function printSaleInvoice(saleId) {

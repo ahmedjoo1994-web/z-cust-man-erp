@@ -3190,7 +3190,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.74'
+        'version': '3.4.75'
     })
 
 # ============================================================
@@ -7658,6 +7658,37 @@ def vat_report(current_user):
         except Exception: pass
         cursor = conn.cursor()
 
+    # Company-direct outlet orders (no folio, so no folio items) carry VAT in
+    # their order lines with the posted journal — fold those by rate too.
+    try:
+        _oq = f"""SELECT COALESCE(ioi.vat_rate,0) AS rate, COALESCE(SUM(ioi.amount),0) AS net_amt, COALESCE(SUM(ioi.vat_amount),0) AS vat_amt
+            FROM hotel_outlet_order_items ioi
+            JOIN hotel_outlet_orders o ON o.id = ioi.order_id
+            JOIN journal_entries je ON je.id = o.journal_id
+            WHERE o.company_id = {p} AND o.status = 'posted' AND o.folio_id IS NULL AND COALESCE(ioi.vat_amount,0) <> 0"""
+        _op = [current_user['company_id']]
+        if from_date:
+            _oq += f" AND {_hdate} >= {p}"; _op.append(from_date)
+        if to_date:
+            _oq += f" AND {_hdate} <= {p}"; _op.append(to_date)
+        _oq += " GROUP BY COALESCE(ioi.vat_rate,0)"
+        cursor.execute(_oq, tuple(_op))
+        for _or2 in dict_fetchall(cursor, db_type):
+            _rate = float(_or2.get('rate') or 0)
+            _gnet = round(float(_or2.get('net_amt') or 0) + float(_or2.get('vat_amt') or 0), 2)
+            _gvat = round(float(_or2.get('vat_amt') or 0), 2)
+            for _orow in output_by_rate:
+                if not _orow.get('residual') and abs(float(_orow.get('rate') or 0) - _rate) < 0.0001:
+                    _orow['gross'] = round(float(_orow.get('gross') or 0) + _gnet, 2)
+                    _orow['vat'] = round(float(_orow.get('vat') or 0) + _gvat, 2)
+                    break
+            else:
+                output_by_rate.append({'rate': _rate, 'gross': _gnet, 'vat': _gvat})
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        cursor = conn.cursor()
+
     # Accounting-standard totals come from the GL control accounts, exactly
     # like the Income Statement: net sales = income accounts (Cr-Dr),
     # output VAT = account 2130 (Cr-Dr), gross = net + VAT. Document totals
@@ -9399,14 +9430,23 @@ def backup_export(current_user):
             continue
         seen.add(t)
         try:
-            q = f"SELECT * FROM {t} WHERE id = {p}" if t == 'companies' else f"SELECT * FROM {t} WHERE company_id = {p}"
-            # tables without company_id or with different scoping: fall back to full select
-            try:
-                cursor.execute(q, (current_user['company_id'],))
-            except Exception:
-                conn.rollback()
-                cursor = conn.cursor()
-                cursor.execute(f"SELECT * FROM {t}")
+            # Scoped queries only — never fall back to an unscoped full-table
+            # dump (child tables have no company_id and would leak other tenants).
+            _scoped_joins = {
+                'pr_items': f"SELECT pi.* FROM pr_items pi JOIN purchase_requisitions pr ON pr.id = pi.pr_id WHERE pr.company_id = {p}",
+                'pr_approvals': f"SELECT pa.* FROM pr_approvals pa JOIN purchase_requisitions pr ON pr.id = pa.pr_id WHERE pr.company_id = {p}",
+                'grn_items': f"SELECT gi.* FROM grn_items gi JOIN goods_receipts gr ON gr.id = gi.grn_id WHERE gr.company_id = {p}",
+                'pos_sale_items': f"SELECT psi.* FROM pos_sale_items psi JOIN pos_sales ps ON ps.id = psi.sale_id WHERE ps.company_id = {p}",
+                'package_allocations': f"SELECT pa.* FROM package_allocations pa JOIN pos_sales ps ON ps.id = pa.sale_id WHERE ps.company_id = {p}",
+                'recipe_ingredients': f"SELECT ri.* FROM recipe_ingredients ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.company_id = {p}",
+            }
+            if t == 'companies':
+                q = f"SELECT * FROM {t} WHERE id = {p}"
+            elif t in _scoped_joins:
+                q = _scoped_joins[t]
+            else:
+                q = f"SELECT * FROM {t} WHERE company_id = {p}"
+            cursor.execute(q, (current_user['company_id'],))
             rows = dict_fetchall(cursor, db_type)
             if t == 'users':
                 rows = [{k: v for k, v in r.items() if k != 'password_hash'} for r in rows]
