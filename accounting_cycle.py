@@ -209,7 +209,7 @@ def register_accounting_cycle(app, require_roles):
             if cursor.fetchone(): raise ValueError("يوجد رصيد افتتاحي لهذه الفترة.")
             jid = post_journal(cursor, db_type, cid, current_user.get("username"), entry_day.isoformat(), "Opening balances " + period + " — " + reason,
                                "opening_balance", None, lines)
-            _audit(app_helpers, cursor, db_type, current_user, "opening_balance", "accounting_period", period, None,
+            _audit(app_helpers, cursor, db_type, current_user, "opening_balance", "accounting_period", jid, None,
                    {"period": period, "entry_date": entry_day.isoformat(), "journal_id": jid, "reason": reason, "lines": lines})
             conn.commit(); return jsonify({"success": True, "period": period, "entry_date": entry_day.isoformat(), "journal_id": jid, "id": jid})
         except Exception as e:
