@@ -444,7 +444,7 @@ def init_db():
                     type VARCHAR(50) DEFAULT 'product',
                     uom VARCHAR(50) DEFAULT 'piece',
                     standard_cost DECIMAL(18,2) DEFAULT 0,
-                    current_cost DECIMAL(18,2) DEFAULT 0,
+                    current_cost DECIMAL(18,6) DEFAULT 0,
                     current_stock DECIMAL(18,6) DEFAULT 0,
                     is_active BOOLEAN DEFAULT TRUE,
                     company_id INTEGER REFERENCES companies(id),
@@ -481,7 +481,7 @@ def init_db():
                     item_id INTEGER REFERENCES items(id),
                     movement_type VARCHAR(50) NOT NULL,
                     quantity DECIMAL(18,6) NOT NULL,
-                    unit_cost DECIMAL(18,2),
+                    unit_cost DECIMAL(18,6),
                     total_cost DECIMAL(18,2),
                     reference_doc_id INTEGER,
                     reference_type VARCHAR(50),
@@ -595,7 +595,7 @@ def init_db():
                     type TEXT DEFAULT 'product',
                     uom TEXT DEFAULT 'piece',
                     standard_cost DECIMAL(18,2) DEFAULT 0,
-                    current_cost DECIMAL(18,2) DEFAULT 0,
+                    current_cost DECIMAL(18,6) DEFAULT 0,
                     current_stock DECIMAL(18,6) DEFAULT 0,
                     is_active BOOLEAN DEFAULT 1,
                     company_id INTEGER,
@@ -632,7 +632,7 @@ def init_db():
                     item_id INTEGER,
                     movement_type TEXT NOT NULL,
                     quantity DECIMAL(18,6) NOT NULL,
-                    unit_cost DECIMAL(18,2),
+                    unit_cost DECIMAL(18,6),
                     total_cost DECIMAL(18,2),
                     reference_doc_id INTEGER,
                     reference_type TEXT,
@@ -712,8 +712,23 @@ def init_db():
                 )
             """)
         
+        # Widen weighted-average cost precision on Postgres (2dp storage of the
+        # average was a source of accumulated cent drift vs GL 1310). Widening
+        # only; existing values are untouched.
+        if db_type == 'postgres':
+            for _tbl, _col in (('items', 'current_cost'), ('inventory_movements', 'unit_cost')):
+                try:
+                    cursor.execute("SAVEPOINT widen_cost_precision")
+                    cursor.execute(f"ALTER TABLE {_tbl} ALTER COLUMN {_col} TYPE DECIMAL(18,6)")
+                    cursor.execute("RELEASE SAVEPOINT widen_cost_precision")
+                except Exception:
+                    try:
+                        cursor.execute("ROLLBACK TO SAVEPOINT widen_cost_precision")
+                        cursor.execute("RELEASE SAVEPOINT widen_cost_precision")
+                    except Exception:
+                        pass
         conn.commit()
-        
+
         # Insert default data
         insert_default_data(cursor, db_type, conn)
         init_tourism_db(cursor, db_type, conn)
@@ -1006,6 +1021,114 @@ def _pos_debit_account(method):
     if m in ('room', 'credit', 'customer', 'receivable'):
         return '1210'
     return '1110'
+
+def _money2(v):
+    """One cent-rounding rule (HALF_UP on the rounded-to-6dp value) shared by
+    inventory movement totals, POS line costs and COGS journals, so the stock
+    card, the sale-lines list and the GL agree to the cent."""
+    try:
+        return float(decimal.Decimal(str(round(float(v or 0), 6))).quantize(
+            decimal.Decimal('0.01'), rounding=decimal.ROUND_HALF_UP))
+    except Exception:
+        return round(float(v or 0), 2)
+
+def _pos_line_cost_money(cursor, db_type, pl, _cache=None):
+    """Authoritative line cost = sum of the (cent-rounded) inventory movement
+    totals this line will record: item lines use gross_qty x current_cost;
+    recipe lines sum each ingredient movement. Journals post this amount."""
+    if pl.get('line_type') == 'recipe':
+        if _cache is None:
+            _cache = {}
+        _tot = decimal.Decimal('0')
+        for _iid, _gq in (pl.get('explosion') or {}).items():
+            if _iid not in _cache:
+                _cache[_iid] = get_item_cost_row(cursor, db_type, _iid) or {}
+            _uc = float((_cache[_iid] or {}).get('current_cost') or 0)
+            _tot += decimal.Decimal(str(_money2(float(_gq or 0) * float(pl.get('qty') or 0) * _uc)))
+        return float(_tot)
+    _item = pl.get('item') or get_item_cost_row(cursor, db_type, pl.get('item_id')) or {}
+    return _money2(float(pl.get('gross_qty', pl.get('qty') or 0)) * float(_item.get('current_cost') or 0))
+
+def _resolve_pos_folio(cursor, db_type, company_id, folio_id, room_ref):
+    """Resolve the open guest folio for a room_charge sale: explicit folio_id
+    wins; otherwise match the open folio by room number (payment_reference).
+    Returns (folio_row_or_None, error_or_None)."""
+    p = _ph(db_type)
+    _sel = f"""SELECT f.id AS id, f.status AS status, f.folio_type AS folio_type,
+        f.receivable_account_code AS receivable_account_code, rm.room_number AS room_number
+        FROM hotel_folios f
+        LEFT JOIN hotel_reservations r ON r.id = f.reservation_id
+        LEFT JOIN hotel_stays st ON st.id = f.stay_id
+        LEFT JOIN hotel_rooms rm ON rm.id = COALESCE(r.room_id, st.room_id)"""
+    _fid = folio_id or None
+    if _fid not in (None, ''):
+        try:
+            _fid = int(_fid)
+        except (TypeError, ValueError):
+            return None, 'الفوليو المختار غير صحيح.'
+        cursor.execute(_sel + f" WHERE f.id = {p} AND f.company_id = {p} LIMIT 1", (_fid, company_id))
+        row = dict_fetchone(cursor, db_type)
+        if not row:
+            return None, 'الفوليو المختار غير موجود.'
+        if str(row.get('status') or '') != 'open':
+            return None, 'الفوليو المختار مغلق — اختر فوليو نزيل مفتوحًا.'
+        if str(row.get('receivable_account_code') or '1150') != '1150':
+            return None, 'الفوليو المختار ليس فوليو نزيل (ذمة 1150) — بيع الغرفة يُرحّل على ذمة النزلاء.'
+        return row, None
+    _ref = str(room_ref or '').strip()
+    if _ref:
+        cursor.execute(_sel + f""" WHERE f.company_id = {p} AND f.status='open'
+            AND f.receivable_account_code='1150' AND TRIM(CAST(rm.room_number AS VARCHAR)) = {p}
+            ORDER BY f.id DESC LIMIT 1""", (company_id, _ref))
+        return dict_fetchone(cursor, db_type), None
+    return None, None
+
+def _insert_pos_folio_item(cursor, db_type, company_id, folio, description, net, vat, vat_rate, journal_id, sign=1):
+    """Add the POS sale as a folio subledger line (no new journal — the sale
+    journal already debits 1150). Balance of the folio then includes the sale
+    exactly once. Savepoint-guarded so a missing folio table never breaks POS."""
+    p = _ph(db_type)
+    try:
+        cursor.execute("SAVEPOINT pos_folio_link")
+        cursor.execute(f"""INSERT INTO hotel_folio_items
+            (folio_id,item_type,description,quantity,unit_price,amount,vat_rate,vat_amount,tourism_fee_amount,journal_id,company_id)
+            VALUES ({p},'pos_sale',{p},1,{p},{p},{p},{p},0,{p},{p})""",
+            (int(folio['id']), description, float(net) * sign, float(net) * sign,
+             float(vat_rate or 0), float(vat or 0) * sign, journal_id, company_id))
+        cursor.execute("RELEASE SAVEPOINT pos_folio_link")
+        return True
+    except Exception:
+        try:
+            cursor.execute("ROLLBACK TO SAVEPOINT pos_folio_link")
+            cursor.execute("RELEASE SAVEPOINT pos_folio_link")
+        except Exception:
+            pass
+        return False
+
+def _folio_id_for_pos_sale(cursor, db_type, company_id, sale_id):
+    p = _ph(db_type)
+    try:
+        cursor.execute(f"""SELECT fi.folio_id AS folio_id FROM hotel_folio_items fi
+            JOIN journal_entries je ON je.id = fi.journal_id
+            WHERE je.company_id = {p} AND je.reference_type='pos_sale' AND je.reference_id = {p}
+            AND fi.item_type='pos_sale' ORDER BY fi.id LIMIT 1""", (company_id, sale_id))
+        row = dict_fetchone(cursor, db_type)
+        return (row or {}).get('folio_id')
+    except Exception:
+        return None
+
+def _inventory_reconciliation(cursor, db_type, company_id, total_value):
+    """Card value vs GL 1310 vs movement-ledger net — the supported tie-out:
+    any residual is historical per-transaction cent rounding (avg cost was
+    stored at 2dp on Postgres before v3.4.87 widened it to 6dp)."""
+    p = _ph(db_type)
+    _gl = _cash_account_balance(cursor, db_type, company_id, '1310')
+    cursor.execute(f"""SELECT COALESCE(SUM(CASE WHEN movement_type='out' THEN -total_cost ELSE total_cost END),0) AS mv
+        FROM inventory_movements WHERE company_id = {p}""", (company_id,))
+    _mv = dict_fetchone(cursor, db_type) or {}
+    _mv_val = _money2(float(_mv.get('mv') or 0))
+    return {'gl_1310': _money2(_gl), 'movement_net_value': _mv_val,
+            'inventory_gl_difference': _money2(float(total_value or 0) - _gl)}
 
 def _customer_credit_check(cursor, db_type, company_id, customer_id, new_amount):
     """Return an error message if adding new_amount to the customer's open receivable
@@ -1469,13 +1592,13 @@ def record_movement(cursor, db_type, company_id, item_id, movement_type, quantit
                     _remaining -= _take
     except Exception:
         pass
-    total = qty * eff_cost
+    total = _money2(qty * eff_cost)
     # Returns restock at the ORIGINAL issue cost: 'in' movements recompute the
     # weighted average, which would otherwise drift the stock-card value away
     # from the GL inventory balance by pennies (1.91 vs 2.00). Returning at the
     # original cost keeps stock value == GL after sale->receipt->return chains.
     if movement_type == 'in' and reference_type == 'sales_return' and unit_cost:
-        total = round(qty * float(unit_cost), 2)
+        total = _money2(qty * float(unit_cost))
     _movement_date = str(movement_date or _today_riyadh().isoformat())[:10]
     if db_type == 'postgres':
         cursor.execute("""
@@ -3104,10 +3227,11 @@ def inventory_value_report(current_user):
     
     cursor.execute(query, (current_user['company_id'],))
     inventory = dict_fetchall(cursor, db_type)
-    
-    total_value = sum(float(item['total_value'] or 0) for item in inventory)
+
+    total_value = _money2(sum(float(item['total_value'] or 0) for item in inventory))
+    _recon = _inventory_reconciliation(cursor, db_type, current_user['company_id'], total_value)
     cursor.close()
-    return jsonify({'inventory': inventory, 'total_value': total_value})
+    return jsonify({'inventory': inventory, 'total_value': total_value, **_recon})
 
 @app.route('/api/reports/overview', methods=['GET'])
 @token_required
@@ -3135,14 +3259,15 @@ def reports_overview(current_user):
         FROM items i WHERE i.company_id = {p} AND {active_clause} AND i.current_stock > 0
         ORDER BY total_value DESC""", (cid,))
     inventory = dict_fetchall(cursor, db_type)
-    total_value = sum(float(item['total_value'] or 0) for item in inventory)
+    total_value = _money2(sum(float(item['total_value'] or 0) for item in inventory))
+    _recon = _inventory_reconciliation(cursor, db_type, cid, total_value)
     active_items_clause = "is_active = TRUE" if db_type == 'postgres' else "is_active = 1"
     cursor.execute(f"SELECT COUNT(*) AS c FROM items WHERE company_id = {p} AND {active_items_clause}", (cid,))
     items_count = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
     _settings = get_company_settings(cursor, db_type, cid)
     cursor.close()
     return jsonify({'success': True, 'summary': summary, 'grand_total': grand_total,
-                    'monthly': monthly, 'inventory': inventory, 'total_value': total_value,
+                    'monthly': monthly, 'inventory': inventory, 'total_value': total_value, **_recon,
                     'items_count': items_count,
                     'currency': _settings.get('base_currency', 'SAR'),
                     'currency_symbol': _settings.get('currency_symbol', ''),
@@ -3237,7 +3362,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.86'
+        'version': '3.4.87'
     })
 
 # ============================================================
@@ -4340,6 +4465,13 @@ def add_pos_sale(current_user):
             (_customer_id, current_user['company_id']))
         if not cursor.fetchone():
             return reject('العميل غير موجود أو غير نشط. اختر عميلًا صحيحًا.')
+    _pos_folio = None
+    if payment_method == 'room_charge':
+        _pos_folio, _folio_err = _resolve_pos_folio(
+            cursor, db_type, current_user['company_id'],
+            data.get('folio_id') or data.get('hotel_folio_id'), data.get('payment_reference', ''))
+        if _folio_err:
+            return reject(_folio_err)
     pos_treatment = _vat_treatment(data)
     if pos_treatment == 'exempt' or sale_type in ('complimentary', 'staff_meal'):
         pos_vat_rate = 0.0
@@ -4427,7 +4559,10 @@ def add_pos_sale(current_user):
             return reject(f"المخزون غير كافٍ للصنف {_irow.get('name_ar') or _iid} — المتاح {_avail:g} والمطلوب {_need:g}")
     total_amount = round(sum(pl.get('gross_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
     net_amount = round(sum(pl.get('net_total', pl.get('gross_total', pl['qty'] * pl['unit_price'])) for pl in plans), 2)
-    total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
+    _cost_cache = {}
+    for pl in plans:
+        pl['_cost_money'] = _pos_line_cost_money(cursor, db_type, pl, _cost_cache)
+    total_cost = _money2(sum(pl['_cost_money'] for pl in plans))
     vat_rate = pos_vat_rate
     vat_amount = round(sum(pl.get('vat_total', 0) for pl in plans), 2)
     if payment_method in ('room_charge', 'credit') and _customer_id:
@@ -4435,6 +4570,7 @@ def add_pos_sale(current_user):
         if _cl_err:
             return reject(_cl_err)
     sale_number = data.get('sale_number') or (_unique_number('POS'))
+    _folio_linked = False
     _idem_reserved = False
     if _idem_key:
         try:
@@ -4492,7 +4628,7 @@ def add_pos_sale(current_user):
             cursor.execute(f"UPDATE pos_sale_fingerprints SET sale_id = {p} WHERE company_id = {p} AND user_id = {p} AND fingerprint = {p} AND sale_id IS NULL", (sale_id, current_user['company_id'], current_user.get('id'), _fingerprint))
         for pl in plans:
             cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost,net_amount,vat_amount) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost'], pl.get('net_total', 0), pl.get('vat_total', 0)))
+                           (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl.get('_cost_money', _money2(pl['qty'] * pl['unit_cost'])), pl.get('net_total', 0), pl.get('vat_total', 0)))
             if pl['line_type'] == 'item':
                 record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], pl['item'].get('current_cost'),
                                 store_id=data.get('store_id'), cost_center_id=data.get('cost_center_id'),
@@ -4537,8 +4673,12 @@ def add_pos_sale(current_user):
                             _slines.append({'account_code': '2130', 'debit': 0, 'credit': _amt, 'cost_center_id': _cc})
                 else:
                     _slines.append({'account_code': '2130', 'debit': 0, 'credit': round(vat_amount, 2), 'cost_center_id': data.get('cost_center_id')})
-            safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
+            _sale_jid = safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
                               f"POS sale {sale_number}", 'pos_sale', sale_id, _slines)
+            if _pos_folio and _sale_jid:
+                _folio_linked = _insert_pos_folio_item(
+                    cursor, db_type, current_user['company_id'], _pos_folio,
+                    f"POS sale {sale_number}", _net_rev, vat_amount, pos_vat_rate, _sale_jid)
         if total_cost > 0:
             _cogs_acct = '5130' if sale_type in ('complimentary', 'staff_meal') else '5110'
             _clines = []
@@ -4551,10 +4691,11 @@ def add_pos_sale(current_user):
             _clines.append({'account_code': '1310', 'debit': 0, 'credit': round(total_cost, 2), 'cost_center_id': data.get('cost_center_id')})
             safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), sale_date,
                               f"COGS {sale_number}", 'pos_cogs', sale_id, _clines)
-        audit_insert(cursor, db_type, current_user, 'create', 'pos_sale', sale_id, None, {'sale_number': sale_number, 'total': total_amount, 'cost': total_cost})
+        audit_insert(cursor, db_type, current_user, 'create', 'pos_sale', sale_id, None, {'sale_number': sale_number, 'total': total_amount, 'cost': total_cost, 'folio_id': (_pos_folio or {}).get('id') if _folio_linked else None})
         conn.commit(); cursor.close()
         return jsonify({'success': True, 'id': sale_id, 'sale_number': sale_number, 'total_amount': round(total_amount, 2),
-                        'total_cost': round(total_cost, 2), 'margin': round(net_amount - total_cost, 2), 'vat_amount': round(vat_amount, 2), 'net_amount': round(net_amount, 2), 'payment_method': payment_method})
+                        'total_cost': _money2(total_cost), 'margin': round(net_amount - total_cost, 2), 'vat_amount': round(vat_amount, 2), 'net_amount': round(net_amount, 2), 'payment_method': payment_method,
+                        'folio_linked': bool(_folio_linked), 'folio_id': (_pos_folio or {}).get('id') if _folio_linked else None})
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
@@ -4588,7 +4729,7 @@ def _sales_return_line_money(orig, sale, all_items, return_qty):
     if abs(total_amount - net_amount - vat_amount) > 0.01:
         vat_amount = round(total_amount - net_amount, 2)
     return {'total_price': total_amount, 'net_amount': net_amount, 'vat_amount': vat_amount,
-            'total_cost': round(orig_total_cost * ratio, 2)}
+            'total_cost': _money2(orig_total_cost * ratio)}
 
 
 def _sales_return_original_movement(movements, item_id, reference_type):
@@ -4805,8 +4946,20 @@ def _process_sales_return(current_user, sale_id, data):
                     if _amt > 0:
                         sale_reversal.append({'account_code': '2130', 'debit': _amt, 'credit': 0, 'cost_center_id': _cc, 'description': return_number})
             sale_reversal.append({'account_code': source_account, 'debit': 0, 'credit': round(return_total_amount, 2), 'cost_center_id': cost_center_id, 'description': return_number})
-            post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
+            _ret_jid = post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'), return_date,
                          f"Sales return {return_number} - Credit note", 'sales_return', return_id, sale_reversal)
+            # Mirror the return into the guest folio subledger when the original
+            # room_charge sale was folio-linked (folio must stay open).
+            if str(sale.get('payment_method') or '') == 'room_charge' and _ret_jid:
+                _ofid = _folio_id_for_pos_sale(cursor, db_type, current_user['company_id'], sale_id)
+                if _ofid:
+                    _pp = _ph(db_type)
+                    cursor.execute(f"SELECT status FROM hotel_folios WHERE id = {_pp} AND company_id = {_pp} LIMIT 1", (_ofid, current_user['company_id']))
+                    _frow = dict_fetchone(cursor, db_type) or {}
+                    if str(_frow.get('status') or '') == 'open':
+                        _insert_pos_folio_item(cursor, db_type, current_user['company_id'], {'id': _ofid},
+                                               f"Sales return {return_number}", return_net_amount, return_vat_amount,
+                                               float(sale.get('vat_rate') or 0), _ret_jid, sign=-1)
         if return_total_cost > 0.005:
             cost_account = '5130' if sale.get('sale_type') in ('complimentary', 'staff_meal') else '5110'
             _cogs_lines = [{'account_code': '1310', 'debit': round(return_total_cost, 2), 'credit': 0, 'cost_center_id': cost_center_id, 'description': return_number}]
@@ -5945,7 +6098,7 @@ def export_variance_xlsx(current_user):
              'فعلي': r.get('actual_qty'), 'خصم مبيعات POS': r.get('sales_deduction_qty'), 'هالك': r.get('spoilage_qty'),
              'فرق الكمية (استهلاك)': r.get('variance_qty'), 'فرق القيمة (استهلاك)': r.get('variance_value'),
              'جرد فعلي': r.get('physical_qty'), 'رصيد دفتري': r.get('book_stock'), 'فرق الجرد': r.get('stock_variance')} for r in data.get('variance', [])]
-    return _xlsx_response(rows, 'variance.xlsx', totals=['نظري', 'فعلي', 'خصم مبيعات POS', 'هالك', 'فرق الكمية', 'فرق القيمة'])
+    return _xlsx_response(rows, 'variance.xlsx', totals=['نظري', 'فعلي', 'خصم مبيعات POS', 'هالك', 'فرق الكمية (استهلاك)', 'فرق القيمة (استهلاك)', 'فرق الجرد'])
 
 @app.route('/api/export/trial-balance.xlsx', methods=['GET'])
 @token_required
@@ -9755,7 +9908,10 @@ def import_pos_confirm(current_user):
             continue
         total_amount = round(sum(pl.get('gross_total', pl['qty'] * pl['unit_price']) for pl in plans), 2)
         net_amount = round(sum(pl.get('net_total', pl['qty'] * pl['unit_price']) for pl in plans), 2)
-        total_cost = sum(pl['qty'] * pl['unit_cost'] for pl in plans)
+        _cost_cache = {}
+        for pl in plans:
+            pl['_cost_money'] = _pos_line_cost_money(cursor, db_type, pl, _cost_cache)
+        total_cost = _money2(sum(pl['_cost_money'] for pl in plans))
         grp_treatment = g.get('vat_treatment') or 'inclusive'
         grp_method = g.get('payment_method') or 'cash'
         _cust_raw = str(g.get('customer_code') or '').strip()
@@ -9782,7 +9938,7 @@ def import_pos_confirm(current_user):
                 sale_id = cursor.lastrowid
             for pl in plans:
                 cursor.execute(f"INSERT INTO pos_sale_items (sale_id,line_type,item_id,recipe_id,quantity,unit_price,unit_cost,total_price,total_cost,net_amount,vat_amount) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
-                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl['qty'] * pl['unit_cost'], pl.get('net_total', 0), pl.get('vat_total', 0)))
+                               (sale_id, pl['line_type'], pl['item_id'], pl['recipe_id'], pl['qty'], pl['unit_price'], pl['unit_cost'], pl.get('gross_total', pl['qty'] * pl['unit_price']), pl.get('_cost_money', _money2(pl['qty'] * pl['unit_cost'])), pl.get('net_total', 0), pl.get('vat_total', 0)))
                 if pl['line_type'] == 'item':
                     irow = get_item_cost_row(cursor, db_type, pl['item_id'])
                     record_movement(cursor, db_type, current_user['company_id'], pl['item_id'], 'out', pl['gross_qty'], (irow or {}).get('current_cost'),

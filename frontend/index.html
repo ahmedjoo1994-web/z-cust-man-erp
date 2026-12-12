@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.86 -->
+    <!-- Z Cust Man ERP v3.4.87 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v72';
+      var SW_VERSION = 'v73';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -558,7 +558,7 @@
                     <span><i class="fa-solid fa-rotate"></i> استعادة ببريدك أو الكود</span>
                 </div>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.86</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.87</span></p>
           </div>
         </div>
     </div>
@@ -1402,7 +1402,8 @@
                                 <input id="pos-vat" type="number" step="0.01" placeholder="نسبة الضريبة %" class="p-2 border border-gray-300 rounded-lg bg-white">
                             </div>
                             <input id="pos-reference" placeholder="رقم الغرفة / مرجع الدفع (اختياري)" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
-                            <p class="text-[11px] text-gray-500 leading-5">سعر البيع: «شامل الضريبة» يعني السعر المدخل إجمالي شاملًا — بينما «غير شامل» تُضاف الضريبة فوقه. طريقة «حساب غرفة / نزيل» تُرحّل على ذمة النزلاء (1150) واختر العميل/النزيل من القائمة.</p>
+                            <p class="text-[11px] text-gray-500 leading-5">سعر البيع: «شامل الضريبة» يعني السعر المدخل إجمالي شاملًا — بينما «غير شامل» تُضاف الضريبة فوقه. طريقة «حساب غرفة / نزيل» تُرحّل على ذمة النزلاء (1150) وتظهر مباشرة في رصيد فوليو النزيل المفتوح وتُسوّى عند المغادرة — اختر الفوليو أو اكتب رقم الغرفة.</p>
+                            <select id="pos-folio" class="w-full p-2 border border-gray-300 rounded-lg bg-white" aria-label="فوليو النزيل المفتوح"></select>
                             <select id="pos-customer" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></select>
                             <input id="pos-alloc" placeholder="تقسيم باقة: centerId:70,centerId:30" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <button id="pos-submit-btn" type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium disabled:opacity-60 disabled:cursor-not-allowed">تنفيذ البيع وخصم المخزون</button>
@@ -1702,7 +1703,7 @@
                             <button type="button" onclick="printElements('الدفتر اليومي',['journal-table-body'])" class="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium">طباعة</button>
                         </div>
                         <div id="journal-summary" class="text-sm text-gray-600 mb-2"></div>
-                        <div class="table-responsive max-h-[560px] overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50 sticky top-0"><tr><th class="px-3 py-2 text-xs">رقم القيد</th><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">البيان</th><th class="px-3 py-2 text-xs">المرجع</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">إجراء</th></tr></thead><tbody id="journal-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                        <div class="table-responsive max-h-[560px] overflow-y-auto"><table class="w-full text-left rtl-text" style="min-width:760px"><thead class="bg-gray-50 sticky top-0"><tr><th class="px-3 py-2 text-xs">رقم القيد</th><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">البيان</th><th class="px-3 py-2 text-xs">المرجع</th><th class="px-3 py-2 text-xs">الحساب</th><th class="px-3 py-2 text-xs">مدين</th><th class="px-3 py-2 text-xs">دائن</th><th class="px-3 py-2 text-xs">إجراء</th></tr></thead><tbody id="journal-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
             </section>
@@ -2250,6 +2251,7 @@
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 lg:col-span-1">
                         <h3 class="text-lg font-bold text-gray-900 mb-4">قيمة المخزون</h3>
                         <div class="text-3xl font-bold text-purple-600" id="report-inventory-value">0.00</div>
+                        <div class="text-xs text-gray-500 mt-1" id="report-inventory-recon"></div>
                         <p class="text-sm text-gray-500 mt-2"><span class="curr-name">—</span></p>
                     </div>
 
@@ -2327,7 +2329,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.86</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.87</span></p>
             </div>
         </footer>
 
@@ -3942,6 +3944,8 @@
 
                 document.getElementById('report-total-cost').textContent = (costSummary.grand_total || 0).toFixed(2);
                 document.getElementById('report-inventory-value').textContent = (inventory.total_value || 0).toFixed(2);
+                const _reconEl = document.getElementById('report-inventory-recon');
+                if (_reconEl && _ov.gl_1310 !== undefined) _reconEl.textContent = `دفتر المخزون 1310: ${Number(_ov.gl_1310 || 0).toFixed(2)} · الفرق: ${Number(_ov.inventory_gl_difference || 0).toFixed(2)}`;
                 document.getElementById('report-item-count').textContent = _ov.items_count ?? inventory.inventory.length;
                 loadReportsTB();
 
@@ -4355,6 +4359,11 @@
                 const returnData = await fetchAPI('/sales-returns');
                 window._salesReturns = returnData.sales_returns || returnData.returns || returnData.credit_notes || [];
                 renderSalesReturns(); renderReturnLineOptions();
+            } catch (e) { console.error(e); }
+            try {
+                const folioData = await fetchAPI('/hotels/folios?status=open');
+                const openGuestFolios = (folioData.folios || []).filter(f => f.folio_type !== 'company');
+                setOptions('pos-folio', openGuestFolios, f => `${f.room_number || '-'} — ${f.guest_name || '-'} — رصيد ${Number(f.balance || 0).toFixed(2)}`, 'فوليو النزيل (لحساب الغرفة — أو اكتب رقم الغرفة)');
             } catch (e) { console.error(e); }
             await _metaP;
             loadReceivables();
@@ -5094,6 +5103,7 @@
                 vat_treatment: document.getElementById('pos-treatment')?.value || 'inclusive',
                 vat_rate: document.getElementById('pos-treatment')?.value === 'exempt' ? 0 : parseFloat(document.getElementById('pos-vat')?.value || 0),
                 payment_reference: document.getElementById('pos-reference')?.value || '',
+                folio_id: document.getElementById('pos-folio')?.value ? parseInt(document.getElementById('pos-folio').value) : null,
                 customer_id: _cust ? parseInt(_cust) : null,
                 items: [line], allocations
             };
