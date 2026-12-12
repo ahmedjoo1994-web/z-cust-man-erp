@@ -200,6 +200,17 @@ def register_hotels(app, require_roles):
         ]
         for stmt in ddl:
             cursor.execute(stmt)
+        for _idx in (
+            'idx_hfi_folio ON hotel_folio_items(folio_id)',
+            'idx_hfi_journal ON hotel_folio_items(journal_id)',
+            'idx_hres_company_status ON hotel_reservations(company_id, status)',
+            'idx_hstay_res ON hotel_stays(reservation_id, status)',
+            'idx_hrooms_prop_status ON hotel_rooms(company_id, operational_status)',
+        ):
+            try:
+                cursor.execute(f"CREATE INDEX IF NOT EXISTS {_idx}")
+            except Exception:
+                pass
         conn.commit()
         # Phase 4 migration: channel-import dedupe key (no-op error on existing DBs).
         try:

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.89 -->
+    <!-- Z Cust Man ERP v3.4.90 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v75';
+      var SW_VERSION = 'v76';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -506,7 +506,7 @@
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور (6 أحرف على الأقل)</label>
                         <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
-                        <input id="reg-password" type="password" required minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
+                        <input id="reg-password" type="password" required minlength="8" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="••••••••">
                         <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                     </div>
                     <div>
@@ -538,13 +538,13 @@
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الجديدة</label>
                             <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
-                            <input id="fp-new" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="6 أحرف على الأقل">
+                            <input id="fp-new" type="password" minlength="8" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500" placeholder="8 أحرف على الأقل">
                             <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-1">تأكيد كلمة المرور الجديدة</label>
                             <div class="login-field"><i class="fa-solid fa-lock login-field-icon"></i>
-                            <input id="fp-confirm" type="password" minlength="6" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500">
+                            <input id="fp-confirm" type="password" minlength="8" class="block w-full px-3 py-2 border border-gray-300 focus:outline-none focus:ring-brand-500 focus:border-brand-500">
                             <button type="button" class="login-eye-btn" onclick="togglePasswordVisibility(this)" aria-label="إظهار كلمة المرور" title="إظهار / إخفاء كلمة المرور"><i class="fa-solid fa-eye"></i></button></div>
                         </div>
                         <button type="submit" class="w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 transition">تعيين كلمة مرور جديدة</button>
@@ -558,7 +558,7 @@
                     <span><i class="fa-solid fa-rotate"></i> استعادة ببريدك أو الكود</span>
                 </div>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <button type="button" onclick="openLegal('terms')" class="underline hover:text-white">الشروط والأحكام</button> &nbsp;•&nbsp; <button type="button" onclick="openLegal('privacy')" class="underline hover:text-white">سياسة الخصوصية</button> &nbsp;•&nbsp; <span id="app-version-login">v3.4.89</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <button type="button" onclick="openLegal('terms')" class="underline hover:text-white">الشروط والأحكام</button> &nbsp;•&nbsp; <button type="button" onclick="openLegal('privacy')" class="underline hover:text-white">سياسة الخصوصية</button> &nbsp;•&nbsp; <span id="app-version-login">v3.4.90</span></p>
           </div>
         </div>
     </div>
@@ -1476,6 +1476,23 @@
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">العميل</th><th class="px-3 py-2 text-xs">المُحمّل (غرفة/آجل)</th><th class="px-3 py-2 text-xs">المحصّل</th><th class="px-3 py-2 text-xs">المتبقي</th></tr></thead><tbody id="receivables-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900">طلبات الدفع والتحصيل</h3>
+                        <button type="button" onclick="loadPaymentRequests()" class="bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium">تحديث</button>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-3">أنشئ طلب دفع برقم مرجعي للعميل أو فوليو النزيل، ثم سجّل التحصيل نقديًا أو بنكيًا — القيد يُرحّل فورًا على الخزينة/البنك مقابل ذمة النزلاء (1150) أو العملاء (1210).</p>
+                    <form id="payreq-form" class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
+                        <select id="pay-customer" class="p-2 border border-gray-300 rounded-lg bg-white"></select>
+                        <input id="pay-folio" type="number" step="1" placeholder="رقم الفوليو (اختياري)" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input id="pay-amount" type="number" step="0.01" required placeholder="المبلغ" class="p-2 border border-gray-300 rounded-lg bg-white">
+                        <input id="pay-due" type="date" lang="ar-EG" class="p-2 border border-gray-300 rounded-lg bg-white" aria-label="تاريخ الاستحقاق">
+                        <input id="pay-desc" placeholder="الوصف (اختياري)" class="p-2 border border-gray-300 rounded-lg bg-white col-span-2 md:col-span-3">
+                        <button type="submit" class="bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">إنشاء طلب دفع</button>
+                    </form>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المرجع</th><th class="px-3 py-2 text-xs">العميل/الفوليو</th><th class="px-3 py-2 text-xs">المبلغ</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">الاستحقاق</th><th class="px-3 py-2 text-xs">إجراء</th></tr></thead><tbody id="payreq-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
             </section>
 
             <!-- === DIVING & MAINTENANCE === -->
@@ -1656,8 +1673,11 @@
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">العنوان</th><th class="px-3 py-2 text-xs">الحالة</th></tr></thead><tbody id="alerts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                         <input id="audit-filter-entity" placeholder="تصفية السجل بالكيان (مثال: pos_sale)" class="mt-4 ml-2 p-2 border border-gray-300 rounded-lg text-sm w-56 bg-white" aria-label="تصفية سجل المراجعة بالكيان">
                         <button onclick="loadAudit()" class="mt-4 bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">عرض سجل المراجعة (Audit Log)</button>
+                        <button type="button" onclick="downloadExport('audit-log')" class="mt-4 ml-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium text-sm"><i class="fa-solid fa-file-excel ml-1"></i> Excel</button>
                         <button type="button" onclick="loadSystemCheck()" class="mt-4 ml-2 bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg font-medium text-sm">فحص سلامة وجاهزية النظام</button>
+                        <button type="button" onclick="saveReadinessSnapshot()" class="mt-4 ml-2 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium text-sm">حفظ لقطة جاهزية</button>
                         <div id="system-check-results" class="mt-3 text-sm space-y-1 leading-7"></div>
+                        <div id="readiness-history" class="mt-2 text-sm space-y-1 leading-7"></div>
                         <div class="table-responsive mt-3 max-h-64 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الإجراء</th><th class="px-3 py-2 text-xs">الكيان</th><th class="px-3 py-2 text-xs">التاريخ</th></tr></thead><tbody id="audit-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -2094,7 +2114,7 @@
                         <h3 class="font-bold text-gray-900 mb-3">مستخدم جديد في الحساب الرئيسي</h3>
                         <form id="user-form" class="space-y-3">
                             <input id="nu-username" required placeholder="اسم المستخدم" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
-                            <input id="nu-password" type="password" required minlength="6" placeholder="كلمة المرور" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <input id="nu-password" type="password" required minlength="8" placeholder="كلمة المرور" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <input id="nu-fullname" placeholder="الاسم بالكامل" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <input id="nu-email" type="email" placeholder="البريد الإلكتروني (اختياري)" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
                             <select id="nu-role" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
@@ -2177,8 +2197,8 @@
                         <h3 class="font-bold text-gray-900 mb-4">تغيير كلمة المرور</h3>
                         <form id="password-form" class="space-y-3">
                             <div><label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الحالية</label><input id="pw-current" type="password" required class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الجديدة</label><input id="pw-new" type="password" required minlength="6" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
-                            <div><label class="block text-sm font-medium text-gray-700 mb-1">تأكيد كلمة المرور الجديدة</label><input id="pw-confirm" type="password" required minlength="6" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">كلمة المرور الجديدة</label><input id="pw-new" type="password" required minlength="8" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">تأكيد كلمة المرور الجديدة</label><input id="pw-confirm" type="password" required minlength="8" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
                             <button class="w-full bg-gray-700 hover:bg-gray-800 text-white py-2 rounded-lg font-medium">تغيير كلمة المرور</button>
                         </form>
                         <button onclick="downloadBackup()" class="w-full mt-3 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium text-sm">تنزيل نسخة احتياطية (JSON)</button>
@@ -2385,7 +2405,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.89</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.90</span></p>
             </div>
         </footer>
 
@@ -4188,6 +4208,7 @@
                 const cul = r => `${r.code ? r.code + ' - ' : ''}${r.name_ar}`;
                 setOptions('pos-customer', T.customers, cul, 'اختر العميل (إلزامي لحساب الغرفة/الآجل)');
                 setOptions('settle-customer', T.customers, cul, 'اختر العميل');
+                setOptions('pay-customer', T.customers, cul, 'اختر العميل (أو فوليو بالأسفل)');
                 setOptions('mo-asset', [], r => r.name_ar, 'اختر المعدة بعد تحميل الأصول');
                 _metaOk = _results.every(r => r.status === 'fulfilled');
                 if (_results.some(r => r.status === 'fulfilled')) {
@@ -4441,6 +4462,7 @@
             } catch (e) { console.error(e); }
             await _metaP;
             loadReceivables();
+            loadPaymentRequests();
         }
 
         document.getElementById('return-sale')?.addEventListener('change', renderReturnLineOptions);
@@ -4668,6 +4690,7 @@
         }
 
         async function loadControls() {
+            try { loadReadinessHistory(); } catch (e) {}
             try { await fetchAPI('/alerts/generate', { method: 'POST', body: JSON.stringify({}) }); } catch (e) {}
             await loadMeta();
             try {
@@ -4864,6 +4887,95 @@
             showToast(res.success ? 'أُرسل طلب الدعم — سنرد عليك هنا' : (res.message || 'فشل الإرسال'), res.success ? 'success' : 'danger');
             if (res.success) { e.target.reset(); loadSupportRequests(); }
         });
+
+        const _PAY_STATUS_AR = { pending: 'بانتظار التحصيل', paid: 'محصّل', cancelled: 'ملغي' };
+        async function loadPaymentRequests() {
+            const tb = document.getElementById('payreq-table-body'); if (!tb) return;
+            tb.replaceChildren();
+            try {
+                const data = await fetchAPI('/payment-requests');
+                const rows = data.payment_requests || [];
+                if (!rows.length) {
+                    const tr = document.createElement('tr');
+                    const td = _supportCell('لا توجد طلبات دفع بعد'); td.colSpan = 6; tr.appendChild(td); return;
+                }
+                rows.forEach(r => {
+                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
+                    tr.appendChild(_supportCell(r.reference || ('#' + r.id)));
+                    tr.appendChild(_supportCell(r.customer_name || (r.folio_id ? ('فوليو #' + r.folio_id) : '-')));
+                    tr.appendChild(_supportCell(Number(r.amount || 0).toFixed(2)));
+                    tr.appendChild(_supportCell(_PAY_STATUS_AR[r.status] || r.status || '-'));
+                    tr.appendChild(_supportCell(r.due_date ? String(r.due_date).slice(0, 10) : '-'));
+                    const act = _supportCell('');
+                    if (r.status === 'pending') {
+                        const wrap = document.createElement('div'); wrap.className = 'flex flex-wrap gap-1';
+                        [['cash', 'تحصيل نقدي', 'bg-green-600'], ['bank', 'تحصيل بنكي', 'bg-brand-600']].forEach(([m, label, cls]) => {
+                            const b = document.createElement('button');
+                            b.type = 'button'; b.textContent = label; b.className = cls + ' text-white px-2.5 py-1.5 rounded-lg text-xs font-medium';
+                            b.addEventListener('click', async () => {
+                                const res = await fetchAPI(`/payment-requests/${r.id}/pay`, { method: 'PUT', body: JSON.stringify({ payment_method: m }) });
+                                showToast(res.success ? 'تم تحصيل طلب الدفع وترحيل القيد' : (res.message || 'فشل التحصيل'), res.success ? 'success' : 'danger');
+                                if (res.success) { loadPaymentRequests(); loadReceivables(); }
+                            });
+                            wrap.appendChild(b);
+                        });
+                        const cx = document.createElement('button');
+                        cx.type = 'button'; cx.textContent = 'إلغاء'; cx.className = 'bg-red-50 text-red-600 px-2.5 py-1.5 rounded-lg text-xs font-medium';
+                        cx.addEventListener('click', async () => {
+                            const res = await fetchAPI(`/payment-requests/${r.id}/cancel`, { method: 'PUT', body: JSON.stringify({}) });
+                            showToast(res.success ? 'أُلغي طلب الدفع' : (res.message || 'فشل الإلغاء'), res.success ? 'success' : 'danger');
+                            if (res.success) loadPaymentRequests();
+                        });
+                        wrap.appendChild(cx);
+                        act.appendChild(wrap);
+                    }
+                    tr.appendChild(act);
+                    tb.appendChild(tr);
+                });
+            } catch (e) {
+                const tr = document.createElement('tr');
+                const td = _supportCell(e.message || 'فشل تحميل طلبات الدفع', 'px-3 py-2 text-red-600 font-bold'); td.colSpan = 6; tr.appendChild(td); tb.appendChild(tr);
+            }
+        }
+
+        document.getElementById('payreq-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/payment-requests', { method: 'POST', body: JSON.stringify({
+                customer_id: document.getElementById('pay-customer')?.value ? parseInt(document.getElementById('pay-customer').value) : null,
+                folio_id: document.getElementById('pay-folio')?.value ? parseInt(document.getElementById('pay-folio').value) : null,
+                amount: parseFloat(document.getElementById('pay-amount')?.value || 0),
+                due_date: document.getElementById('pay-due')?.value || null,
+                description: document.getElementById('pay-desc')?.value || '' }) });
+            showToast(res.success ? ('أُنشئ طلب الدفع ' + (res.reference || '')) : (res.message || 'فشل الإنشاء'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadPaymentRequests(); }
+        });
+
+        async function loadReadinessHistory() {
+            const box = document.getElementById('readiness-history'); if (!box) return;
+            box.replaceChildren();
+            try {
+                const data = await fetchAPI('/admin/readiness-snapshots');
+                const rows = data.snapshots || [];
+                if (!rows.length) return;
+                const head = document.createElement('div');
+                head.className = 'font-bold text-gray-800'; head.textContent = 'سجل لقطات الجاهزية المحفوظة:';
+                box.appendChild(head);
+                rows.forEach(sn => {
+                    const row = document.createElement('div');
+                    const sm = sn.summary || {};
+                    row.textContent = `${sn.created_at ? new Date(sn.created_at).toLocaleString('ar-SA') : '-'} — ناجح ${sm.pass ?? '-'} | تنبيه ${sm.warn ?? '-'} | فشل ${sm.fail ?? '-'} (${sn.username || '-'})`;
+                    box.appendChild(row);
+                });
+            } catch (e) { /* admin-only; stay silent for other roles */ }
+        }
+
+        async function saveReadinessSnapshot() {
+            try {
+                const res = await fetchAPI('/admin/readiness-snapshots', { method: 'POST', body: JSON.stringify({}) });
+                showToast(res.success ? 'حُفظت لقطة الجاهزية' : (res.message || 'فشل الحفظ'), res.success ? 'success' : 'danger');
+                if (res.success) { loadSystemCheck(); loadReadinessHistory(); }
+            } catch (e) { showToast('حفظ اللقطة متاح لمدير النظام فقط', 'danger'); }
+        }
 
         function _val(id) { const el = document.getElementById(id); return el ? (el.value || '') : ''; }
         function _riyadhToday() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }

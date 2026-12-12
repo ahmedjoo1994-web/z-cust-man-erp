@@ -736,6 +736,32 @@ def init_db():
         # Backfill any missing standard accounts for pre-existing companies
         # (idempotent; never alters existing accounts).
         _ensure_default_chart(cursor, db_type, conn)
+        # Performance indexes on hot paths (idempotent both engines; after all tables exist).
+        for _idx in (
+            'idx_jl_journal ON journal_lines(journal_id)',
+            'idx_je_company_date ON journal_entries(company_id, entry_date)',
+            'idx_je_ref ON journal_entries(company_id, reference_type, reference_id)',
+            'idx_im_company_item_date ON inventory_movements(company_id, item_id, movement_date)',
+            'idx_pos_company_date ON pos_sales(company_id, sale_date)',
+            'idx_psi_sale ON pos_sale_items(sale_id)',
+            'idx_audit_company_created ON audit_log(company_id, created_at)',
+            'idx_ce_company_date ON cost_entries(company_id, entry_date)',
+            'idx_items_company ON items(company_id)',
+            'idx_support_company_status ON support_requests(company_id, status)',
+            'idx_payreq_company_status ON payment_requests(company_id, status)',
+            'idx_ready_company_created ON readiness_snapshots(company_id, created_at)',
+        ):
+            try:
+                cursor.execute("SAVEPOINT idx_step")
+                cursor.execute(f"CREATE INDEX IF NOT EXISTS {_idx}")
+                cursor.execute("RELEASE SAVEPOINT idx_step")
+            except Exception:
+                try:
+                    cursor.execute("ROLLBACK TO SAVEPOINT idx_step")
+                    cursor.execute("RELEASE SAVEPOINT idx_step")
+                except Exception:
+                    pass
+        conn.commit()
         
     except Exception as e:
         conn.rollback()
@@ -1084,7 +1110,7 @@ def _resolve_pos_folio(cursor, db_type, company_id, folio_id, room_ref):
         return dict_fetchone(cursor, db_type), None
     return None, None
 
-def _insert_pos_folio_item(cursor, db_type, company_id, folio, description, net, vat, vat_rate, journal_id, sign=1):
+def _insert_pos_folio_item(cursor, db_type, company_id, folio, description, net, vat, vat_rate, journal_id, sign=1, item_type='pos_sale'):
     """Add the POS sale as a folio subledger line (no new journal — the sale
     journal already debits 1150). Balance of the folio then includes the sale
     exactly once. Savepoint-guarded so a missing folio table never breaks POS."""
@@ -1093,8 +1119,8 @@ def _insert_pos_folio_item(cursor, db_type, company_id, folio, description, net,
         cursor.execute("SAVEPOINT pos_folio_link")
         cursor.execute(f"""INSERT INTO hotel_folio_items
             (folio_id,item_type,description,quantity,unit_price,amount,vat_rate,vat_amount,tourism_fee_amount,journal_id,company_id)
-            VALUES ({p},'pos_sale',{p},1,{p},{p},{p},{p},0,{p},{p})""",
-            (int(folio['id']), description, float(net) * sign, float(net) * sign,
+            VALUES ({p},{p},{p},1,{p},{p},{p},{p},0,{p},{p})""",
+            (int(folio['id']), item_type, description, float(net) * sign, float(net) * sign,
              float(vat_rate or 0), float(vat or 0) * sign, journal_id, company_id))
         cursor.execute("RELEASE SAVEPOINT pos_folio_link")
         return True
@@ -1812,6 +1838,38 @@ def init_tourism_db(cursor, db_type, conn):
         admin_reply TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS payment_requests (
+        id {_pk},
+        company_id INTEGER REFERENCES companies(id),
+        customer_id INTEGER,
+        folio_id INTEGER,
+        amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+        reference VARCHAR(60),
+        description TEXT,
+        due_date DATE,
+        status VARCHAR(20) DEFAULT 'pending',
+        pay_method VARCHAR(20),
+        journal_id INTEGER,
+        paid_at TIMESTAMP,
+        created_by VARCHAR(100),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS readiness_snapshots (
+        id {_pk},
+        company_id INTEGER REFERENCES companies(id),
+        user_id INTEGER,
+        username VARCHAR(100),
+        summary_json TEXT,
+        checks_json TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
+    for _idx in ('idx_support_company_status ON support_requests(company_id, status)',
+                 'idx_payreq_company_status ON payment_requests(company_id, status)',
+                 'idx_ready_company_created ON readiness_snapshots(company_id, created_at)'):
+        try:
+            cursor.execute(f"CREATE INDEX IF NOT EXISTS {_idx}")
+        except Exception:
+            pass
     cursor.execute(f"""CREATE TABLE IF NOT EXISTS sales_returns (
         id {_pk},
         return_number VARCHAR(100) UNIQUE NOT NULL,
@@ -2223,6 +2281,8 @@ def register(current_user):
     
     if not username or not password:
         return jsonify({'success': False, 'message': 'username and password required'}), 400
+    if len(str(password)) < 8:
+        return jsonify({'success': False, 'message': 'password must be at least 8 characters'}), 400
     
     password_hash = generate_password_hash(password)
     
@@ -3377,7 +3437,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.89'
+        'version': '3.4.90'
     })
 
 # ============================================================
@@ -4114,6 +4174,131 @@ def update_support_request(current_user, request_id):
     except Exception as e:
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر تحديث طلب الدعم.')}), 400
+
+@app.route('/api/payment-requests', methods=['GET'])
+@token_required
+def list_payment_requests(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    _where = f"pr.company_id = {p}"; _params = [current_user['company_id']]
+    _status = str(request.args.get('status') or '').strip()
+    if _status in ('pending', 'paid', 'cancelled'):
+        _where += f" AND pr.status = {p}"; _params.append(_status)
+    cursor.execute(f"""SELECT pr.*, c.name_ar AS customer_name FROM payment_requests pr
+        LEFT JOIN customers c ON c.id = pr.customer_id
+        WHERE {_where} ORDER BY pr.id DESC LIMIT 200""", tuple(_params))
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    return jsonify({'success': True, 'payment_requests': rows})
+
+@app.route('/api/payment-requests', methods=['POST'])
+@token_required
+def create_payment_request(current_user):
+    data = request.get_json(silent=True) or {}
+    try:
+        amount = _money2(_positive_float(data.get('amount'), 'مبلغ طلب الدفع'))
+    except ValueError as e:
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'مبلغ طلب الدفع يجب أن يكون أكبر من صفر.')}), 400
+    _cust = data.get('customer_id') or None
+    _folio = data.get('folio_id') or None
+    try:
+        _cust = int(_cust) if _cust not in (None, '') else None
+        _folio = int(_folio) if _folio not in (None, '') else None
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'العميل أو الفوليو المختار غير صحيح.'}), 400
+    if not _cust and not _folio:
+        return jsonify({'success': False, 'message': 'اختر العميل أو فوليو النزيل أولًا — طلب الدفع يُحصّل ذمة.'}), 400
+    _desc = str(data.get('description') or '').strip()[:300]
+    _due = data.get('due_date') or None
+    if _due:
+        _due_d = _parse_iso_date(_due)
+        if not _due_d:
+            return jsonify({'success': False, 'message': 'تاريخ الاستحقاق غير صحيح.'}), 400
+        _due = _due_d.isoformat()
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        if _cust:
+            cursor.execute(f"SELECT id FROM customers WHERE id = {p} AND company_id = {p} LIMIT 1", (_cust, current_user['company_id']))
+            if not cursor.fetchone():
+                cursor.close(); return jsonify({'success': False, 'message': 'العميل غير موجود في هذه الشركة.'}), 400
+        if _folio:
+            cursor.execute(f"SELECT id, status FROM hotel_folios WHERE id = {p} AND company_id = {p} LIMIT 1", (_folio, current_user['company_id']))
+            _frow = dict_fetchone(cursor, db_type)
+            if not _frow:
+                cursor.close(); return jsonify({'success': False, 'message': 'الفوليو غير موجود.'}), 400
+            if str(_frow.get('status') or '') != 'open':
+                cursor.close(); return jsonify({'success': False, 'message': 'الفوليو مغلق — لا يمكن إنشاء طلب دفع عليه.'}), 400
+        _ref = str(data.get('reference') or '').strip()[:60] or _unique_number('PAY')
+        cursor.execute(f"SELECT id FROM payment_requests WHERE company_id = {p} AND reference = {p} LIMIT 1", (current_user['company_id'], _ref))
+        if cursor.fetchone():
+            cursor.close(); return jsonify({'success': False, 'message': 'رقم مرجع الدفع مستخدم من قبل في هذه الشركة.'}), 400
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO payment_requests (company_id,customer_id,folio_id,amount,reference,description,due_date,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (current_user['company_id'], _cust, _folio, amount, _ref, _desc, _due, current_user.get('username')))
+            _id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"INSERT INTO payment_requests (company_id,customer_id,folio_id,amount,reference,description,due_date,created_by) VALUES ({p},{p},{p},{p},{p},{p},{p},{p})",
+                           (current_user['company_id'], _cust, _folio, amount, _ref, _desc, _due, current_user.get('username')))
+            _id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'payment_request_create', 'payment_request', _id, None, {'reference': _ref, 'amount': amount, 'customer_id': _cust, 'folio_id': _folio})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': _id, 'reference': _ref, 'status': 'pending', 'amount': amount})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر إنشاء طلب الدفع.')}), 400
+
+@app.route('/api/payment-requests/<int:pay_id>/pay', methods=['PUT'])
+@require_roles('admin', 'general_manager', 'cost_controller', 'accountant')
+def pay_payment_request(current_user, pay_id):
+    data = request.get_json(silent=True) or {}
+    _method = str(data.get('payment_method') or data.get('method') or 'cash').strip().lower()
+    _cash_acct = '1120' if _method in ('bank', 'card', 'mada', 'online') else '1110'
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM payment_requests WHERE id = {p} AND company_id = {p} LIMIT 1", (pay_id, current_user['company_id']))
+        _row = dict_fetchone(cursor, db_type)
+        if not _row:
+            cursor.close(); return jsonify({'success': False, 'message': 'طلب الدفع غير موجود.'}), 404
+        if str(_row.get('status') or '') == 'paid':
+            cursor.close(); return jsonify({'success': True, 'duplicate': True, 'id': pay_id, 'journal_id': _row.get('journal_id')})
+        if str(_row.get('status') or '') == 'cancelled':
+            cursor.close(); return jsonify({'success': False, 'message': 'طلب الدفع ملغي ولا يمكن تحصيله.'}), 400
+        _amount = _money2(float(_row.get('amount') or 0))
+        _recv = '1150' if _row.get('folio_id') else '1210'
+        _jid = safe_post_journal(cursor, db_type, current_user['company_id'], current_user.get('username'),
+                                 str(data.get('payment_date') or _today_riyadh().isoformat())[:10],
+                                 f"Payment request {_row.get('reference') or pay_id}", 'payment_request', pay_id,
+                                 [{'account_code': _cash_acct, 'debit': _amount, 'credit': 0, 'description': str(_row.get('reference') or '')},
+                                  {'account_code': _recv, 'debit': 0, 'credit': _amount, 'description': str(_row.get('reference') or '')}])
+        cursor.execute(f"UPDATE payment_requests SET status='paid', pay_method={p}, journal_id={p}, paid_at={p} WHERE id={p}",
+                       (_method, _jid, _riyadh_now().replace(tzinfo=None).isoformat(), pay_id))
+        if _row.get('folio_id'):
+            _insert_pos_folio_item(cursor, db_type, current_user['company_id'], {'id': _row['folio_id']},
+                                   f"Payment request {_row.get('reference') or pay_id} ({_method})", _amount, 0, 0, _jid,
+                                   sign=-1, item_type='payment')
+        audit_insert(cursor, db_type, current_user, 'payment_request_pay', 'payment_request', pay_id, None, {'amount': _amount, 'method': _method, 'journal_id': _jid, 'receivable': _recv})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': pay_id, 'status': 'paid', 'journal_id': _jid, 'amount': _amount})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر تسجيل تحصيل طلب الدفع.')}), 400
+
+@app.route('/api/payment-requests/<int:pay_id>/cancel', methods=['PUT'])
+@require_roles('admin', 'general_manager', 'cost_controller')
+def cancel_payment_request(current_user, pay_id):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        cursor.execute(f"SELECT * FROM payment_requests WHERE id = {p} AND company_id = {p} LIMIT 1", (pay_id, current_user['company_id']))
+        _row = dict_fetchone(cursor, db_type)
+        if not _row:
+            cursor.close(); return jsonify({'success': False, 'message': 'طلب الدفع غير موجود.'}), 404
+        if str(_row.get('status') or '') == 'paid':
+            cursor.close(); return jsonify({'success': False, 'message': 'طلب الدفع محصّل بالفعل — اعكس قيده من مركز الحذف والعكس إن لزم.'}), 400
+        cursor.execute(f"UPDATE payment_requests SET status='cancelled' WHERE id = {p}", (pay_id,))
+        audit_insert(cursor, db_type, current_user, 'payment_request_cancel', 'payment_request', pay_id, None, None)
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': pay_id, 'status': 'cancelled'})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر إلغاء طلب الدفع.')}), 400
 
 # ============================================================
 # TOURISM: PR WORKFLOW / GRN / POS / TRANSFERS / REPORTS
@@ -6409,6 +6594,14 @@ def pay_salaries(current_user):
         conn.rollback(); cursor.close()
         return jsonify({'success': False, 'message': _safe_user_error(e)}), 400
 
+@app.route('/api/export/audit-log.xlsx', methods=['GET'])
+@require_roles('admin', 'cost_controller', 'general_manager')
+def export_audit_log_xlsx(current_user):
+    data = _call_view_json(get_audit_log, current_user)
+    rows = [{'المستخدم': r.get('username'), 'الإجراء': r.get('action'), 'الكيان': r.get('entity'),
+             'رقم الكيان': r.get('entity_id'), 'التاريخ': str(r.get('created_at') or '')} for r in data.get('audit_log', [])]
+    return _xlsx_response(rows, 'audit-log.xlsx', headers=['المستخدم', 'الإجراء', 'الكيان', 'رقم الكيان', 'التاريخ'])
+
 @app.route('/api/export/payables.xlsx', methods=['GET'])
 @token_required
 def export_payables_xlsx(current_user):
@@ -8473,8 +8666,8 @@ def register_public():
     country_code = _clean(data.get('country_code')).upper()
     if not facility_name:
         return jsonify({'success': False, 'message': 'Facility/company name is required'}), 400
-    if not username or len(password) < 6:
-        return jsonify({'success': False, 'message': 'Username is required and password must be at least 6 characters'}), 400
+    if not username or len(password) < 8:
+        return jsonify({'success': False, 'message': 'Username is required and password must be at least 8 characters'}), 400
     if not email or '@' not in email:
         return jsonify({'success': False, 'message': 'A valid email is required (it is your ownership/recovery address)'}), 400
     preset = next((x for x in COUNTRY_PRESETS if x['country_code'] == country_code), COUNTRY_PRESETS[1])  # default SA
@@ -8809,8 +9002,8 @@ def platform_reset_user_password(current_user, user_id):
     if not isinstance(data, dict):
         cursor.close(); return jsonify({'success': False, 'message': 'JSON object required'}), 400
     new_password = data.get('new_password') or ''
-    if not isinstance(new_password, str) or len(new_password) < 6:
-        cursor.close(); return jsonify({'success': False, 'message': 'New password must be at least 6 characters'}), 400
+    if not isinstance(new_password, str) or len(new_password) < 8:
+        cursor.close(); return jsonify({'success': False, 'message': 'New password must be at least 8 characters'}), 400
     try:
         cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
         target = dict_fetchone(cursor, db_type)
@@ -9356,8 +9549,8 @@ def change_password(current_user):
     data = request.json or {}
     current_pw = data.get('current_password') or ''
     new_pw = data.get('new_password') or ''
-    if len(new_pw) < 6:
-        return jsonify({'success': False, 'message': 'New password must be at least 6 characters'}), 400
+    if len(new_pw) < 8:
+        return jsonify({'success': False, 'message': 'New password must be at least 8 characters'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
         cursor.execute(f"SELECT password_hash FROM users WHERE id = {p} LIMIT 1", (current_user['id'],))
@@ -9808,7 +10001,7 @@ def backup_export(current_user):
               'maintenance_orders', 'spoilage_log', 'staff_custody', 'purchase_requisitions', 'pr_items', 'pr_approvals',
               'goods_receipts', 'grn_items', 'pos_sales', 'pos_sale_items', 'package_allocations', 'sales_returns', 'sales_return_items',
               'sales_orders', 'accommodation_units', 'occupancy_records', 'internal_transfers', 'chart_of_accounts', 'journal_entries', 'journal_lines',
-              'supplier_payments', 'customer_deposits', 'petty_cash_expenses', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log', 'support_requests',
+              'supplier_payments', 'customer_deposits', 'petty_cash_expenses', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log', 'support_requests', 'payment_requests', 'readiness_snapshots',
               'work_orders', 'production_boms', 'production_bom_items', 'document_reversals', 'payroll_payments', 'price_lists', 'alerts_tbl',
               'hotel_properties', 'hotel_room_types', 'hotel_rooms', 'hotel_rate_plans', 'hotel_rate_overrides',
               'hotel_services', 'hotel_reservations', 'hotel_stays', 'hotel_folios', 'hotel_folio_items',
@@ -9863,7 +10056,7 @@ def backup_export(current_user):
             cursor = conn.cursor()
     _counts = {t: (len(r) if isinstance(r, list) else 0) for t, r in backup['tables'].items()}
     _sha = hashlib.sha256(json.dumps(backup['tables'], ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
-    backup['manifest'] = {'format': 1, 'company_id': current_user['company_id'], 'version': '3.4.89',
+    backup['manifest'] = {'format': 1, 'company_id': current_user['company_id'], 'version': '3.4.90',
                           'table_counts': _counts, 'sha256': _sha, 'tables': sorted(_counts.keys())}
     try:
         audit_insert(cursor, db_type, current_user, 'backup_export', 'backup', current_user['company_id'], None,
@@ -10038,6 +10231,46 @@ def system_check(current_user):
                'fail': sum(1 for c in checks if c['status'] == 'fail'), 'total': len(checks)}
     return jsonify({'success': True, 'generated_at': _today_riyadh().isoformat(), 'company_id': cid,
                     'checks': checks, 'summary': summary})
+
+@app.route('/api/admin/readiness-snapshots', methods=['GET'])
+@require_roles('admin')
+def list_readiness_snapshots(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cursor.execute(f"SELECT * FROM readiness_snapshots WHERE company_id = {p} ORDER BY id DESC LIMIT 20", (current_user['company_id'],))
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    for _r in rows:
+        for _k in ('summary_json', 'checks_json'):
+            try:
+                _r[_k.replace('_json', '')] = json.loads(_r.get(_k) or 'null')
+            except Exception:
+                _r[_k.replace('_json', '')] = None
+            _r.pop(_k, None)
+    return jsonify({'success': True, 'snapshots': rows})
+
+@app.route('/api/admin/readiness-snapshots', methods=['POST'])
+@require_roles('admin')
+def save_readiness_snapshot(current_user):
+    _data = _call_view_json(system_check, current_user) or {}
+    if not _data.get('success'):
+        return jsonify({'success': False, 'message': _data.get('message') or 'تعذر تشغيل فحص الجاهزية.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO readiness_snapshots (company_id,user_id,username,summary_json,checks_json) VALUES ({p},{p},{p},{p},{p}) RETURNING id",
+                           (current_user['company_id'], current_user.get('id'), current_user.get('username'),
+                            json.dumps(_data.get('summary') or {}), json.dumps(_data.get('checks') or [], default=str)))
+            _id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"INSERT INTO readiness_snapshots (company_id,user_id,username,summary_json,checks_json) VALUES ({p},{p},{p},{p},{p})",
+                           (current_user['company_id'], current_user.get('id'), current_user.get('username'),
+                            json.dumps(_data.get('summary') or {}), json.dumps(_data.get('checks') or [], default=str)))
+            _id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'readiness_snapshot', 'readiness_snapshot', _id, None, {'summary': _data.get('summary')})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': _id, 'summary': _data.get('summary')})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر حفظ لقطة الجاهزية.')}), 400
 
 @app.route('/api/import/pos/confirm', methods=['POST'])
 @require_roles('admin', 'cost_controller', 'store_keeper', 'executive_chef')
@@ -10215,8 +10448,8 @@ def create_user_by_admin(current_user):
     role = data.get('role') or 'user'
     if role == 'admin' and current_user.get('role') != 'admin':
         return jsonify({'success': False, 'message': 'Only an admin can create admin users'}), 403
-    if not username or len(password) < 6:
-        return jsonify({'success': False, 'message': 'Username is required and password must be at least 6 characters'}), 400
+    if not username or len(password) < 8:
+        return jsonify({'success': False, 'message': 'Username is required and password must be at least 8 characters'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
         cursor.execute(f"SELECT id FROM users WHERE username = {p} LIMIT 1", (username,))
@@ -10325,8 +10558,8 @@ def link_user_to_main(current_user, user_id):
 def admin_reset_user_password(current_user, user_id):
     data = request.json or {}
     new_password = data.get('new_password') or ''
-    if len(new_password) < 6:
-        return jsonify({'success': False, 'message': 'New password must be at least 6 characters'}), 400
+    if len(new_password) < 8:
+        return jsonify({'success': False, 'message': 'New password must be at least 8 characters'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
         cursor.execute(f"SELECT * FROM users WHERE id = {p} LIMIT 1", (user_id,))
@@ -10637,8 +10870,8 @@ def reset_password_with_code():
     identifier = str(data.get('username') or data.get('email') or '').strip().lower()
     code = str(data.get('code') or '').strip()
     new_password = data.get('new_password') or ''
-    if not identifier or not code or not isinstance(new_password, str) or len(new_password) < 6:
-        return jsonify({'success': False, 'message': 'Username, code and a new password (6+ characters) are required'}), 400
+    if not identifier or not code or not isinstance(new_password, str) or len(new_password) < 8:
+        return jsonify({'success': False, 'message': 'Username, code and a new password (8+ characters) are required'}), 400
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     try:
         cursor.execute(f"SELECT * FROM users WHERE (LOWER(TRIM(username)) = {p} OR LOWER(TRIM(email)) = {p}) ORDER BY id LIMIT 1", (identifier, identifier))
