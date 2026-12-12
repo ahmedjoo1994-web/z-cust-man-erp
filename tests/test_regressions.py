@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v69" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v71" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -826,6 +826,8 @@ check("fast loaders: parallel sections + GET cache for meta endpoints", "_CACHEA
 check("sidebar shell + quick search + login split wired", "buildSidebar" in _fe_src and "quickSearchInput" in _fe_src and "_SB_SECTIONS" in _fe_src and "login-side" in _fe_src and "sb-open" in _fe_src)
 check("paid plans catalog + platform quick actions/search/filter wired", "PLAN_CATALOG" in src and "set_plan_tier" in src and "plat-plans-grid" in _fe_src and "platAssignPlan" in _fe_src and "renderPlatCompanies" in _fe_src and "platQuickFilter" in _fe_src and "plat-company-search" in _fe_src)
 check("final fixes wired: return original-cost restock, CF 1150 operating, room_charge 1150, variance stock column", "reference_type == 'sales_return'" in src and "'1150', '1160', '1210'" in src and "if m == 'room_charge'" in src and "stock_variance" in _fe_src and "_alias_occupancy_row" in src)
+check("daily journal labeled + in quick search", "الدفتر اليومي ودفتر الأستاذ" in _fe_src and "'journal', 'fa-book-open', 'الدفتر اليومي'" in _fe_src and "'accounting', 'fa-book-open', 'دفتر الأستاذ'" in _fe_src)
+check("independent daily-journal tab wired (post -> GL)", "id=\"journal\"" in _fe_src and "loadJournal" in _fe_src and "djSubmit" in _fe_src and "ترحيل القيد إلى دفتر الأستاذ" in _fe_src and "if (id === 'journal') loadJournal();" in _fe_src)
 check("print clones sanitized (summary flex rows become meta tables)", "_sanitizeForPrint" in _fe_src and "meta-table" in _fe_src and "_sanitizeForPrint(html)" in _fe_src)
 
 _tb_p0, _ = tb_by_code()
@@ -853,8 +855,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.83<" in _fe_src and "<!-- Z Cust Man ERP v3.4.83 -->" in _fe_src and "'version': '3.4.83'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v69" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.85<" in _fe_src and "<!-- Z Cust Man ERP v3.4.85 -->" in _fe_src and "'version': '3.4.85'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v71" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
