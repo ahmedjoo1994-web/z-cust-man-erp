@@ -1645,6 +1645,8 @@ def init_tourism_db(cursor, db_type, conn):
         ('companies', 'paid_until', 'VARCHAR(20)', 'TEXT'),
         ('companies', 'suspended', 'BOOLEAN DEFAULT FALSE', 'INTEGER DEFAULT 0'),
         ('companies', 'last_reminder_sent', 'VARCHAR(20)', 'TEXT'),
+        ('companies', 'plan_tier', "VARCHAR(20) DEFAULT 'trial'", "TEXT DEFAULT 'trial'"),
+        ('companies', 'custom_user_limit', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'),
     ]
     for table, col, pg_type, lite_type in migrations:
         try:
@@ -2080,7 +2082,14 @@ def register(current_user):
         conn = get_db()
         db_type = get_db_type()
         cursor = conn.cursor()
-        
+        _ppu = _ph(db_type)
+        cursor.execute(f"SELECT * FROM companies WHERE id = {_ppu} LIMIT 1", (current_user['company_id'],))
+        _comp_now = dict_fetchone(cursor, db_type) or {}
+        _limit_err = _plan_limit_error(cursor, db_type, current_user['company_id'], _comp_now, 'users')
+        if _limit_err:
+            cursor.close()
+            return jsonify({'success': False, 'message': _limit_err, 'plan_limit': True}), 400
+
         if db_type == 'postgres':
             cursor.execute(
                 "INSERT INTO users (username, password_hash, full_name_ar, role, company_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
@@ -2163,6 +2172,13 @@ def add_item(current_user):
     cursor = conn.cursor()
     
     try:
+        _pp = _ph(db_type)
+        cursor.execute(f"SELECT * FROM companies WHERE id = {_pp} LIMIT 1", (current_user['company_id'],))
+        _comp_now = dict_fetchone(cursor, db_type) or {}
+        _limit_err = _plan_limit_error(cursor, db_type, current_user['company_id'], _comp_now, 'items')
+        if _limit_err:
+            cursor.close()
+            return jsonify({'success': False, 'message': _limit_err, 'plan_limit': True}), 400
         _extra = (
             data.get('category'), data.get('purchase_uom') or data.get('uom', 'piece'),
             data.get('issue_uom') or data.get('uom', 'piece'), float(data.get('conversion_factor', 1) or 1),
@@ -3211,7 +3227,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.81'
+        'version': '3.4.82'
     })
 
 # ============================================================
@@ -7219,6 +7235,9 @@ def _clear_system_tables(cursor, db_type, p, company_id):
     # archive written by clear_system just before deletion. Purging it would destroy
     # the only restore copy (and earlier code purged everything incl. other companies).
 
+    # 25a. Payroll payments (salary disbursements; keep timesheets/accruals above)
+    _purge('payroll_payments', f"company_id = {p}", [company_id], optional=True)
+
     # 25b. Hotels unit (optional tables: older DBs may not have them yet).
     # FK-safe order: invoice lines/payments -> invoices -> outlet items/orders
     # -> folio items/folios -> stays -> tasks/requests/audits -> reservations
@@ -7293,7 +7312,7 @@ def clear_system(current_user):
             'pos_sale_fingerprints','sales_orders','price_lists','platform_notifications',
             'hotel_properties','hotel_room_types','hotel_rooms','hotel_rate_plans','hotel_rate_overrides',
             'hotel_services','hotel_reservations','hotel_stays','hotel_folios','hotel_folio_items',
-            'hotel_night_audits','hotel_housekeeping_tasks','hotel_maintenance_requests',
+            'hotel_night_audits','hotel_housekeeping_tasks','hotel_maintenance_requests','payroll_payments',
             'hotel_outlets','hotel_outlet_orders','hotel_outlet_order_items',
             'hotel_company_invoices','hotel_company_invoice_lines','hotel_company_invoice_payments'
         ]
@@ -8450,11 +8469,17 @@ def platform_list_companies(current_user):
                     'owner_username': ow.get('username'), 'owner_name': ow.get('full_name_ar'),
                     'owner_email': ow.get('email'), 'users_count': counts.get(comp['id'], 0),
                     'plan': info['plan'], 'effective': eff, 'days_left': info['days_left'],
+                    'plan_tier': (info.get('plan_tier_info') or {}).get('tier'),
+                    'plan_tier_info': info.get('plan_tier_info'),
                     'trial_ends_at': info['trial_ends_at'], 'paid_until': info['paid_until'],
                     'last_reminder_sent': comp.get('last_reminder_sent'),
                     'suspended': info['suspended']})
     return jsonify({'success': True, 'main_company_id': main_id, 'companies': out,
                     'stats': stats, 'unread_notifications': unread,
+                    'plan_catalog': [{'tier': k, 'name_ar': v.get('name_ar'), 'monthly_price': v.get('monthly_price'),
+                                       'yearly_price': v.get('yearly_price'), 'max_users': v.get('max_users'),
+                                       'max_items': v.get('max_items'), 'max_stores': v.get('max_stores'),
+                                       'features': v.get('features')} for k, v in PLAN_CATALOG.items()],
                     'smtp_configured': _mail_configured()})
 
 @app.route('/api/platform/users', methods=['GET'])
@@ -8846,6 +8871,28 @@ def platform_set_subscription(current_user, company_id):
         return jsonify({'success': False, 'message': 'الشركة غير موجودة'}), 404
     data = request.json or {}
     action = data.get('action', '')
+    if action == 'set_plan_tier':
+        tier = str(data.get('plan_tier') or '').strip().lower()
+        if tier not in PLAN_CATALOG:
+            cursor.close()
+            return jsonify({'success': False, 'message': 'خطة غير معروفة — اختر من: ' + '، '.join(PLAN_TIERS)}), 400
+        try:
+            custom_limit = int(data.get('custom_user_limit') or 0)
+        except Exception:
+            custom_limit = 0
+        custom_limit = max(0, min(custom_limit, 100000))
+        try:
+            cursor.execute(f"UPDATE companies SET plan_tier = {p}, custom_user_limit = {p} WHERE id = {p}", (tier, custom_limit, company_id))
+            _note = f'تم إسناد خطة {PLAN_CATALOG[tier]["name_ar"]} للشركة'
+            cursor.execute(f"INSERT INTO platform_notifications (type,title,body,ref_company_id) VALUES ({p},{p},{p},{p})",
+                           ('subscription_changed', f'{comp.get("name_ar")}: {_note}', _note, company_id))
+            audit_insert(cursor, db_type, current_user, 'platform_plan', 'company', company_id, None,
+                         {'plan_tier': tier, 'custom_user_limit': custom_limit})
+            conn.commit(); cursor.close()
+            return jsonify({'success': True, 'message': _note, 'plan': _plan_info({**(comp or {}), 'plan_tier': tier, 'custom_user_limit': custom_limit})})
+        except Exception as _e:
+            conn.rollback(); cursor.close()
+            return jsonify({'success': False, 'message': _safe_user_error(_e)}), 400
     today = datetime.date.today()
     plan = comp.get('plan') or 'paid'
     sets = []
@@ -9471,7 +9518,10 @@ def backup_export(current_user):
               'maintenance_orders', 'spoilage_log', 'staff_custody', 'purchase_requisitions', 'pr_items', 'pr_approvals',
               'goods_receipts', 'grn_items', 'pos_sales', 'pos_sale_items', 'package_allocations', 'accommodation_units',
               'occupancy_records', 'internal_transfers', 'chart_of_accounts', 'journal_entries', 'journal_lines',
-              'supplier_payments', 'customer_deposits', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log']
+              'supplier_payments', 'customer_deposits', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log',
+              'hotel_properties', 'hotel_room_types', 'hotel_rooms', 'hotel_rate_plans', 'hotel_rate_overrides',
+              'hotel_services', 'hotel_reservations', 'hotel_stays', 'hotel_folios', 'hotel_folio_items',
+              'hotel_night_audits', 'hotel_housekeeping_tasks', 'hotel_maintenance_requests']
     backup = {'exported_at': datetime.datetime.now().isoformat(), 'exported_by': current_user.get('username'), 'tables': {}}
     # de-duplicate while preserving order
     seen = set()
@@ -9961,6 +10011,66 @@ def _parse_iso_date(s):
     except Exception:
         return None
 
+PLAN_CATALOG = {
+    'trial': {'name_ar': 'تجريبية', 'monthly_price': 0, 'yearly_price': 0, 'max_users': 2, 'max_items': 100,
+              'max_stores': 1, 'features': ['تجربة كاملة 45 يومًا', 'حتى مستخدمين', 'حتى 100 صنف']},
+    'basic': {'name_ar': 'الأساسية', 'monthly_price': 99, 'yearly_price': 990, 'max_users': 3, 'max_items': 500,
+              'max_stores': 2, 'features': ['حتى 3 مستخدمين', 'حتى 500 صنف', 'مخزون ومحاسبة وتقارير']},
+    'pro': {'name_ar': 'الاحترافية', 'monthly_price': 199, 'yearly_price': 1990, 'max_users': 10, 'max_items': 0,
+            'max_stores': 5, 'features': ['حتى 10 مستخدمين', 'أصناف غير محدودة', 'فنادق وتصنيع وZATCA']},
+    'business': {'name_ar': 'الأعمال', 'monthly_price': 399, 'yearly_price': 3990, 'max_users': 0, 'max_items': 0,
+                 'max_stores': 0, 'features': ['مستخدمون وأصناف ومخازن بلا حدود', 'كل المزايا والمرايا', 'أولوية دعم']},
+}
+PLAN_TIERS = tuple(PLAN_CATALOG.keys())
+
+def _plan_info(comp):
+    """Effective commercial tier for a company row (owner main company = unlimited)."""
+    tier = str((comp or {}).get('plan_tier') or 'trial').strip().lower()
+    if tier not in PLAN_CATALOG:
+        tier = 'trial'
+    try:
+        custom_limit = int((comp or {}).get('custom_user_limit') or 0)
+    except Exception:
+        custom_limit = 0
+    base = dict(PLAN_CATALOG.get(tier) or PLAN_CATALOG['trial'])
+    if custom_limit > 0:
+        base['max_users'] = custom_limit
+    return {'tier': tier, 'name_ar': base.get('name_ar') or tier,
+            'monthly_price': base.get('monthly_price', 0), 'yearly_price': base.get('yearly_price', 0),
+            'max_users': base.get('max_users', 0), 'max_items': base.get('max_items', 0),
+            'max_stores': base.get('max_stores', 0), 'features': list(base.get('features') or []),
+            'custom_user_limit': custom_limit}
+
+def _plan_limit_error(cursor, db_type, company_id, comp, kind):
+    """Return an Arabic error message when a plan limit is reached, else None.
+    kind: 'users' | 'items' | 'stores'. Limit 0 = unlimited. Owner/main company exempt handled by caller via tier check in _subscription_info('owner')."""
+    p = _ph(db_type)
+    info = _plan_info(comp)
+    if (comp or {}).get('plan') == 'owner':
+        return None
+    limit = {'users': info['max_users'], 'items': info['max_items'], 'stores': info['max_stores']}.get(kind, 0)
+    if not limit or limit <= 0:
+        return None
+    table = {'users': 'users', 'items': 'items', 'stores': 'stores'}[kind]
+    if kind == 'items':
+        cursor.execute(f"SELECT COUNT(*) AS c FROM items WHERE company_id = {p} AND is_active", (company_id,))
+    elif kind == 'users':
+        cursor.execute(f"SELECT COUNT(*) AS c FROM users WHERE company_id = {p} AND is_active", (company_id,))
+    else:
+        cursor.execute(f"SELECT COUNT(*) AS c FROM stores WHERE company_id = {p} AND is_active", (company_id,))
+    try:
+        row = dict_fetchone(cursor, db_type) or {}
+        count = int(row.get('c') or 0)
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        return None
+    if count >= limit:
+        labels = {'users': 'المستخدمين', 'items': 'الأصناف', 'stores': 'المخازن'}
+        return (f'بلغت حد خطة {info["name_ar"]} ({limit} {labels[kind]}). '
+                f'رقِّ الخطة من إدارة المنصة لمتابعة الإضافة.')
+    return None
+
 def _subscription_info(comp):
     """Effective subscription state for a company row."""
     comp = comp or {}
@@ -9973,7 +10083,7 @@ def _subscription_info(comp):
     info = {'plan': plan, 'suspended': bool(suspended),
             'trial_ends_at': trial_ends.isoformat() if trial_ends else None,
             'paid_until': paid_until.isoformat() if paid_until else None,
-            'effective': plan, 'days_left': None, 'blocked': False}
+            'effective': plan, 'days_left': None, 'blocked': False, 'plan_tier_info': _plan_info(comp)}
     if plan == 'owner':
         info['effective'] = 'owner'
         return info

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.81 -->
+    <!-- Z Cust Man ERP v3.4.82 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v67';
+      var SW_VERSION = 'v68';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -354,6 +354,45 @@
         html.dark nav.topbar .text-gray-900 { color: #f1f5f9; }
         html.dark nav.topbar .text-gray-500, html.dark nav.topbar .text-gray-600, html.dark nav.topbar .text-gray-700 { color: #b6c8e2; }
     </style>
+    <style>
+        /* ==== Login redesign v3.4.82: split professional layout ==== */
+        .login-shell { width: 100%; max-width: 760px; margin: 0 auto; }
+        .login-hero { margin-bottom: 10px; text-align: center; }
+        @media (max-height: 700px) { .login-side-v2 .lead { display: none; } .login-stats { display: none; } .feat-list { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
+        .login-card-col { max-width: 440px; margin: 0 auto; width: 100%; }
+        .login-side-v2 { color: #fff; }
+        .brand-badge { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: #bae6fd; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 9999px; backdrop-filter: blur(8px); }
+        .login-side-v2 h1 { font-size: clamp(25px, 3.2vw, 34px); font-weight: 800; line-height: 1.35; margin: 10px 0 2px; text-shadow: 0 6px 28px rgba(0,0,0,.4); }
+        .login-side-v2 h1 .grad { background: linear-gradient(90deg, #7dd3fc, #c4b5fd); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .login-side-v2 .lead { color: rgba(224,242,254,.92); font-size: 13px; line-height: 1.7; max-width: 620px; margin: 0 auto; }
+        .feat-list { margin-top: 10px; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+        .feat-item { display: flex; gap: 9px; align-items: center; background: rgba(255,255,255,.09); border: 1px solid rgba(255,255,255,.16); border-radius: 13px; padding: 7px 10px; backdrop-filter: blur(10px); transition: transform .2s ease, background .2s ease; text-align: start; }
+        .feat-item:hover { transform: translateY(-2px); background: rgba(255,255,255,.14); }
+        .feat-item .fic { width: 34px; height: 34px; flex: none; border-radius: 11px; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0ea5e9, #0369a1); color: #fff; font-size: 14px; box-shadow: 0 8px 18px -6px rgba(2,132,199,.7); }
+        .feat-item b { display: block; font-size: 13px; color: #fff; }
+        .feat-item span { display: block; font-size: 11px; color: rgba(224,242,254,.85); line-height: 1.6; margin-top: 1px; }
+        .login-stats { display: flex; justify-content: center; gap: 30px; margin-top: 10px; flex-wrap: wrap; }
+        .login-stats .num { font-size: 22px; font-weight: 800; color: #fff; }
+        .login-stats .lbl { font-size: 11.5px; color: rgba(186,230,253,.9); }
+        .login-card-v2 { background: rgba(255,255,255,.98); border: 1px solid rgba(255,255,255,.6); border-radius: 22px; box-shadow: 0 34px 80px -20px rgba(2,12,27,.6), 0 0 0 1px rgba(255,255,255,.35) inset; padding: 14px 20px 12px; backdrop-filter: blur(16px); animation: loginIn .55s cubic-bezier(.22,.9,.32,1) both; }
+        html.dark .login-card-v2 { background: rgba(17,29,54,.97); border-color: rgba(148,163,184,.25); }
+        .lc-head { display: none; }
+        .lc-title { font-size: 21px; font-weight: 800; color: #0f172a; margin-top: 10px; }
+        html.dark .lc-title { color: #f1f5f9; }
+        .lc-sub { font-size: 13px; color: #64748b; margin-top: 4px; }
+        html.dark .lc-sub { color: #94a3b8; }
+        .lc-divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 4px; color: #94a3b8; font-size: 11.5px; }
+        .lc-divider::before, .lc-divider::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
+        html.dark .lc-divider::before, html.dark .lc-divider::after { background: #24365c; }
+        .lc-trust { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; font-size: 11.5px; color: #64748b; margin-top: 16px; }
+        html.dark .lc-trust { color: #94a3b8; }
+        .lc-trust i { color: #10b981; }
+        .rise { animation: riseIn .7s cubic-bezier(.22,.9,.32,1) both; }
+        .rise-1 { animation-delay: .08s; } .rise-2 { animation-delay: .18s; } .rise-3 { animation-delay: .28s; } .rise-4 { animation-delay: .38s; }
+        @keyframes riseIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+        @media (max-width: 1023px) { .login-side-v2 .lead { font-size: 14px; } }
+        @media (prefers-reduced-motion: reduce) { .rise, .login-card-v2, .login-card-custom { animation: none !important; } }
+    </style>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚖️</text></svg>">
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
@@ -361,53 +400,46 @@
     <!-- ============================================
          LOGIN PAGE (shown when not authenticated)
          ============================================ -->
-    <div id="login-page" class="hidden min-h-screen flex items-center justify-center bg-gray-100 py-12 px-4 sm:px-6 lg:px-8">
+    <div id="login-page" class="hidden min-h-[100dvh] flex items-start lg:items-center justify-center bg-gray-100 py-3 px-4 sm:px-6 overflow-y-auto">
         <button id="theme-toggle-login-btn" type="button" onclick="toggleTheme()" class="fixed top-4 left-4 z-50 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur transition shadow-lg" title="تبديل الوضع الداكن / الفاتح" aria-label="تبديل الوضع الداكن والفاتح">
             <i class="fa-solid fa-moon theme-icon-moon text-lg"></i>
             <i class="fa-solid fa-sun theme-icon-sun text-lg hidden"></i>
         </button>
         <div class="login-orb login-orb-a"></div>
         <div class="login-orb login-orb-b"></div>
-        <div class="w-full max-w-6xl relative grid lg:grid-cols-2 gap-10 items-center px-2">
-          <div class="login-side">
-            <div class="login-logo" style="margin:0 0 18px">
-                <i class="fa-solid fa-balance-scale"></i>
+        <div class="login-shell px-2">
+          <div class="login-hero">
+          <section class="login-side-v2 rise rise-1">
+            <span class="brand-badge"><i class="fa-solid fa-bolt"></i> منصة أعمال متكاملة</span>
+            <h1>أدر منشأتك كاملة <span class="grad">من مكان واحد</span></h1>
+            <p class="lead">محاسبة مترابطة من المستند حتى القوائم المالية، مخزون ووصفات، نقاط بيع، تصنيع، وفنادق وشقق مخدومة — كل الأقسام على دفتر أستاذ واحد متطابق.</p>
+            <div class="feat-list">
+                <div class="feat-item rise rise-2"><span class="fic"><i class="fa-solid fa-book"></i></span><div><b>دورة محاسبية موثوقة</b><span>أرصدة افتتاحية وإقفالات وتقارير مطابقة للدفاتر بالأرقام.</span></div></div>
+                <div class="feat-item rise rise-3"><span class="fic"><i class="fa-solid fa-hotel"></i></span><div><b>إدارة فنادق متكاملة</b><span>حجوزات وفواليو وتدقيق ليلي ونظافة وصيانة وتصدير شموس.</span></div></div>
+                <div class="feat-item rise rise-4"><span class="fic"><i class="fa-solid fa-file-invoice"></i></span><div><b>فوترة إلكترونية وضريبة</b><span>ZATCA بـXML وQR وتقارير ضريبة من الدفاتر وكشوفات Excel.</span></div></div>
             </div>
-            <h3>نظام زد كوست<br><span style="color:#7dd3fc">للمحاسبة والتكاليف والفنادق</span></h3>
-            <p>منشأتك كاملة في مكان واحد: قيود وقوائم مالية موثوقة، مخزون ووصفات، نقاط بيع، تصنيع، وفنادق وشقق مخدومة — بحسابات مترابطة من المستند حتى دفتر الأستاذ.</p>
-            <div class="feature-strip" style="justify-content:flex-start">
-                <span class="feature-chip"><i class="fa-solid fa-calculator"></i> محاسبة وتكاليف</span>
-                <span class="feature-chip"><i class="fa-solid fa-boxes-stacked"></i> مخزون ومبيعات</span>
-                <span class="feature-chip"><i class="fa-solid fa-hotel"></i> فنادق وحجوزات</span>
-                <span class="feature-chip"><i class="fa-solid fa-file-invoice"></i> فاتورة إلكترونية ZATCA</span>
-                <span class="feature-chip"><i class="fa-solid fa-chart-line"></i> تقارير مالية</span>
-            </div>
-            <p style="margin-top:18px;font-size:12.5px"><i class="fa-solid fa-shield-halved" style="color:#34d399"></i> بياناتك محمية ومشفرة — دخولك محمي من المحاولات المتكررة</p>
+          </section>
+          <div class="login-stats rise rise-3">
+                <div><div class="num">254+</div><div class="lbl">مسارًا مختبرًا</div></div>
+                <div><div class="num">18</div><div class="lbl">قسمًا تشغيليًا</div></div>
+                <div><div class="num">100%</div><div class="lbl">ترابط دفتري</div></div>
           </div>
-          <div class="max-w-md w-full mx-auto space-y-6">
-            <div>
+          </div>
+          <div class="login-card-col space-y-4 rise rise-2">
+            <div class="lc-head">
                 <div class="login-logo">
                     <i class="fa-solid fa-balance-scale"></i>
                 </div>
-                <h2 class="login-title mt-2 text-center text-3xl font-extrabold">
-                    تسجيل الدخول إلى نظام زد كوست
-                </h2>
-                <p class="login-subtitle mt-2 text-center text-sm">
-                    نظام محاسبة التكاليف الشامل للمؤسسات
-                </p>
-                <div class="login-chips">
-                    <span class="login-chip"><i class="fa-solid fa-calculator"></i> محاسبة وتكاليف</span>
-                    <span class="login-chip"><i class="fa-solid fa-boxes-stacked"></i> مخزون ومبيعات</span>
-                    <span class="login-chip"><i class="fa-solid fa-chart-line"></i> تقارير مالية</span>
-                </div>
+                <div class="lc-title">مرحبًا بعودتك</div>
+                <p class="lc-sub">سجّل الدخول لمتابعة أعمال منشأتك</p>
             </div>
 
-            <div class="login-card-custom">
-                <div class="login-tabs flex gap-2 mb-6">
+            <div class="login-card-v2">
+                <div class="login-tabs flex gap-2 mb-4">
                     <button type="button" id="tab-login" onclick="switchAuthTab('login')" class="login-tab flex-1 py-2 font-medium bg-brand-600 text-white">تسجيل الدخول</button>
                     <button type="button" id="tab-register" onclick="switchAuthTab('register')" class="login-tab flex-1 py-2 font-medium bg-gray-100 text-gray-700">إنشاء حساب جديد</button>
                 </div>
-                <form id="login-form" class="space-y-6">
+                <form id="login-form" class="space-y-4">
                     <div>
                         <label for="username" class="block text-sm font-medium text-gray-700 mb-1">
                             اسم المستخدم
@@ -519,8 +551,14 @@
                     </div>
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
+                <div class="lc-divider">دخول آمن ومحمي</div>
+                <div class="lc-trust">
+                    <span><i class="fa-solid fa-lock"></i> تشفير كامل</span>
+                    <span><i class="fa-solid fa-shield-halved"></i> حماية من التخمين</span>
+                    <span><i class="fa-solid fa-rotate"></i> استعادة ببريدك أو الكود</span>
+                </div>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.81</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.82</span></p>
           </div>
         </div>
     </div>
@@ -1878,9 +1916,14 @@
                 <div class="flex flex-wrap justify-between items-end gap-3">
                     <div>
                         <h2 class="text-2xl font-bold text-gray-900"><i class="fa-solid fa-crown text-amber-500 ml-1"></i> إدارة المنصة (مالك النظام)</h2>
-                        <p class="text-gray-600">كل الشركات المسجلة على نظامك: الفترة التجريبية 45 يوم، وبعدها التفعيل المدفوع من هنا. يصلك تنبيه عند أي تسجيل جديد.</p>
+                        <p class="text-gray-600">شركاتك واشتراكاتها وخططها في صفحة واحدة مرتبة — الفترة التجريبية 45 يوم، وبعدها التفعيل المدفوع من هنا.</p>
                     </div>
-                    <button onclick="loadPlatform()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-rotate ml-1"></i> تحديث</button>
+                    <div class="flex flex-wrap gap-2">
+                        <button onclick="document.getElementById('plat-companies-panel')?.scrollIntoView({behavior:'smooth'})" class="bg-purple-600 hover:bg-purple-700 text-white px-3 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-layer-group ml-1"></i> الخطط والشركات</button>
+                        <button onclick="document.getElementById('plat-users-panel')?.scrollIntoView({behavior:'smooth'})" class="bg-gray-700 hover:bg-gray-800 text-white px-3 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-users-gear ml-1"></i> المستخدمون</button>
+                        <button onclick="document.getElementById('plat-welcome-panel')?.scrollIntoView({behavior:'smooth'})" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-envelope-open-text ml-1"></i> الترحيب</button>
+                        <button onclick="loadPlatform()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-rotate ml-1"></i> تحديث</button>
+                    </div>
                 </div>
 
                 <div id="plat-smtp-banner" class="hidden rounded-xl border px-4 py-3 text-sm font-medium"></div>
@@ -1890,6 +1933,14 @@
                     <input id="plat-test-email-to" dir="ltr" placeholder="you@example.com" class="flex-1 min-w-[220px] p-2 border border-gray-300 rounded-lg bg-white text-sm">
                     <button onclick="sendPlatTestEmail()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium">إرسال إيميل تجريبي</button>
                     <span class="text-xs text-gray-500">لو وصل لصندوقك، يبقى ضبط SMTP سليم وكل التنبيهات هتوصلك.</span>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                        <h3 class="font-bold text-gray-900"><i class="fa-solid fa-layer-group text-brand-600 ml-1"></i> الخطط المدفوعة (كتالوج المنصة)</h3>
+                        <span class="text-xs text-gray-500">أسند أي خطة لشركة من زر «إسناد خطة» بصفها بالجدول أسفله — الحدود تُفرض فورًا داخل الشركة</span>
+                    </div>
+                    <div id="plat-plans-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-3"></div>
                 </div>
 
                 <div id="plat-welcome-panel" class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
@@ -1939,14 +1990,14 @@
                 </div>
 
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div></div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div></div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تجربة منتهية</div><div class="text-2xl font-bold text-red-600" id="plat-stat-expired">…</div></div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">اشتراكات مدفوعة</div><div class="text-2xl font-bold text-green-600" id="plat-stat-paid">…</div></div>
-                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4"><div class="text-sm text-gray-500">تسجيلات آخر 7 أيام</div><div class="text-2xl font-bold text-brand-600" id="plat-stat-new">…</div></div>
+                    <button type="button" onclick="document.getElementById('plat-companies-panel')?.scrollIntoView({behavior:'smooth'})" class="text-start bg-white rounded-xl shadow-sm border border-gray-200 p-4 hover:shadow-md transition"><div class="flex items-center gap-2 text-sm text-gray-500"><i class="fa-solid fa-building text-gray-400"></i> إجمالي الشركات</div><div class="text-2xl font-bold text-gray-900" id="plat-stat-total">…</div><div class="text-[11px] text-gray-400">اضغط للانتقال للجدول</div></button>
+                    <button type="button" onclick="platQuickFilter('trial')" class="text-start bg-white rounded-xl shadow-sm border border-gray-200 p-4 hover:shadow-md transition"><div class="flex items-center gap-2 text-sm text-gray-500"><i class="fa-solid fa-flask text-sky-500"></i> في التجربة</div><div class="text-2xl font-bold text-sky-600" id="plat-stat-trial">…</div><div class="text-[11px] text-gray-400">اضغط لتصفية الشركات التجريبية</div></button>
+                    <button type="button" onclick="platQuickFilter('expired')" class="text-start bg-white rounded-xl shadow-sm border border-gray-200 p-4 hover:shadow-md transition"><div class="flex items-center gap-2 text-sm text-gray-500"><i class="fa-solid fa-triangle-exclamation text-red-500"></i> تجربة منتهية</div><div class="text-2xl font-bold text-red-600" id="plat-stat-expired">…</div><div class="text-[11px] text-gray-400">اضغط لتصفية المنتهية</div></button>
+                    <button type="button" onclick="platQuickFilter('paid')" class="text-start bg-white rounded-xl shadow-sm border border-gray-200 p-4 hover:shadow-md transition"><div class="flex items-center gap-2 text-sm text-gray-500"><i class="fa-solid fa-circle-check text-green-500"></i> اشتراكات مدفوعة</div><div class="text-2xl font-bold text-green-600" id="plat-stat-paid">…</div><div class="text-[11px] text-gray-400">اضغط لتصفية المدفوعة</div></button>
+                    <button type="button" onclick="platQuickFilter('')" class="text-start bg-white rounded-xl shadow-sm border border-gray-200 p-4 hover:shadow-md transition"><div class="flex items-center gap-2 text-sm text-gray-500"><i class="fa-solid fa-user-plus text-brand-500"></i> تسجيلات آخر 7 أيام</div><div class="text-2xl font-bold text-brand-600" id="plat-stat-new">…</div><div class="text-[11px] text-gray-400">اضغط لإظهار الكل</div></button>
                 </div>
 
-                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                <div id="plat-users-panel" class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                     <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
                         <h3 class="font-bold text-gray-900"><i class="fa-solid fa-users-gear text-brand-600 ml-1"></i> إدارة مستخدمي كل الشركات</h3>
                         <button onclick="loadPlatformUsers()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium">تحديث</button>
@@ -1956,10 +2007,26 @@
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">الدور</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-users-body" class="divide-y divide-gray-200"></tbody></table></div>
                 </div>
 
-                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                    <h3 class="font-bold text-gray-900 mb-1">الشركات المسجلة</h3>
+                <div id="plat-companies-panel" class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                        <h3 class="font-bold text-gray-900 mb-1">الشركات المسجلة</h3>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            <div class="relative">
+                                <i class="fa-solid fa-magnifying-glass" style="position:absolute;inset-inline-start:10px;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:12px"></i>
+                                <input id="plat-company-search" oninput="renderPlatCompanies()" placeholder="ابحث باسم الشركة أو المالك أو الإيميل…" class="p-2 border border-gray-300 rounded-lg bg-white text-sm" style="padding-inline-start:32px;min-width:240px">
+                            </div>
+                            <select id="plat-company-filter" onchange="renderPlatCompanies()" class="p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                                <option value="">كل الحالات</option>
+                                <option value="trial">في التجربة</option>
+                                <option value="paid">مدفوعة</option>
+                                <option value="expired">منتهية</option>
+                                <option value="suspended">موقوفة</option>
+                            </select>
+                        </div>
+                    </div>
                     <p class="text-xs text-gray-500 mb-3">«مدفوع سنة / شهر» يفعّل الاشتراك فورًا، «تجربة 45» يبدأ تجربة جديدة، «+45 يوم» يمدد التجربة الحالية، و«تعليق» يمنع الشركة من تسجيل الدخول.</p>
                     <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">الشركة</th><th class="px-3 py-2 text-xs">المالك</th><th class="px-3 py-2 text-xs">تاريخ التسجيل</th><th class="px-3 py-2 text-xs">الخطة</th><th class="px-3 py-2 text-xs">تنتهي في</th><th class="px-3 py-2 text-xs">متبقي</th><th class="px-3 py-2 text-xs">إجراءات</th></tr></thead><tbody id="plat-companies-body" class="divide-y divide-gray-200"></tbody></table></div>
+                    <div id="plat-companies-empty" class="hidden text-center text-gray-400 text-sm py-8">لا شركات مطابقة للبحث/التصفية الحالية</div>
                 </div>
             </section>
 
@@ -2211,7 +2278,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.81</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.82</span></p>
             </div>
         </footer>
 
@@ -7109,9 +7176,45 @@
             }
         }
 
+        let _platCatalog = [];
+        function _renderPlatPlans() {
+            const grid = document.getElementById('plat-plans-grid'); if (!grid) return;
+            grid.replaceChildren();
+            const accent = { trial: 'border-sky-300', basic: 'border-brand-300', pro: 'border-purple-400 ring-2 ring-purple-200', business: 'border-amber-400 ring-2 ring-amber-200' };
+            (_platCatalog || []).forEach(p => {
+                const card = document.createElement('div');
+                card.className = 'rounded-2xl border-2 ' + (accent[p.tier] || 'border-gray-200') + ' bg-white p-4 shadow-sm relative overflow-hidden';
+                const lim = v => (Number(v) > 0 ? Number(v).toLocaleString('ar-EG') : 'بلا حدود');
+                const feats = (p.features || []).map(f => '<li class="flex items-center gap-2"><i class="fa-solid fa-circle-check text-green-600 text-xs"></i><span>' + _printEsc(String(f)) + '</span></li>').join('');
+                card.innerHTML =
+                    (p.tier === 'pro' ? '<span class="absolute top-3 left-3 bg-purple-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">الأكثر اختيارًا</span>' : '') +
+                    '<div class="text-sm font-bold text-gray-500">' + _printEsc(p.name_ar || p.tier) + '</div>' +
+                    '<div class="mt-1"><span class="text-3xl font-extrabold text-gray-900">' + _printEsc(String(p.monthly_price || 0)) + '</span> <span class="text-xs text-gray-500">ر.س / شهر</span></div>' +
+                    '<div class="text-xs text-gray-500 mt-0.5">سنوي: ' + _printEsc(String(p.yearly_price || 0)) + ' ر.س</div>' +
+                    '<ul class="mt-3 space-y-1.5 text-[13px] text-gray-700">' + feats + '</ul>' +
+                    '<div class="mt-3 pt-3 border-t border-gray-100 grid grid-cols-3 gap-2 text-center text-[11px] text-gray-600">' +
+                    '<div><div class="font-bold text-gray-900 text-sm">' + lim(p.max_users) + '</div>مستخدم</div>' +
+                    '<div><div class="font-bold text-gray-900 text-sm">' + lim(p.max_items) + '</div>صنف</div>' +
+                    '<div><div class="font-bold text-gray-900 text-sm">' + lim(p.max_stores) + '</div>مخزن</div></div>';
+                grid.appendChild(card);
+            });
+        }
+
+        async function platAssignPlan(companyId, companyName) {
+            const tier = window.prompt('خطة الشركة' + (companyName ? ' «' + companyName + '»' : '') + ' — اكتب: basic أو pro أو business أو trial', 'pro');
+            if (!tier) return;
+            const custom = window.prompt('حد مستخدمين مخصص (0 = حسب الخطة، اترك فارغًا للافتراضي):', '');
+            const body = { action: 'set_plan_tier', plan_tier: tier.trim().toLowerCase(), custom_user_limit: custom ? parseInt(custom, 10) || 0 : 0 };
+            const res = await fetchAPI(`/platform/companies/${companyId}/subscription`, { method: 'PUT', body: JSON.stringify(body) });
+            showToast(res.success ? (res.message || 'تم إسناد الخطة') : (res.message || 'فشل الإسناد'), res.success ? 'success' : 'danger');
+            if (res.success) loadPlatform();
+        }
+
         async function loadPlatform() {
             try {
                 const data = await fetchAPI('/platform/companies');
+                _platCatalog = data.plan_catalog || [];
+                _renderPlatPlans();
                 const st = data.stats || {};
                 const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
                 set('plat-stat-total', st.total ?? '-');
@@ -7128,15 +7231,47 @@
                         _smtpBanner.classList.remove('hidden');
                     }
                 }
-                const tb = document.getElementById('plat-companies-body');
-                tb.innerHTML = '';
-                (data.companies || []).forEach(c => {
+                _platCompanies = data.companies || [];
+                renderPlatCompanies();
+                loadPlatNotifications();
+                loadPlatformUsers();
+                loadPlatWelcomeMessages();
+            } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
+        }
+
+        let _platCompanies = [];
+
+        function platQuickFilter(v) {
+            const sel = document.getElementById('plat-company-filter');
+            if (sel) sel.value = v;
+            renderPlatCompanies();
+            document.getElementById('plat-companies-panel')?.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function renderPlatCompanies() {
+            const tb = document.getElementById('plat-companies-body');
+            const empty = document.getElementById('plat-companies-empty');
+            if (!tb) return;
+            const q = (_val('plat-company-search') || '').trim().toLowerCase();
+            const f = _val('plat-company-filter') || '';
+            const rows = (_platCompanies || []).filter(c => {
+                if (f === 'trial' && c.effective !== 'trial') return false;
+                if (f === 'paid' && c.effective !== 'paid') return false;
+                if (f === 'expired' && !(c.effective === 'trial_expired' || c.effective === 'paid_expired')) return false;
+                if (f === 'suspended' && !c.suspended) return false;
+                if (!q) return true;
+                return [c.name_ar, c.name_en, c.code, c.owner_name, c.owner_email, c.owner_username]
+                    .some(v => String(v || '').toLowerCase().includes(q));
+            });
+            tb.replaceChildren();
+            rows.forEach(c => {
                     const ends = c.effective === 'trial' || c.effective === 'trial_expired' ? c.trial_ends_at : c.paid_until;
                     const tr = document.createElement('tr');
                     tr.className = 'hover:bg-gray-50' + (c.effective === 'trial_expired' || c.effective === 'paid_expired' ? ' bg-red-50/50' : '');
                     let actions = '-';
                     if (!c.is_main) {
                         actions = `<div class="flex flex-wrap gap-1">
+                            <button onclick="platAssignPlan(${c.id},'${c.name_ar || ''}')" class="bg-purple-600 hover:bg-purple-700 text-white px-2 py-1 rounded-lg text-xs font-medium"><i class="fa-solid fa-layer-group ml-1"></i>إسناد خطة</button>
                             <button onclick="platAction(${c.id},'activate_paid',12)" class="bg-green-600 hover:bg-green-700 text-white px-2 py-1 rounded-lg text-xs font-medium">مدفوع سنة</button>
                             <button onclick="platAction(${c.id},'activate_paid',1)" class="bg-green-100 hover:bg-green-200 text-green-800 px-2 py-1 rounded-lg text-xs font-medium">مدفوع شهر</button>
                             <button onclick="platAction(${c.id},'start_trial',45)" class="bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-1 rounded-lg text-xs font-medium">تجربة 45 يوم</button>
@@ -7149,16 +7284,13 @@
                     tr.innerHTML = `<td class="px-3 py-2 font-medium">${c.name_ar || '-'}</td>
                         <td class="px-3 py-2 text-xs">${c.owner_name || '-'}<br><span class="text-gray-500" dir="ltr">${c.owner_email || c.owner_username || '-'}</span></td>
                         <td class="px-3 py-2 text-xs">${c.created_at ? new Date(c.created_at).toLocaleDateString('ar-EG') : '-'}</td>
-                        <td class="px-3 py-2">${_platPlanBadge(c)}</td>
+                        <td class="px-3 py-2">${_platPlanBadge(c)}${c.plan_tier ? `<span class="badge bg-purple-100 text-purple-800 px-2 py-0.5 mr-1">${(c.plan_tier_info && c.plan_tier_info.name_ar) || c.plan_tier}</span>` : ''}</td>
                         <td class="px-3 py-2 text-xs">${ends ? new Date(ends + 'T00:00:00').toLocaleDateString('ar-EG') : '-'}</td>
                         <td class="px-3 py-2 text-xs font-medium">${c.days_left != null ? `<span class="${c.days_left < 0 ? 'text-red-600 font-bold' : (c.days_left <= 5 ? 'text-amber-600 font-bold' : '')}">${c.days_left} يوم</span>` : '-'}</td>
                         <td class="px-3 py-2">${actions}</td>`;
                     tb.appendChild(tr);
                 });
-                loadPlatNotifications();
-                loadPlatformUsers();
-                loadPlatWelcomeMessages();
-            } catch (e) { console.error(e); showToast('فشل تحميل بيانات المنصة — هذه الشاشة لمالك النظام فقط', 'danger'); }
+            if (empty) empty.classList.toggle('hidden', rows.length > 0);
         }
 
         async function platAction(companyId, action, months) {

@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v67" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v68" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -708,7 +708,7 @@ check("reports overview returns combined payload", _r.status_code == 200 and _ov
       and _ov.get("items_count") == len(_items_active), (_r.status_code, _ov.get("items_count"), len(_items_active)))
 
 # --- v3.4.23 login: case-insensitive username + Arabic errors ---
-check("login page brand is نظام زد كوست", "تسجيل الدخول إلى نظام زد كوست" in _fe_src and "<title>نظام زد كوست" in _fe_src)
+check("login page brand is نظام زد كوست", "منصة أعمال متكاملة" in _fe_src and "مرحبًا بعودتك" in _fe_src and "<title>نظام زد كوست" in _fe_src)
 check("login page polish present (glass card, field icons, password eye)", "login-card-custom" in _fe_src and "login-field-icon" in _fe_src
       and "togglePasswordVisibility" in _fe_src and "login-submit" in _fe_src and "login-orb" in _fe_src)
 check("login form shows inline Arabic errors", 'id="login-error"' in _fe_src and "showLoginError" in _fe_src and "اسم المستخدم أو كلمة المرور غير صحيحة" in _fe_src)
@@ -824,6 +824,7 @@ check("cost entries persist entry_date + ZATCA/payroll/year-close wired", "_entr
 check("professional print shell + sale invoice with QR", "@page{size:A4" in _fe_src and "table-header-group" in _fe_src and "print-color-adjust" in _fe_src and "printSaleInvoice" in _fe_src and "_companyMeta" in _fe_src and "فاتورة مبيعات" in _fe_src)
 check("fast loaders: parallel sections + GET cache for meta endpoints", "_CACHEABLE_GET" in _fe_src and "Promise.allSettled([loadMeta(), loadInventoryItems(), loadMovements()])" in _fe_src and "Promise.allSettled([loadHotelBoard(), loadHotelFolios(), loadHotelReport(), loadHotelPhase2(), loadHotelPhase34()])" in _fe_src)
 check("sidebar shell + quick search + login split wired", "buildSidebar" in _fe_src and "quickSearchInput" in _fe_src and "_SB_SECTIONS" in _fe_src and "login-side" in _fe_src and "sb-open" in _fe_src)
+check("paid plans catalog + platform quick actions/search/filter wired", "PLAN_CATALOG" in src and "set_plan_tier" in src and "plat-plans-grid" in _fe_src and "platAssignPlan" in _fe_src and "renderPlatCompanies" in _fe_src and "platQuickFilter" in _fe_src and "plat-company-search" in _fe_src)
 check("print clones sanitized (summary flex rows become meta tables)", "_sanitizeForPrint" in _fe_src and "meta-table" in _fe_src and "_sanitizeForPrint(html)" in _fe_src)
 
 _tb_p0, _ = tb_by_code()
@@ -851,8 +852,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.81<" in _fe_src and "<!-- Z Cust Man ERP v3.4.81 -->" in _fe_src and "'version': '3.4.81'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v67" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.82<" in _fe_src and "<!-- Z Cust Man ERP v3.4.82 -->" in _fe_src and "'version': '3.4.82'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v68" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
