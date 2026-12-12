@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.85 -->
+    <!-- Z Cust Man ERP v3.4.86 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v71';
+      var SW_VERSION = 'v72';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -558,7 +558,7 @@
                     <span><i class="fa-solid fa-rotate"></i> استعادة ببريدك أو الكود</span>
                 </div>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.85</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.86</span></p>
           </div>
         </div>
     </div>
@@ -591,6 +591,7 @@
                     <span><i class="fa-solid fa-circle-check" style="color:#34d399"></i> متصل</span>
                     <span id="sb-version"></span>
                 </div>
+                <button type="button" onclick="logout()" style="width:100%;margin-top:10px;padding:10px;border-radius:10px;background:rgba(220,38,38,.16);border:1px solid rgba(248,113,113,.35);color:#fecaca;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px"><i class="fa-solid fa-sign-out-alt"></i> تسجيل الخروج</button>
             </div>
         </aside>
 
@@ -683,8 +684,8 @@
                                 <span class="text-gray-500">|</span>
                                 <span id="user-role-badge" class="badge badge-success px-2 py-0.5">مدير النظام</span>
                             </div>
-                            <button onclick="logout()" class="hidden sm:flex items-center gap-2 px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition text-sm">
-                                <i class="fa-solid fa-sign-out-alt"></i> خروج
+                            <button onclick="logout()" class="flex items-center gap-2 px-2.5 sm:px-3 py-2 text-gray-600 hover:bg-red-50 hover:text-red-600 rounded-lg transition text-sm" title="تسجيل الخروج" aria-label="تسجيل الخروج">
+                                <i class="fa-solid fa-sign-out-alt"></i><span class="hidden sm:inline">خروج</span>
                             </button>
                             <button onclick="sidebarToggle()" class="p-2 text-gray-600 hover:bg-gray-100 rounded-lg" title="القائمة الجانبية" aria-label="تبديل القائمة الجانبية">
                                 <i class="fa-solid fa-bars text-xl"></i>
@@ -713,6 +714,7 @@
                 <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">المالية والتكاليف</div>
                 <button onclick="showSection('centers'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-building"></i> مراكز التكلفة والأرباح</button>
                 <button onclick="showSection('costs'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-money-bill-wave"></i> قيود التكاليف</button>
+                <button onclick="showSection('journal'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-book-open"></i> الدفتر اليومي</button>
                 <button onclick="showSection('accounting'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-book"></i> المحاسبة والقيود والضريبة</button>
                 <button onclick="showSection('reports'); mobileMenuToggle()" class="w-full text-left p-3.5 hover:bg-gray-800 rounded-xl transition mb-1.5 text-white flex items-center gap-3"><i class="fa-solid fa-chart-bar"></i> التقارير والتحليلات</button>
                 <div class="text-brand-100 text-xs font-bold tracking-wide mt-5 mb-2 px-1">عام</div>
@@ -2325,7 +2327,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.85</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.86</span></p>
             </div>
         </footer>
 
