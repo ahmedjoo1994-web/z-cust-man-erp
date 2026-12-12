@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.77 -->
+    <!-- Z Cust Man ERP v3.4.78 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v63';
+      var SW_VERSION = 'v64';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.77</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.78</span></p>
         </div>
     </div>
 
@@ -1516,6 +1516,8 @@
                         <div class="flex items-center justify-between mt-5 mb-2"><h3 class="font-bold text-gray-900">تنبيهات النظام</h3><button onclick="generateAlertsUI()" class="bg-brand-600 text-white px-3 py-1.5 rounded-lg text-sm font-medium">توليد التنبيهات الآن</button></div>
                         <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">النوع</th><th class="px-3 py-2 text-xs">العنوان</th><th class="px-3 py-2 text-xs">الحالة</th></tr></thead><tbody id="alerts-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                         <button onclick="loadAudit()" class="mt-4 bg-gray-700 text-white px-4 py-2 rounded-lg font-medium text-sm">عرض سجل المراجعة (Audit Log)</button>
+                        <button type="button" onclick="loadSystemCheck()" class="mt-4 ml-2 bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg font-medium text-sm">فحص سلامة وجاهزية النظام</button>
+                        <div id="system-check-results" class="mt-3 text-sm space-y-1 leading-7"></div>
                         <div class="table-responsive mt-3 max-h-64 overflow-y-auto"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">المستخدم</th><th class="px-3 py-2 text-xs">الإجراء</th><th class="px-3 py-2 text-xs">الكيان</th><th class="px-3 py-2 text-xs">التاريخ</th></tr></thead><tbody id="audit-table-body" class="divide-y divide-gray-200"></tbody></table></div>
                     </div>
                 </div>
@@ -2112,7 +2114,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.77</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.78</span></p>
             </div>
         </footer>
 
@@ -4298,6 +4300,39 @@
             const res = await fetchAPI('/periods/close', { method: 'POST', body: JSON.stringify({ period }) });
             showToast(res.success ? 'تم إغلاق الفترة' : (res.message || 'فشل'), res.success ? 'success' : 'danger');
             loadControls();
+        }
+
+        async function loadSystemCheck() {
+            const box = document.getElementById('system-check-results');
+            if (box) box.innerHTML = '<div class="text-gray-500">جارٍ فحص سلامة النظام...</div>';
+            try {
+                const data = await fetchAPI('/admin/system-check');
+                if (data.success === false) throw new Error(data.message || 'فشل الفحص');
+                const s = data.summary || {};
+                const color = { pass: 'text-green-700', warn: 'text-amber-700', fail: 'text-red-600 font-bold' };
+                const icon = { pass: '✓', warn: '!', fail: '✗' };
+                if (box) {
+                    box.replaceChildren();
+                    const head = document.createElement('div');
+                    head.className = 'font-bold text-gray-900';
+                    head.textContent = `فحص السلامة والجاهزية: ناجح ${s.pass || 0} | تنبيه ${s.warn || 0} | فشل ${s.fail || 0} من ${s.total || 0} — ${data.generated_at || ''}`;
+                    box.appendChild(head);
+                    (data.checks || []).forEach(ch => {
+                        const row = document.createElement('div');
+                        row.className = color[ch.status] || '';
+                        row.textContent = `${icon[ch.status] || '-'} ${ch.name}: ${ch.detail}`;
+                        box.appendChild(row);
+                    });
+                }
+            } catch (e) {
+                if (box) {
+                    box.replaceChildren();
+                    const row = document.createElement('div');
+                    row.className = 'text-red-600 font-bold';
+                    row.textContent = 'تعذر تشغيل فحص السلامة: ' + (e.message || '');
+                    box.appendChild(row);
+                }
+            }
         }
 
         async function loadAudit() {

@@ -1921,6 +1921,22 @@ def init_tourism_db(cursor, db_type, conn):
 # ============================================================
 # AUTH ROUTES
 # ============================================================
+_LOGIN_FAILS = {}
+
+def _login_rate_limited(username):
+    import time as _time
+    now = _time.time()
+    lst = [x for x in _LOGIN_FAILS.get(username, []) if now - x < 300]
+    _LOGIN_FAILS[username] = lst
+    return len(lst) >= 10
+
+def _login_record_fail(username):
+    import time as _time
+    _LOGIN_FAILS.setdefault(username, []).append(_time.time())
+
+def _login_clear(username):
+    _LOGIN_FAILS.pop(username, None)
+
 @app.route('/api/auth/login', methods=['POST'])
 def login():
     data = request.get_json(silent=True)
@@ -1937,6 +1953,9 @@ def login():
 
     if not username or not password:
         return jsonify({'success': False, 'message': 'اكتب اسم المستخدم وكلمة المرور'}), 400
+
+    if _login_rate_limited(username):
+        return jsonify({'success': False, 'message': 'محاولات دخول كثيرة فاشلة لهذا المستخدم — حاول مرة أخرى بعد 5 دقائق.'}), 429
 
     def fetch_user():
         conn = get_db()
@@ -1977,7 +1996,9 @@ def login():
             return jsonify({'success': False, 'message': 'تعذّر الاتصال بالخادم — حاول مرة أخرى بعد لحظات'}), 503
 
     if not user or not check_password_hash(user['password_hash'], password):
+        _login_record_fail(username)
         return jsonify({'success': False, 'message': 'اسم المستخدم أو كلمة المرور غير صحيحة — تأكد من البيانات وحاول مرة أخرى'}), 401
+    _login_clear(username)
 
     # v3.4.8 subscription gate: expired trial/paid or suspended companies cannot log in
     try:
@@ -3190,7 +3211,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.77'
+        'version': '3.4.78'
     })
 
 # ============================================================
@@ -9462,6 +9483,99 @@ def backup_export(current_user):
     buf = io.BytesIO(json.dumps(backup, ensure_ascii=False, default=str).encode('utf-8'))
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name='zcustman-backup.json', mimetype='application/json')
+
+@app.route('/api/admin/system-check', methods=['GET'])
+@require_roles('admin')
+def system_check(current_user):
+    """Integrity + market-readiness self-check (admin): every figure is
+    derived live from the GL/reports, never hardcoded."""
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    cid = current_user['company_id']
+    checks = []
+    def add(name, status, detail):
+        checks.append({'name': name, 'status': status, 'detail': detail})
+    try:
+        # 1) Trial balance (all periods)
+        _rows = _account_balances(cursor, db_type, cid)
+        _td = round(sum(float(r.get('total_debit') or 0) for r in (_rows or [])), 2)
+        _tc = round(sum(float(r.get('total_credit') or 0) for r in (_rows or [])), 2)
+        add('ميزان المراجعة متوازن', 'pass' if abs(_td - _tc) <= 0.01 else 'fail', f'مدين {_td} / دائن {_tc}')
+        # 2) Unbalanced journals
+        cursor.execute(f"""SELECT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_id = je.id
+            WHERE je.company_id = {p} GROUP BY je.id HAVING ABS(COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0)) > 0.01""", (cid,))
+        _unbal = cursor.fetchall()
+        add('لا قيود غير متوازنة', 'pass' if not _unbal else 'fail',
+            'لا توجد قيود غير متوازنة' if not _unbal else f'{len(_unbal)} قيد غير متوازن: {[ (r[0] if not isinstance(r, dict) else r.get("id")) for r in _unbal[:5]]}')
+        # 3) Orphan journal lines (account missing)
+        cursor.execute(f"""SELECT COUNT(*) AS c FROM journal_lines jl
+            JOIN journal_entries je ON je.id = jl.journal_id
+            LEFT JOIN chart_of_accounts a ON a.id = jl.account_id
+            WHERE je.company_id = {p} AND a.id IS NULL""", (cid,))
+        _orph = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('لا سطور يتيمة بلا حساب', 'pass' if _orph == 0 else 'fail', f'سطور يتيمة: {_orph}')
+        # 4) Negative stock
+        cursor.execute(f"SELECT sku, current_stock FROM items WHERE company_id = {p} AND is_active AND current_stock < -0.0001 ORDER BY current_stock LIMIT 6", (cid,))
+        _neg = dict_fetchall(cursor, db_type)
+        add('لا مخزون سالب', 'pass' if not _neg else 'warn',
+            'لا أصناف برصيد سالب' if not _neg else 'أصناف سالبة: ' + '، '.join(f"{r.get('sku')}={r.get('current_stock')}" for r in _neg))
+        # 5) Payables tie GL2110
+        _pay_gl = round(-_cash_account_balance(cursor, db_type, cid, '2110'), 2)
+        _pay_data = _call_view_json(payables_report, current_user) or {}
+        _pay_rep = round(float(_pay_data.get('total_outstanding') or 0), 2)
+        add('موردون: التقرير يطابق دفتر 2110', 'pass' if abs(_pay_gl - _pay_rep) <= 0.01 else 'warn',
+            f'الدفتر {_pay_gl} / التقرير {_pay_rep}')
+        # 6) Receivables tie GL1210
+        _rec_gl = round(_cash_account_balance(cursor, db_type, cid, '1210'), 2)
+        _rec_data = _call_view_json(receivables_report, current_user) or {}
+        _rec_rep = round(float(_rec_data.get('total_outstanding') or 0), 2)
+        add('عملاء آجل: التقرير يطابق دفتر 1210', 'pass' if abs(_rec_gl - _rec_rep) <= 0.01 else 'warn',
+            f'الدفتر {_rec_gl} / التقرير {_rec_rep}')
+        # 7) Inventory tie GL1310
+        _inv_gl = round(_cash_account_balance(cursor, db_type, cid, '1310'), 2)
+        _inv_data = _call_view_json(inventory_value_report, current_user) or {}
+        _inv_rep = round(float(_inv_data.get('total_value') or 0), 2)
+        add('مخزون: الدفتر 1310 يطابق تقرير القيمة', 'pass' if abs(_inv_gl - _inv_rep) <= 1 else 'warn',
+            f'الدفتر {_inv_gl} / التقرير {_inv_rep}')
+        # 8) Duplicate sale numbers
+        cursor.execute(f"SELECT COUNT(*) AS c FROM (SELECT sale_number FROM pos_sales WHERE company_id = {p} AND sale_number IS NOT NULL GROUP BY sale_number HAVING COUNT(*) > 1) x", (cid,))
+        _dups = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('لا أرقام فواتير مكررة', 'pass' if _dups == 0 else 'fail', f'أرقام مكررة: {_dups}')
+        # 9) Readiness: tax number (ZATCA invoice header)
+        _settings = get_company_settings(cursor, db_type, cid) or {}
+        add('الرقم الضريبي مضبوط في الإعدادات', 'pass' if str(_settings.get('tax_number') or '').strip() else 'warn',
+            'مضبوط' if str(_settings.get('tax_number') or '').strip() else 'غير مضبوط — أكمله من الإعدادات للفاتورة الإلكترونية')
+        # 10) Opening balance exists
+        cursor.execute(f"SELECT COUNT(*) AS c FROM journal_entries WHERE company_id = {p} AND reference_type = 'opening_balance'", (cid,))
+        _ob = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('يوجد رصيد افتتاحي مسجل', 'pass' if _ob > 0 else 'warn', f'قيود افتتاحية: {_ob}')
+        # 11) Closed periods exist
+        cursor.execute(f"SELECT COUNT(*) AS c FROM accounting_periods WHERE company_id = {p} AND closed", (cid,))
+        _cl = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('توجد فترات مغلقة', 'pass' if _cl > 0 else 'warn', f'فترات مغلقة: {_cl}')
+        # 12) Archive/backup exists
+        cursor.execute("SELECT COUNT(*) AS c FROM test_data_archive")
+        _arch = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('يوجد أرشيف احتياطي للبيانات', 'pass' if _arch > 0 else 'warn', f'صفوف مؤرشفة (أرشيف النظام): {_arch}')
+        # 13) Audit trail + active users
+        cursor.execute(f"SELECT COUNT(*) AS c FROM audit_log WHERE company_id = {p}", (cid,))
+        _aud = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('سجل تدقيق نشط', 'pass' if _aud > 0 else 'warn', f'صفوف تدقيق: {_aud}')
+        cursor.execute(f"SELECT COUNT(*) AS c FROM users WHERE company_id = {p} AND is_active", (cid,))
+        _usr = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('مستخدمون نشطون', 'pass' if _usr >= 1 else 'fail', f'مستخدمون نشطون: {_usr}')
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر تشغيل فحص السلامة.')}), 400
+    finally:
+        try: conn.rollback()
+        except Exception: pass
+        cursor.close()
+    summary = {'pass': sum(1 for c in checks if c['status'] == 'pass'),
+               'warn': sum(1 for c in checks if c['status'] == 'warn'),
+               'fail': sum(1 for c in checks if c['status'] == 'fail'), 'total': len(checks)}
+    return jsonify({'success': True, 'generated_at': _today_riyadh().isoformat(), 'company_id': cid,
+                    'checks': checks, 'summary': summary})
 
 @app.route('/api/import/pos/confirm', methods=['POST'])
 @require_roles('admin', 'cost_controller', 'store_keeper', 'executive_chef')
