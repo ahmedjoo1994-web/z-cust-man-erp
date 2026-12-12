@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.80 -->
+    <!-- Z Cust Man ERP v3.4.81 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v66';
+      var SW_VERSION = 'v67';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -300,6 +300,60 @@
         .login-footer { text-align: center; color: rgba(224,242,254,.75); font-size: 12px; margin-top: 20px; }
         #theme-toggle-login-btn { position: fixed; top: 16px; left: 16px; z-index: 60; }
     </style>
+    <style>
+        /* ==== App shell v3.4.81: sidebar navigation, quick search, polish ==== */
+        :root { --sb-w: 248px; --sb-bg: #0f2240; --sb-bg2: #16305a; --sb-fg: #cbd9ee; --sb-active: #0284c7; }
+        #sidebar {
+            position: fixed; top: 0; right: 0; bottom: 0; width: var(--sb-w); z-index: 70;
+            background: linear-gradient(180deg, var(--sb-bg) 0%, var(--sb-bg2) 100%);
+            color: var(--sb-fg); display: flex; flex-direction: column;
+            box-shadow: -6px 0 24px rgba(2,12,27,.25); overflow-y: auto; overflow-x: hidden;
+        }
+        #sidebar::-webkit-scrollbar { width: 6px; } #sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 99px; }
+        .sb-brand { padding: 18px 16px 12px; border-bottom: 1px solid rgba(255,255,255,.12); }
+        .sb-logo { width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #38bdf8, #0284c7 55%, #7c3aed); color: #fff; font-size: 21px; box-shadow: 0 10px 22px -6px rgba(2,132,199,.7); flex: none; }
+        .sb-head { padding: 10px 14px 4px; font-size: 13px; font-weight: 800; color: #fff; }
+        .sb-sub { padding: 0 14px 10px; font-size: 11px; color: #8fb0d8; }
+        .sb-group-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px 5px; font-size: 11px; font-weight: 700; color: #7fa5cf; letter-spacing: .04em; }
+        .sb-group-toggle i.chev { margin-inline-start: auto; font-size: 10px; transition: transform .25s ease; }
+        .sb-group-toggle[aria-expanded="false"] i.chev { transform: rotate(180deg); }
+        .sb-items { padding: 2px 8px 8px; }
+        .sb-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 11px; margin: 1px 0; border-radius: 11px; font-size: 14px; font-weight: 500; color: var(--sb-fg); text-align: start; transition: background .15s ease, color .15s ease, transform .15s ease; }
+        .sb-item i { width: 20px; text-align: center; color: #7dd3fc; flex: none; }
+        .sb-item:hover { background: rgba(255,255,255,.09); color: #fff; }
+        .sb-item:active { transform: scale(.985); }
+        .sb-item.active { background: linear-gradient(90deg, rgba(2,132,199,.95), rgba(3,105,161,.85)); color: #fff; box-shadow: 0 8px 18px -8px rgba(2,132,199,.8); }
+        .sb-item.active i { color: #fff; }
+        body.sb-open nav.topbar { right: var(--sb-w); }
+        nav.topbar { transition: right .25s ease; }
+        @media (min-width: 900px) { body.sb-open main { margin-right: var(--sb-w); } }
+        main { transition: margin-right .25s ease; }
+        #sidebar-backdrop { position: fixed; inset: 0; background: rgba(2,12,27,.5); z-index: 65; }
+        @media (max-width: 899px) {
+            #sidebar { transform: translateX(105%); transition: transform .28s ease; }
+            body.sb-open #sidebar { transform: translateX(0); }
+            body.sb-open nav.topbar { right: 0; }
+        }
+        .qs-panel { position: absolute; top: calc(100% + 8px); inset-inline-start: 0; inset-inline-end: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; box-shadow: 0 24px 50px -12px rgba(2,12,27,.35); overflow: hidden; z-index: 80; }
+        html.dark .qs-panel { background: #14203a; border-color: #24365c; }
+        .qs-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 14px; text-align: start; color: #1e293b; }
+        html.dark .qs-item { color: #e2e8f0; }
+        .qs-item:hover, .qs-item.sel { background: #e0f2fe; }
+        html.dark .qs-item:hover, html.dark .qs-item.sel { background: #1e3a5f; }
+        .sb-footer { margin-top: auto; padding: 12px 14px; border-top: 1px solid rgba(255,255,255,.12); font-size: 11px; color: #8fb0d8; }
+        .feature-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+        .feature-chip { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); color: #e0f2fe; font-size: 11.5px; font-weight: 600; padding: 5px 11px; border-radius: 9999px; backdrop-filter: blur(6px); }
+        .login-side { display: none; }
+        @media (min-width: 1024px) {
+            .login-side { display: flex; flex-direction: column; justify-content: center; padding: 0 8px; }
+            .login-side h3 { color: #fff; font-size: 26px; font-weight: 800; line-height: 1.5; text-shadow: 0 4px 24px rgba(0,0,0,.35); }
+            .login-side p { color: rgba(224,242,254,.88); font-size: 14.5px; line-height: 1.9; margin-top: 10px; max-width: 430px; }
+        }
+        html.dark body { background-color: #0b1526; }
+        html.dark nav.topbar { background: #0f2240; border-color: #24365c; }
+        html.dark nav.topbar .text-gray-900 { color: #f1f5f9; }
+        html.dark nav.topbar .text-gray-500, html.dark nav.topbar .text-gray-600, html.dark nav.topbar .text-gray-700 { color: #b6c8e2; }
+    </style>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚖️</text></svg>">
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
@@ -314,7 +368,23 @@
         </button>
         <div class="login-orb login-orb-a"></div>
         <div class="login-orb login-orb-b"></div>
-        <div class="max-w-md w-full space-y-6 relative">
+        <div class="w-full max-w-6xl relative grid lg:grid-cols-2 gap-10 items-center px-2">
+          <div class="login-side">
+            <div class="login-logo" style="margin:0 0 18px">
+                <i class="fa-solid fa-balance-scale"></i>
+            </div>
+            <h3>نظام زد كوست<br><span style="color:#7dd3fc">للمحاسبة والتكاليف والفنادق</span></h3>
+            <p>منشأتك كاملة في مكان واحد: قيود وقوائم مالية موثوقة، مخزون ووصفات، نقاط بيع، تصنيع، وفنادق وشقق مخدومة — بحسابات مترابطة من المستند حتى دفتر الأستاذ.</p>
+            <div class="feature-strip" style="justify-content:flex-start">
+                <span class="feature-chip"><i class="fa-solid fa-calculator"></i> محاسبة وتكاليف</span>
+                <span class="feature-chip"><i class="fa-solid fa-boxes-stacked"></i> مخزون ومبيعات</span>
+                <span class="feature-chip"><i class="fa-solid fa-hotel"></i> فنادق وحجوزات</span>
+                <span class="feature-chip"><i class="fa-solid fa-file-invoice"></i> فاتورة إلكترونية ZATCA</span>
+                <span class="feature-chip"><i class="fa-solid fa-chart-line"></i> تقارير مالية</span>
+            </div>
+            <p style="margin-top:18px;font-size:12.5px"><i class="fa-solid fa-shield-halved" style="color:#34d399"></i> بياناتك محمية ومشفرة — دخولك محمي من المحاولات المتكررة</p>
+          </div>
+          <div class="max-w-md w-full mx-auto space-y-6">
             <div>
                 <div class="login-logo">
                     <i class="fa-solid fa-balance-scale"></i>
@@ -450,7 +520,8 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.80</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.81</span></p>
+          </div>
         </div>
     </div>
 
@@ -459,8 +530,34 @@
          ============================================ -->
     <div id="main-app" class="hidden min-h-screen">
 
+        <!-- Sidebar (desktop) -->
+        <div id="sidebar-backdrop" class="hidden lg:hidden"></div>
+        <aside id="sidebar" aria-label="القائمة الجانبية">
+            <div class="sb-brand flex items-center gap-3">
+                <div class="sb-logo"><i class="fa-solid fa-balance-scale"></i></div>
+                <div>
+                    <div class="font-extrabold text-white text-[15px] leading-tight">نظام <span class="curr-company">زد كوست</span></div>
+                    <div class="text-[11px]" style="color:#8fb0d8">محاسبة متكاملة وفنادق</div>
+                </div>
+            </div>
+            <div class="px-3 py-3 relative">
+                <div class="relative">
+                    <i class="fa-solid fa-magnifying-glass" style="position:absolute;inset-inline-start:12px;top:50%;transform:translateY(-50%);color:#7fa5cf;font-size:13px"></i>
+                    <input id="quick-search" type="text" autocomplete="off" placeholder="بحث سريع في الأقسام… (Ctrl+K)" oninput="quickSearchInput()" onfocus="quickSearchInput()" style="width:100%;padding:9px 34px;border-radius:11px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font-size:13px;outline:none">
+                </div>
+                <div id="qs-results" class="qs-panel hidden"></div>
+            </div>
+            <nav id="sidebar-nav" class="flex-1 pb-4"></nav>
+            <div class="sb-footer">
+                <div class="flex items-center justify-between">
+                    <span><i class="fa-solid fa-circle-check" style="color:#34d399"></i> متصل</span>
+                    <span id="sb-version"></span>
+                </div>
+            </div>
+        </aside>
+
         <!-- Top Navigation -->
-        <nav class="bg-white border-b border-gray-200 sticky z-50 top-0">
+        <nav class="topbar bg-white border-b border-gray-200 sticky z-50 top-0">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div class="flex justify-between items-center h-16">
                     <div class="flex items-center gap-3">
@@ -474,7 +571,7 @@
                     </div>
 
                     <div class="flex items-center gap-4">
-                        <div class="hidden lg:flex items-center justify-center gap-1 text-sm">
+                        <div class="hidden items-center justify-center gap-1 text-sm" style="display:none">
                             <button onclick="showSection('dashboard')" class="nav-link active text-gray-700 hover:text-brand-600 hover:bg-brand-50 font-bold transition px-3 py-2 rounded-xl"><i class="fa-solid fa-chart-pie ml-1"></i> الرئيسية</button>
 
                             <div class="relative nav-dropdown" id="operations-nav-dropdown">
@@ -551,7 +648,7 @@
                             <button onclick="logout()" class="hidden sm:flex items-center gap-2 px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition text-sm">
                                 <i class="fa-solid fa-sign-out-alt"></i> خروج
                             </button>
-                            <button onclick="mobileMenuToggle()" class="lg:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-lg">
+                            <button onclick="sidebarToggle()" class="p-2 text-gray-600 hover:bg-gray-100 rounded-lg" title="القائمة الجانبية" aria-label="تبديل القائمة الجانبية">
                                 <i class="fa-solid fa-bars text-xl"></i>
                             </button>
                         </div>
@@ -2114,7 +2211,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.80</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.81</span></p>
             </div>
         </footer>
 
@@ -2518,11 +2615,15 @@
             if (currentToken) {
                 loginPage.classList.add('hidden');
                 mainApp.classList.remove('hidden');
+                buildSidebar();
+                if (window.innerWidth >= 900) document.body.classList.add('sb-open');
                 document.getElementById('app-loading')?.classList.remove('hidden');
                 loadMeta();
                 loadUserInfo();
                 loadSettings();
-                showSection('dashboard');
+                let _lastSec = '';
+                try { _lastSec = localStorage.getItem('erp_last_section') || ''; } catch (e) { _lastSec = ''; }
+                showSection(_lastSec && document.getElementById(_lastSec) ? _lastSec : 'dashboard');
             } else {
                 loginPage.classList.remove('hidden');
                 mainApp.classList.add('hidden');
@@ -2683,7 +2784,8 @@
             document.querySelectorAll('.nav-link').forEach(l => {
                 l.classList.remove('active', 'text-brand-600', 'bg-brand-50');
             });
-            // Note: nav buttons are not easily selectable by section, keeping simple
+            _syncSidebarActive(id);
+            try { localStorage.setItem('erp_last_section', id); } catch (e) {}
 
             if (id !== 'dashboard' && !window._metaReady) {
                 document.getElementById('app-loading')?.classList.remove('hidden');
@@ -2709,8 +2811,123 @@
         }
 
         function mobileMenuToggle() {
+            const sb = document.getElementById('sidebar');
+            if (sb && window.innerWidth < 1024) { sidebarToggle(); return; }
             document.getElementById('mobile-menu').classList.toggle('open');
         }
+
+        window.addEventListener('resize', () => {
+            if (window.innerWidth >= 900 && document.body.classList.contains('sb-open')) {
+                document.body.classList.remove('sb-open');
+                const bd = document.getElementById('sidebar-backdrop');
+                if (bd) bd.classList.add('hidden');
+            }
+        });
+
+        function sidebarToggle() {
+            const body = document.body;
+            body.classList.toggle('sb-open');
+            const bd = document.getElementById('sidebar-backdrop');
+            if (bd) bd.classList.toggle('hidden', !body.classList.contains('sb-open'));
+            const sb = document.getElementById('sidebar');
+            if (sb) sb.classList.toggle('sb-mobile-open', body.classList.contains('sb-open'));
+        }
+
+        const _SB_SECTIONS = [
+            ['الرئيسية', [['dashboard', 'fa-chart-pie', 'الرئيسية']]],
+            ['التشغيل', [['inventory', 'fa-arrows-left-right', 'المخزون وكارت الصنف'], ['purchasing', 'fa-cart-shopping', 'المشتريات والاستلام'], ['sales', 'fa-cash-register', 'المبيعات POS'], ['diving', 'fa-water', 'الغوص والصيانة والأصول'], ['kitchen', 'fa-utensils', 'المطبخ والوصفات F&B'], ['housing', 'fa-bed', 'الإسكان والإشغال CPOR'], ['hotels', 'fa-hotel', 'الفنادق والشقق المخدومة']]],
+            ['المالية والتكاليف', [['centers', 'fa-building', 'مراكز التكلفة والأرباح'], ['costs', 'fa-money-bill-wave', 'قيود التكاليف'], ['accounting', 'fa-book', 'المحاسبة والقيود والضريبة'], ['reports', 'fa-chart-bar', 'التقارير والتحليلات']]],
+            ['عام', [['items', 'fa-box', 'دليل الأصناف'], ['production', 'fa-cube', 'الإنتاج وأوامر العمل'], ['controls', 'fa-shield-halved', 'الهالك والعهد والرقابة'], ['users', 'fa-users-gear', 'المستخدمون (المدير فقط)', 'admin'], ['platform', 'fa-crown', 'إدارة المنصة (المالك)', 'platform'], ['settings', 'fa-globe', 'الدولة والعملة والمنشأة']]],
+        ];
+
+        function buildSidebar() {
+            const nav = document.getElementById('sidebar-nav');
+            if (!nav || nav.dataset.built) return;
+            nav.dataset.built = '1';
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem('erp_sb_collapsed') || '{}'); } catch (e) { saved = {}; }
+            _SB_SECTIONS.forEach((group, gi) => {
+                const gname = group[0];
+                const toggle = document.createElement('button');
+                toggle.type = 'button'; toggle.className = 'sb-group-toggle';
+                toggle.setAttribute('aria-expanded', saved[gi] ? 'false' : 'true');
+                toggle.innerHTML = '<span>' + gname + '</span><i class="fa-solid fa-chevron-up chev"></i>';
+                const wrap = document.createElement('div');
+                wrap.className = 'sb-items';
+                if (saved[gi]) wrap.style.display = 'none';
+                toggle.addEventListener('click', () => {
+                    const open = wrap.style.display !== 'none';
+                    wrap.style.display = open ? 'none' : '';
+                    toggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+                    saved[gi] = open;
+                    try { localStorage.setItem('erp_sb_collapsed', JSON.stringify(saved)); } catch (e) {}
+                });
+                group[1].forEach(item => {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.className = 'sb-item'; b.dataset.section = item[0];
+                    if (item[3] === 'admin') { b.setAttribute('data-admin-only', ''); b.style.display = 'none'; }
+                    if (item[3] === 'platform') { b.setAttribute('data-platform-owner', ''); b.style.display = 'none'; }
+                    b.innerHTML = '<i class="fa-solid ' + item[1] + '"></i><span>' + item[2] + '</span>';
+                    b.addEventListener('click', () => {
+                        showSection(item[0]);
+                        if (window.innerWidth < 900) sidebarToggle();
+                    });
+                    wrap.appendChild(b);
+                });
+                nav.appendChild(toggle);
+                nav.appendChild(wrap);
+            });
+            const ver = document.getElementById('app-version');
+            const sbv = document.getElementById('sb-version');
+            if (ver && sbv) sbv.textContent = ver.textContent || '';
+            const bd = document.getElementById('sidebar-backdrop');
+            if (bd) bd.addEventListener('click', () => { if (document.body.classList.contains('sb-open')) sidebarToggle(); });
+        }
+
+        function _syncSidebarActive(id) {
+            document.querySelectorAll('.sb-item').forEach(b => {
+                const on = b.dataset.section === id;
+                b.classList.toggle('active', on);
+            });
+        }
+
+        let _qsSel = 0;
+        function quickSearchInput() {
+            const inp = document.getElementById('quick-search');
+            const panel = document.getElementById('qs-results');
+            if (!inp || !panel) return;
+            const q = (inp.value || '').trim().toLowerCase();
+            if (q.length < 2) { panel.classList.add('hidden'); panel.replaceChildren(); return; }
+            const hits = [];
+            _SB_SECTIONS.forEach(group => group[1].forEach(item => {
+                if (item[2].toLowerCase().includes(q) || item[0].includes(q)) hits.push(item);
+            }));
+            panel.replaceChildren();
+            if (!hits.length) {
+                const d = document.createElement('div'); d.className = 'px-4 py-3 text-sm text-gray-500'; d.textContent = 'لا نتائج مطابقة'; panel.appendChild(d);
+            } else {
+                hits.slice(0, 8).forEach((item, i) => {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.className = 'qs-item' + (i === _qsSel ? ' sel' : '');
+                    b.innerHTML = '<i class="fa-solid ' + item[1] + '"></i><span>' + item[2] + '</span>';
+                    b.addEventListener('click', () => { showSection(item[0]); panel.classList.add('hidden'); inp.value = ''; });
+                    panel.appendChild(b);
+                });
+            }
+            panel.classList.remove('hidden');
+        }
+
+        document.addEventListener('keydown', e => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                const inp = document.getElementById('quick-search');
+                if (inp) { inp.focus(); inp.select(); }
+            }
+            if (e.key === 'Escape') {
+                const panel = document.getElementById('qs-results');
+                if (panel) panel.classList.add('hidden');
+            }
+        });
 
         function closeModal(id) {
             document.getElementById(id).classList.add('hidden');
