@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.79 -->
+    <!-- Z Cust Man ERP v3.4.80 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v65';
+      var SW_VERSION = 'v66';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.79</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.80</span></p>
         </div>
     </div>
 
@@ -2114,7 +2114,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.79</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.80</span></p>
             </div>
         </footer>
 
@@ -2617,7 +2617,16 @@
         // ============================================
         // API HELPER
         // ============================================
+        const _GET_CACHE = new Map();
+        const _CACHEABLE_GET = ['/cost-centers', '/stores', '/accommodation-units', '/customers', '/recipes', '/cost-accounts', '/accounts', '/settings'];
         async function fetchAPI(endpoint, options = {}) {
+            const _method = String(options.method || 'GET').toUpperCase();
+            const _cacheable = _method === 'GET' && _CACHEABLE_GET.some(p => endpoint.startsWith(p));
+            if (_method !== 'GET') _GET_CACHE.clear();
+            if (_cacheable) {
+                const _hit = _GET_CACHE.get(endpoint);
+                if (_hit && (Date.now() - _hit.at) < 20000) return JSON.parse(_hit.json);
+            }
             const headers = {
                 'Content-Type': 'application/json',
                 ...options.headers
@@ -2654,6 +2663,9 @@
                 throw _blockedErr;
             }
 
+            if (_cacheable && data && data.success !== false) {
+                try { _GET_CACHE.set(endpoint, { at: Date.now(), json: JSON.stringify(data) }); } catch (e) { /* ignore */ }
+            }
             return data;
         }
 
@@ -3130,9 +3142,7 @@
                 const _el = document.getElementById(id);
                 if (_el && !_el.options.length) _el.innerHTML = '<option value="">جارٍ تحميل الأصناف...</option>';
             });
-            await loadMeta();
-            await loadInventoryItems();
-            await loadMovements();
+            await Promise.allSettled([loadMeta(), loadInventoryItems(), loadMovements()]);
         }
 
         async function loadInventoryItems() {
@@ -3330,9 +3340,7 @@
                 const _el = document.getElementById(id);
                 if (_el && !_el.options.length) _el.innerHTML = '<option value="">جارٍ تحميل مراكز التكلفة...</option>';
             });
-            await loadMeta();
-            await _acc;
-            await loadCostEntries();
+            await Promise.allSettled([loadMeta(), _acc, loadCostEntries()]);
         }
 
         async function loadCostAccounts() {
@@ -3890,7 +3898,7 @@
         }
 
         async function loadPurchasing() {
-            await loadMeta();
+            const _metaP = loadMeta();
             try {
                 const data = await fetchAPI('/purchase-requisitions');
                 const tb = document.getElementById('pr-table-body');
@@ -3905,6 +3913,7 @@
                         <td class="px-4 py-3"><div class="flex flex-wrap gap-1">${pending ? `<button onclick="approvePR(${pr.id})" class="bg-brand-600 text-white px-3 py-1 rounded-lg text-sm">اعتماد الخطوة التالية</button>` : ''}<button onclick="downloadExport('purchase-requisition',{id:${pr.id}})" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded-lg text-sm" title="سحب ملف Excel لإرساله"><i class="fa-solid fa-file-excel mr-1"></i> سحب Excel</button><button onclick="printPR(${pr.id})" class="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1 rounded-lg text-sm" title="طباعة الطلب أو حفظه PDF"><i class="fa-solid fa-print mr-1"></i> طباعة / PDF</button></div></td>`;
                     appendDocumentActions(tr, 'purchase_request', pr.id, pr.pr_number || 'طلب شراء'); tb.appendChild(tr);
                 });
+                await _metaP;
             } catch (e) { console.error(e); }
         }
 
@@ -3988,7 +3997,7 @@
         }
 
         async function loadSalesSection() {
-            await loadMeta();
+            const _metaP = loadMeta();
             try {
                 const data = await fetchAPI('/pos-sales');
                 const tb = document.getElementById('sales-table-body');
@@ -4013,6 +4022,7 @@
                 window._salesReturns = returnData.sales_returns || returnData.returns || returnData.credit_notes || [];
                 renderSalesReturns(); renderReturnLineOptions();
             } catch (e) { console.error(e); }
+            await _metaP;
             loadReceivables();
         }
 
@@ -4048,9 +4058,10 @@
         });
 
         async function loadDiving() {
-            await loadMeta();
+            const _metaP = loadMeta();
             try {
                 const [assets, mos] = await Promise.all([fetchAPI('/assets'), fetchAPI('/maintenance-orders')]);
+                await _metaP;
                 setOptions('mo-asset', assets.assets || [], r => `${r.asset_code} - ${r.name_ar}`, 'اختر المعدة');
                 const tb = document.getElementById('assets-table-body');
                 tb.innerHTML = '';
@@ -4110,9 +4121,10 @@
         }
 
         async function loadKitchen() {
+            const _recP = _fetchRetry('/recipes');
             await loadMeta();
             try {
-                const data = await _fetchRetry('/recipes');
+                const data = await _recP;
                 T.recipes = data.recipes || [];
                 setOptions('pos-recipe', T.recipes, r => `${r.code} - ${r.name_ar}`, 'اختر وصفة');
                 setOptions('ing-recipe', T.recipes, r => `${r.code} - ${r.name_ar}`, 'اختر الوصفة');
@@ -5568,7 +5580,7 @@
                 const rf = document.getElementById('res-from'); const rt2 = document.getElementById('res-to');
                 if (rf && !rf.value) rf.value = _riyadhToday();
                 if (rt2 && !rt2.value) { const d = new Date(_riyadhToday() + 'T00:00:00'); d.setDate(d.getDate() + 1); rt2.value = d.toISOString().slice(0, 10); }
-                await loadHotelBoard(); await loadHotelFolios(); await loadHotelReport(); await loadHotelPhase2(); await loadHotelPhase34();
+                await Promise.allSettled([loadHotelBoard(), loadHotelFolios(), loadHotelReport(), loadHotelPhase2(), loadHotelPhase34()]);
                 _hotelStatus('تم التحميل وجميع الحجوزات والحسابات محدثة.');
             } catch (e) { _hotelStatus(e.message || 'فشل تحميل بيانات الفنادق', true); }
         }
