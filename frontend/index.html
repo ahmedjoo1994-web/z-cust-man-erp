@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.88 -->
+    <!-- Z Cust Man ERP v3.4.89 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v74';
+      var SW_VERSION = 'v75';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -558,7 +558,7 @@
                     <span><i class="fa-solid fa-rotate"></i> استعادة ببريدك أو الكود</span>
                 </div>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.88</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <button type="button" onclick="openLegal('terms')" class="underline hover:text-white">الشروط والأحكام</button> &nbsp;•&nbsp; <button type="button" onclick="openLegal('privacy')" class="underline hover:text-white">سياسة الخصوصية</button> &nbsp;•&nbsp; <span id="app-version-login">v3.4.89</span></p>
           </div>
         </div>
     </div>
@@ -2118,6 +2118,48 @@
                 </div>
             </section>
 
+            <!-- === HELP CENTER: guides + support requests === -->
+            <section id="help" class="hidden space-y-6">
+                <h2 class="text-2xl font-bold text-gray-900"><i class="fa-solid fa-circle-question text-brand-600 ml-1"></i> مركز المساعدة والدعم</h2>
+                <p class="text-gray-600">أدلة سريعة لاستخدام النظام، وإذا احتجت مساعدة أرسل طلب دعم وسيصلك الرد داخل النظام.</p>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
+                        <h3 class="font-bold text-gray-900">أدلة الاستخدام</h3>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">الدورة المحاسبية: من القيد إلى القوائم</summary><p class="text-sm text-gray-600 leading-7 mt-2">سجّل القيود اليدوية من تبويب «الدفتر اليومي» ثم تُرحّل إلى دفتر الأستاذ. العمليات (مبيعات/مشتريات/فنادق) تُرحّل تلقائيًا. راجع «ميزان المراجعة» للتأكد من التوازن، ثم القوائم المالية في «المحاسبة والقيود والضريبة». أغلق الفترات المنتهية من الرقابة.</p></details>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">المبيعات وربطها بفوليو النزيل</summary><p class="text-sm text-gray-600 leading-7 mt-2">في «نقاط البيع» اختر طريقة الدفع «حساب غرفة / نزيل»، حدّد فوليو النزيل المفتوح من القائمة أو اكتب رقم الغرفة، واختر العميل. يظهر البيع فورًا في رصيد الفوليو ويُسوّى عند مغادرة النزيل. المرتجعات من قسم المرتجعات أسفل نفس الصفحة.</p></details>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">المخزون والجرد</summary><p class="text-sm text-gray-600 leading-7 mt-2">استورد الأصناف من القوالب الرسمية في «دليل الأصناف». قارن العد الفعلي بالرصيد الدفتري في تقرير انحرافات الاستهلاك — عمودا «فرق الاستهلاك» و«فرق الجرد» منفصلان. قيمة المخزون ومطابقتها لدفتر 1310 تظهر في بطاقة التقارير.</p></details>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">الفنادق: من الحجز إلى المغادرة</summary><p class="text-sm text-gray-600 leading-7 mt-2">أنشئ الحجز ثم «تسكين» لتفتح فوليو النزيل وتُحمّل أول ليلة. شغّل الإقفال الليلي كل يوم للّيالي الجديدة، ثم «مغادرة» لتسوية الرصيد. التنظيف والصيانة من نفس تبويب الفنادق.</p></details>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">النسخ الاحتياطي والتحقق منه</summary><p class="text-sm text-gray-600 leading-7 mt-2">من الإعدادات نزّل «نسخة احتياطية» (ملف JSON ببصمة تحقق)، ثم ارفع الملف نفسه بحقل التحقق للتأكد أن البصمة سليمة والقيود متوازنة قبل أي تغيير كبير. التحقق لا يطبّق أي بيانات.</p></details>
+                        <details class="border border-gray-200 rounded-lg p-3"><summary class="font-medium cursor-pointer">اختصارات مفيدة</summary><p class="text-sm text-gray-600 leading-7 mt-2">Ctrl+K — بحث سريع في الأقسام. زر «فحص سلامة وجاهزية النظام» في الرقابة يعرض حالة المنشأة (رقم ضريبي، رصيد افتتاحي، نسخة احتياطية…). زر تسجيل الخروج ظاهر دائمًا في الشريط العلوي وأسفل القائمة الجانبية.</p></details>
+                        <div class="text-sm text-gray-600 leading-7">
+                            <button type="button" onclick="openLegal('terms')" class="text-brand-700 underline">الشروط والأحكام</button> •
+                            <button type="button" onclick="openLegal('privacy')" class="text-brand-700 underline">سياسة الخصوصية</button>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <h3 class="font-bold text-gray-900 mb-3">طلب دعم جديد</h3>
+                        <form id="support-form" class="space-y-3">
+                            <input id="support-subject" required maxlength="200" placeholder="موضوع الطلب" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                            <select id="support-category" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                                <option>عام</option><option>محاسبة</option><option>مخزون ومبيعات</option><option>فنادق</option><option>فوترة إلكترونية</option><option>اشتراك وفوترة المنصة</option><option>أخرى</option>
+                            </select>
+                            <textarea id="support-message" required maxlength="4000" rows="4" placeholder="اشرح المشكلة أو الطلب (أضف رقم المستند أو التاريخ إن وجد — لا تكتب كلمات مرور)" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></textarea>
+                            <button type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg font-medium">إرسال طلب الدعم</button>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <h3 class="font-bold text-gray-900">طلبات الدعم</h3>
+                        <button type="button" onclick="loadSupportRequests()" class="bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-medium">تحديث</button>
+                    </div>
+                    <div class="table-responsive"><table class="w-full text-left rtl-text"><thead class="bg-gray-50"><tr><th class="px-3 py-2 text-xs">رقم</th><th class="px-3 py-2 text-xs">الموضوع</th><th class="px-3 py-2 text-xs">التصنيف</th><th class="px-3 py-2 text-xs">الحالة</th><th class="px-3 py-2 text-xs">الرد</th><th class="px-3 py-2 text-xs">التاريخ</th><th class="px-3 py-2 text-xs">إجراء</th></tr></thead><tbody id="support-table-body" class="divide-y divide-gray-200"></tbody></table></div>
+                </div>
+            </section>
+
             <!-- === SETTINGS: COUNTRY / CURRENCY / VAT === -->
             <section id="settings" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-900">إعدادات الدولة والعملة والضريبة</h2>
@@ -2162,6 +2204,15 @@
                             <div><label class="block text-sm font-medium text-gray-700 mb-1">اسم العملة</label><input id="set-currency-name" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="ريال سعودي"></div>
                             <div><label class="block text-sm font-medium text-gray-700 mb-1">نسبة ضريبة القيمة المضافة %</label><input id="set-vat" type="number" step="0.01" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="14"></div>
                             <div><label class="block text-sm font-medium text-gray-700 mb-1">الرقم الضريبي (للفاتورة الإلكترونية ZATCA)</label><input id="set-tax" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="3xxxxxxxxxxxxxxx"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">رقم السجل التجاري</label><input id="set-cr" class="w-full p-2 border border-gray-300 rounded-lg bg-white" placeholder="1010xxxxxx"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-1">حالة تهيئة زاتكا</label>
+                                <select id="set-zatca-status" class="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                                    <option value="not_configured">غير مهيأة بعد</option>
+                                    <option value="generation_ready">بيانات التوليد مكتملة (XML/QR)</option>
+                                    <option value="onboarding_pending">بانتظار شهادة المنشأة للتوقيع الحي</option>
+                                </select>
+                                <p class="text-xs text-gray-500 mt-1">النظام يولّد فاتورة إلكترونية (XML + QR). التوقيع والإرسال الحي لدى زاتكا يتطلبان شهادة المنشأة ولا يُدّعى اكتمالهما بدونها.</p>
+                            </div>
                             <div class="grid grid-cols-2 gap-2">
                                 <div><label class="block text-sm font-medium text-gray-700 mb-1">المدينة</label><input id="set-city" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
                                 <div><label class="block text-sm font-medium text-gray-700 mb-1">الرمز البريدي</label><input id="set-postal" class="w-full p-2 border border-gray-300 rounded-lg bg-white"></div>
@@ -2334,7 +2385,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.88</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.89</span></p>
             </div>
         </footer>
 
@@ -2471,6 +2522,23 @@
                             </div>
                         </form>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Legal modal (terms / privacy) -->
+    <div id="legal-modal" class="fixed inset-0 z-[70] hidden" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onclick="closeLegal()"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex min-h-full items-center justify-center p-4">
+                <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-2xl p-6 max-h-[85vh] overflow-y-auto">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 id="legal-title" class="text-lg font-bold text-gray-900"></h3>
+                        <button type="button" onclick="closeLegal()" class="text-gray-500 hover:text-gray-800 text-xl leading-none" aria-label="إغلاق">✕</button>
+                    </div>
+                    <div id="legal-body" class="text-sm text-gray-700 leading-8 whitespace-pre-line"></div>
+                    <p class="text-[11px] text-gray-400 mt-4">نسخة تشغيلية أولية — يُنصح بمراجعتها قانونيًا قبل الاعتماد النهائي.</p>
                 </div>
             </div>
         </div>
@@ -2929,6 +2997,7 @@
             if (id === 'controls') loadControls();
             if (id === 'settings') loadSettings(true);
             if (id === 'journal') loadJournal();
+            if (id === 'help') loadSupportRequests();
             if (id === 'accounting') loadAccounting();
             if (id === 'users') loadUsersSection();
             if (id === 'platform') loadPlatform();
@@ -2961,7 +3030,7 @@
             ['الرئيسية', [['dashboard', 'fa-chart-pie', 'الرئيسية']]],
             ['التشغيل', [['inventory', 'fa-arrows-left-right', 'المخزون وكارت الصنف'], ['purchasing', 'fa-cart-shopping', 'المشتريات والاستلام'], ['sales', 'fa-cash-register', 'المبيعات POS'], ['diving', 'fa-water', 'الغوص والصيانة والأصول'], ['kitchen', 'fa-utensils', 'المطبخ والوصفات F&B'], ['housing', 'fa-bed', 'الإسكان والإشغال CPOR'], ['hotels', 'fa-hotel', 'الفنادق والشقق المخدومة']]],
             ['المالية والتكاليف', [['centers', 'fa-building', 'مراكز التكلفة والأرباح'], ['costs', 'fa-money-bill-wave', 'قيود التكاليف'], ['journal', 'fa-book-open', 'الدفتر اليومي'], ['accounting', 'fa-book', 'المحاسبة والقيود والضريبة'], ['accounting', 'fa-book-open', 'دفتر الأستاذ'], ['reports', 'fa-chart-bar', 'التقارير والتحليلات']]],
-            ['عام', [['items', 'fa-box', 'دليل الأصناف'], ['production', 'fa-cube', 'الإنتاج وأوامر العمل'], ['controls', 'fa-shield-halved', 'الهالك والعهد والرقابة'], ['users', 'fa-users-gear', 'المستخدمون (المدير فقط)', 'admin'], ['platform', 'fa-crown', 'إدارة المنصة (المالك)', 'platform'], ['settings', 'fa-globe', 'الدولة والعملة والمنشأة']]],
+            ['عام', [['items', 'fa-box', 'دليل الأصناف'], ['production', 'fa-cube', 'الإنتاج وأوامر العمل'], ['controls', 'fa-shield-halved', 'الهالك والعهد والرقابة'], ['help', 'fa-circle-question', 'مركز المساعدة والدعم'], ['users', 'fa-users-gear', 'المستخدمون (المدير فقط)', 'admin'], ['platform', 'fa-crown', 'إدارة المنصة (المالك)', 'platform'], ['settings', 'fa-globe', 'الدولة والعملة والمنشأة']]],
         ];
 
         function buildSidebar() {
@@ -4709,6 +4778,93 @@
             } catch (e) { showToast('سجل المراجعة متاح للإدارة ومراقب التكاليف فقط', 'danger'); }
         }
 
+        const _LEGAL_TEXTS = {
+            terms: ['الشروط والأحكام', `باستخدام نظام زد كوست أنت توافق على ما يلي:
+• أنت مسؤول عن صحة البيانات التي تدخلها وعن مراجعة القوائم قبل اعتمادها للجهات الرسمية.
+• الحفاظ على بيانات الدخول وعدم مشاركتها، ومراجعة صلاحيات المستخدمين دوريًا.
+• يُنصح بتنزيل نسخة احتياطية دوريًا والتحقق من بصمتها من الإعدادات.
+• النظام يولّد فاتورة إلكترونية بصيغة XML ورمز QR؛ التوقيع والإرسال الحي لدى زاتكا يتطلبان شهادة المنشأة ولا يُعدّ التوليد وحده اعتمادًا.
+• حدود الخطط (مستخدمون/أصناف/مخازن) ومدة التجربة أو الاشتراك تُطبق كما تظهر في إدارة المنصة.
+• قد تتوقف الخدمة مؤقتًا للصيانة أو تحديثات النظام.`],
+            privacy: ['سياسة الخصوصية', `كيف نتعامل مع بياناتك:
+• تُحفظ بيانات منشأتك معزولة عن غيرها ولا تُشارك مع أي طرف ثالث لأغراض تسويقية.
+• تُسجّل إجراءات المستخدمين في سجل تدقيق داخل منشأتك لأغراض المراجعة والمساءلة.
+• كلمات المرور تُحفظ مشفرة، ولا تُضمَّن في النسخ الاحتياطية المنزّلة أبدًا.
+• النسخة الاحتياطية ملف بيدك أنت — احفظه في مكان آمن لأنه نسخة كاملة من بيانات المنشأة.
+• يمكنك طلب حذف بيانات منشأتك عبر طلب دعم من مركز المساعدة.`]
+        };
+        function openLegal(kind) {
+            const t = _LEGAL_TEXTS[kind] || _LEGAL_TEXTS.terms;
+            document.getElementById('legal-title').textContent = t[0];
+            document.getElementById('legal-body').textContent = t[1];
+            document.getElementById('legal-modal').classList.remove('hidden');
+        }
+        function closeLegal() { document.getElementById('legal-modal')?.classList.add('hidden'); }
+
+        const _SUPPORT_STATUS_AR = { open: 'مفتوح', in_progress: 'قيد المعالجة', resolved: 'تم الحل', closed: 'مغلق' };
+        function _supportCell(text, cls) {
+            const td = document.createElement('td');
+            td.className = cls || 'px-3 py-2'; td.textContent = text ?? '-'; return td;
+        }
+        async function loadSupportRequests() {
+            const tb = document.getElementById('support-table-body'); if (!tb) return;
+            tb.replaceChildren();
+            try {
+                const data = await fetchAPI('/support-requests');
+                const rows = data.support_requests || [];
+                if (!rows.length) {
+                    const tr = document.createElement('tr');
+                    const td = _supportCell('لا توجد طلبات دعم بعد'); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr); return;
+                }
+                const canReply = data.is_platform_owner || ['admin', 'general_manager'].includes(window._myRole || '');
+                rows.forEach(r => {
+                    const tr = document.createElement('tr'); tr.className = 'hover:bg-gray-50';
+                    tr.appendChild(_supportCell(r.id));
+                    const subj = _supportCell(r.subject); subj.title = r.message || ''; tr.appendChild(subj);
+                    tr.appendChild(_supportCell(r.category || '-'));
+                    tr.appendChild(_supportCell(_SUPPORT_STATUS_AR[r.status] || r.status || '-'));
+                    tr.appendChild(_supportCell(r.admin_reply || '-'));
+                    tr.appendChild(_supportCell(r.created_at ? new Date(r.created_at).toLocaleString('ar-SA') : '-'));
+                    const act = _supportCell('');
+                    if (canReply) {
+                        const wrap = document.createElement('div'); wrap.className = 'flex flex-wrap gap-1';
+                        const inp = document.createElement('input');
+                        inp.type = 'text'; inp.placeholder = 'اكتب رد الإدارة'; inp.className = 'p-1.5 border border-gray-300 rounded-lg text-xs w-36 bg-white'; inp.maxLength = 4000;
+                        const sel = document.createElement('select');
+                        sel.className = 'p-1.5 border border-gray-300 rounded-lg text-xs bg-white';
+                        Object.keys(_SUPPORT_STATUS_AR).forEach(k => {
+                            const o = document.createElement('option'); o.value = k; o.textContent = _SUPPORT_STATUS_AR[k];
+                            if (k === r.status) o.selected = true;
+                            sel.appendChild(o);
+                        });
+                        const btn = document.createElement('button');
+                        btn.type = 'button'; btn.textContent = 'حفظ'; btn.className = 'bg-brand-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium';
+                        btn.addEventListener('click', async () => {
+                            const res = await fetchAPI(`/support-requests/${r.id}`, { method: 'PUT', body: JSON.stringify({ status: sel.value, admin_reply: inp.value.trim() }) });
+                            showToast(res.success ? 'حُدّث طلب الدعم' : (res.message || 'فشل التحديث'), res.success ? 'success' : 'danger');
+                            if (res.success) loadSupportRequests();
+                        });
+                        wrap.append(inp, sel, btn); act.appendChild(wrap);
+                    }
+                    tr.appendChild(act);
+                    tb.appendChild(tr);
+                });
+            } catch (e) {
+                const tr = document.createElement('tr');
+                const td = _supportCell(e.message || 'فشل تحميل طلبات الدعم', 'px-3 py-2 text-red-600 font-bold'); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr);
+            }
+        }
+
+        document.getElementById('support-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const res = await fetchAPI('/support-requests', { method: 'POST', body: JSON.stringify({
+                subject: document.getElementById('support-subject').value.trim(),
+                category: document.getElementById('support-category').value,
+                message: document.getElementById('support-message').value.trim() }) });
+            showToast(res.success ? 'أُرسل طلب الدعم — سنرد عليك هنا' : (res.message || 'فشل الإرسال'), res.success ? 'success' : 'danger');
+            if (res.success) { e.target.reset(); loadSupportRequests(); }
+        });
+
         function _val(id) { const el = document.getElementById(id); return el ? (el.value || '') : ''; }
         function _riyadhToday() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
 
@@ -5408,6 +5564,8 @@
                 setv('set-symbol', CURR.symbol);
                 setv('set-vat', st.vat_rate ?? '');
                 setv('set-tax', st.tax_number || '');
+                setv('set-cr', st.commercial_register || '');
+                setv('set-zatca-status', st.zatca_status || 'not_configured');
                 setv('set-city', st.city || '');
                 setv('set-postal', st.postal_code || '');
                 setv('set-address', st.address || '');
@@ -5441,6 +5599,8 @@
                 currency_symbol: document.getElementById('set-symbol').value,
                 vat_rate: parseFloat(document.getElementById('set-vat').value || 0),
                 tax_number: document.getElementById('set-tax')?.value || '',
+                commercial_register: document.getElementById('set-cr')?.value || '',
+                zatca_status: document.getElementById('set-zatca-status')?.value || 'not_configured',
                 city: document.getElementById('set-city')?.value || '',
                 postal_code: document.getElementById('set-postal')?.value || '',
                 address: document.getElementById('set-address')?.value || ''

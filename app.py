@@ -1773,6 +1773,8 @@ def init_tourism_db(cursor, db_type, conn):
         ('company_settings', 'city', 'VARCHAR(100)', 'TEXT'),
         ('company_settings', 'postal_code', 'VARCHAR(20)', 'TEXT'),
         ('company_settings', 'address', 'TEXT', 'TEXT'),
+        ('company_settings', 'commercial_register', 'VARCHAR(50)', 'TEXT'),
+        ('company_settings', 'zatca_status', "VARCHAR(30) DEFAULT 'not_configured'", "TEXT DEFAULT 'not_configured'"),
         ('users', 'must_change_password', 'BOOLEAN DEFAULT FALSE', 'BOOLEAN DEFAULT 0'),
         ('companies', 'plan', "VARCHAR(10) DEFAULT 'paid'", "TEXT DEFAULT 'paid'"),
         ('companies', 'trial_ends_at', 'VARCHAR(20)', 'TEXT'),
@@ -1798,6 +1800,18 @@ def init_tourism_db(cursor, db_type, conn):
     # Sales returns / credit notes. Partial quantities are tracked per original
     # POS line; all inventory + journal effects are posted atomically.
     _pk = 'SERIAL PRIMARY KEY' if db_type == 'postgres' else 'INTEGER PRIMARY KEY AUTOINCREMENT'
+    cursor.execute(f"""CREATE TABLE IF NOT EXISTS support_requests (
+        id {_pk},
+        company_id INTEGER REFERENCES companies(id),
+        user_id INTEGER,
+        username VARCHAR(100),
+        subject VARCHAR(200) NOT NULL,
+        category VARCHAR(50) DEFAULT 'عام',
+        message TEXT NOT NULL,
+        status VARCHAR(20) DEFAULT 'open',
+        admin_reply TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
     cursor.execute(f"""CREATE TABLE IF NOT EXISTS sales_returns (
         id {_pk},
         return_number VARCHAR(100) UNIQUE NOT NULL,
@@ -3363,7 +3377,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.88'
+        'version': '3.4.89'
     })
 
 # ============================================================
@@ -4009,6 +4023,97 @@ def get_audit_log(current_user):
     cursor.execute(f"SELECT * FROM audit_log WHERE {_where} ORDER BY id DESC LIMIT {_limit}", tuple(_params))
     rows = dict_fetchall(cursor, db_type); cursor.close()
     return jsonify({'audit_log': rows})
+
+_SUPPORT_CATEGORIES = ('عام', 'محاسبة', 'مخزون ومبيعات', 'فنادق', 'فوترة إلكترونية', 'اشتراك وفوترة المنصة', 'أخرى')
+_SUPPORT_STATUSES = ('open', 'in_progress', 'resolved', 'closed')
+
+@app.route('/api/support-requests', methods=['GET'])
+@token_required
+def list_support_requests(current_user):
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    _owner = _is_platform_owner(cursor, db_type, current_user)
+    _role = str(current_user.get('role') or '')
+    _where = ''; _params = []
+    if _owner:
+        _cid = str(request.args.get('company_id') or '').strip()
+        if _cid.isdigit():
+            _where = f"company_id = {p}"; _params = [int(_cid)]
+    elif _role in ('admin', 'general_manager'):
+        _where = f"company_id = {p}"; _params = [current_user['company_id']]
+    else:
+        _where = f"company_id = {p} AND user_id = {p}"; _params = [current_user['company_id'], current_user.get('id')]
+    _status = str(request.args.get('status') or '').strip()
+    if _status in _SUPPORT_STATUSES:
+        _where = (_where + f" AND status = {p}") if _where else f"status = {p}"; _params.append(_status)
+    _q = f"SELECT * FROM support_requests" + (f" WHERE {_where}" if _where else "") + " ORDER BY id DESC LIMIT 200"
+    cursor.execute(_q, tuple(_params))
+    rows = dict_fetchall(cursor, db_type); cursor.close()
+    return jsonify({'success': True, 'support_requests': rows, 'is_platform_owner': bool(_owner)})
+
+@app.route('/api/support-requests', methods=['POST'])
+@token_required
+def create_support_request(current_user):
+    data = request.get_json(silent=True) or {}
+    subject = str(data.get('subject') or '').strip()
+    message = str(data.get('message') or '').strip()
+    if not subject or not message:
+        return jsonify({'success': False, 'message': 'اكتب موضوع الطلب ونص الرسالة.'}), 400
+    if len(subject) > 200 or len(message) > 4000:
+        return jsonify({'success': False, 'message': 'الموضوع أو الرسالة أطول من الحد المسموح.'}), 400
+    category = str(data.get('category') or 'عام').strip()
+    if category not in _SUPPORT_CATEGORIES:
+        category = 'عام'
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        if db_type == 'postgres':
+            cursor.execute(f"INSERT INTO support_requests (company_id,user_id,username,subject,category,message) VALUES ({p},{p},{p},{p},{p},{p}) RETURNING id",
+                           (current_user['company_id'], current_user.get('id'), current_user.get('username'), subject, category, message))
+            _id = cursor.fetchone()['id']
+        else:
+            cursor.execute(f"INSERT INTO support_requests (company_id,user_id,username,subject,category,message) VALUES ({p},{p},{p},{p},{p},{p})",
+                           (current_user['company_id'], current_user.get('id'), current_user.get('username'), subject, category, message))
+            _id = cursor.lastrowid
+        audit_insert(cursor, db_type, current_user, 'support_create', 'support_request', _id, None, {'subject': subject, 'category': category})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': _id, 'status': 'open'})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر إرسال طلب الدعم.')}), 400
+
+@app.route('/api/support-requests/<int:request_id>', methods=['PUT'])
+@require_roles('admin', 'general_manager')
+def update_support_request(current_user, request_id):
+    data = request.get_json(silent=True) or {}
+    _status = str(data.get('status') or '').strip()
+    if _status and _status not in _SUPPORT_STATUSES:
+        return jsonify({'success': False, 'message': 'حالة غير معروفة.'}), 400
+    _reply = str(data.get('admin_reply') or '').strip()
+    if len(_reply) > 4000:
+        return jsonify({'success': False, 'message': 'الرد أطول من الحد المسموح.'}), 400
+    conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
+    try:
+        _owner = _is_platform_owner(cursor, db_type, current_user)
+        cursor.execute(f"SELECT * FROM support_requests WHERE id = {p} LIMIT 1", (request_id,))
+        _row = dict_fetchone(cursor, db_type)
+        if not _row:
+            cursor.close(); return jsonify({'success': False, 'message': 'طلب الدعم غير موجود.'}), 404
+        if not _owner and str(_row.get('company_id')) != str(current_user['company_id']):
+            cursor.close(); return jsonify({'success': False, 'message': 'الطلب تابع لشركة أخرى.'}), 403
+        _sets = []; _params = []
+        if _status:
+            _sets.append(f"status = {p}"); _params.append(_status)
+        if _reply:
+            _sets.append(f"admin_reply = {p}"); _params.append(_reply)
+        if not _sets:
+            cursor.close(); return jsonify({'success': False, 'message': 'حدّث الحالة أو اكتب ردًا أولًا.'}), 400
+        _params.append(request_id)
+        cursor.execute(f"UPDATE support_requests SET {', '.join(_sets)} WHERE id = {p}", tuple(_params))
+        audit_insert(cursor, db_type, current_user, 'support_update', 'support_request', request_id, None, {'status': _status or _row.get('status'), 'replied': bool(_reply)})
+        conn.commit(); cursor.close()
+        return jsonify({'success': True, 'id': request_id, 'status': _status or _row.get('status')})
+    except Exception as e:
+        conn.rollback(); cursor.close()
+        return jsonify({'success': False, 'message': _safe_user_error(e, 'تعذر تحديث طلب الدعم.')}), 400
 
 # ============================================================
 # TOURISM: PR WORKFLOW / GRN / POS / TRANSFERS / REPORTS
@@ -6858,21 +6963,23 @@ def update_settings(current_user):
         'city': str(data.get('city') if data.get('city') is not None else (merged.get('city') or '')).strip(),
         'postal_code': str(data.get('postal_code') if data.get('postal_code') is not None else (merged.get('postal_code') or '')).strip(),
         'address': str(data.get('address') if data.get('address') is not None else (merged.get('address') or '')).strip(),
+        'commercial_register': str(data.get('commercial_register') if data.get('commercial_register') is not None else (merged.get('commercial_register') or '')).strip(),
+        'zatca_status': (str(data.get('zatca_status')).strip() if str(data.get('zatca_status') or '').strip() in ('not_configured', 'generation_ready', 'onboarding_pending') else (merged.get('zatca_status') or 'not_configured')),
     })
     try:
         cursor.execute(f"SELECT company_id FROM company_settings WHERE company_id = {p} LIMIT 1", (current_user['company_id'],))
         existing = cursor.fetchone()
         if existing:
             cursor.execute(f"""UPDATE company_settings SET country_code={p}, country_name_ar={p}, base_currency={p},
-                currency_name_ar={p}, currency_symbol={p}, vat_rate={p}, tax_number={p}, city={p}, postal_code={p}, address={p} WHERE company_id={p}""",
+                currency_name_ar={p}, currency_symbol={p}, vat_rate={p}, tax_number={p}, city={p}, postal_code={p}, address={p}, commercial_register={p}, zatca_status={p} WHERE company_id={p}""",
                 (merged['country_code'], merged['country_name_ar'], merged['base_currency'], merged['currency_name_ar'],
                  merged['currency_symbol'], merged['vat_rate'], merged['tax_number'], merged['city'],
-                 merged['postal_code'], merged['address'], current_user['company_id']))
+                 merged['postal_code'], merged['address'], merged.get('commercial_register', ''), merged.get('zatca_status', 'not_configured'), current_user['company_id']))
         else:
-            cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate,tax_number,city,postal_code,address) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+            cursor.execute(f"INSERT INTO company_settings (company_id,country_code,country_name_ar,base_currency,currency_name_ar,currency_symbol,vat_rate,tax_number,city,postal_code,address,commercial_register,zatca_status) VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                            (current_user['company_id'], merged['country_code'], merged['country_name_ar'], merged['base_currency'],
                             merged['currency_name_ar'], merged['currency_symbol'], merged['vat_rate'],
-                            merged['tax_number'], merged['city'], merged['postal_code'], merged['address']))
+                            merged['tax_number'], merged['city'], merged['postal_code'], merged['address'], merged.get('commercial_register', ''), merged.get('zatca_status', 'not_configured')))
         cursor.execute(f"UPDATE companies SET currency = {p} WHERE id = {p}", (merged['base_currency'], current_user['company_id']))
         if data.get('company_name_ar') or data.get('company_name_en'):
             cursor.execute(f"UPDATE companies SET name_ar = COALESCE({p}, name_ar), name_en = COALESCE({p}, name_en) WHERE id = {p}",
@@ -9701,7 +9808,7 @@ def backup_export(current_user):
               'maintenance_orders', 'spoilage_log', 'staff_custody', 'purchase_requisitions', 'pr_items', 'pr_approvals',
               'goods_receipts', 'grn_items', 'pos_sales', 'pos_sale_items', 'package_allocations', 'sales_returns', 'sales_return_items',
               'sales_orders', 'accommodation_units', 'occupancy_records', 'internal_transfers', 'chart_of_accounts', 'journal_entries', 'journal_lines',
-              'supplier_payments', 'customer_deposits', 'petty_cash_expenses', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log',
+              'supplier_payments', 'customer_deposits', 'petty_cash_expenses', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log', 'support_requests',
               'work_orders', 'production_boms', 'production_bom_items', 'document_reversals', 'payroll_payments', 'price_lists', 'alerts_tbl',
               'hotel_properties', 'hotel_room_types', 'hotel_rooms', 'hotel_rate_plans', 'hotel_rate_overrides',
               'hotel_services', 'hotel_reservations', 'hotel_stays', 'hotel_folios', 'hotel_folio_items',
@@ -9756,7 +9863,7 @@ def backup_export(current_user):
             cursor = conn.cursor()
     _counts = {t: (len(r) if isinstance(r, list) else 0) for t, r in backup['tables'].items()}
     _sha = hashlib.sha256(json.dumps(backup['tables'], ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
-    backup['manifest'] = {'format': 1, 'company_id': current_user['company_id'], 'version': '3.4.88',
+    backup['manifest'] = {'format': 1, 'company_id': current_user['company_id'], 'version': '3.4.89',
                           'table_counts': _counts, 'sha256': _sha, 'tables': sorted(_counts.keys())}
     try:
         audit_insert(cursor, db_type, current_user, 'backup_export', 'backup', current_user['company_id'], None,
@@ -9910,6 +10017,14 @@ def system_check(current_user):
         _bk = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
         add('نسخة احتياطية مصدّرة موثقة', 'pass' if _bk > 0 else 'warn',
             f'عمليات نسخ/تحقق موثقة: {_bk}' if _bk else 'لم تُصدَّر نسخة كاملة بعد — نزّلها من الإعدادات وتحقق من بصمتها')
+        # 16) ZATCA onboarding data completeness (generation only; live signing needs the entity certificate)
+        _missing = []
+        if not str(_settings.get('tax_number') or '').strip(): _missing.append('الرقم الضريبي')
+        if not str(_settings.get('commercial_register') or '').strip(): _missing.append('السجل التجاري')
+        if not (str(_settings.get('city') or '').strip() or str(_settings.get('address') or '').strip()): _missing.append('المدينة/العنوان')
+        _zst = str(_settings.get('zatca_status') or 'not_configured')
+        add('بيانات تهيئة زاتكا مكتملة', 'pass' if not _missing else 'warn',
+            ('مكتملة (حالة: ' + _zst + ') — التوقيع والإرسال الحي يحتاجان شهادة المنشأة' if not _missing else 'ينقص: ' + '، '.join(_missing) + ' — أكملها من الإعدادات'))
     except Exception as e:
         try: conn.rollback()
         except Exception: pass

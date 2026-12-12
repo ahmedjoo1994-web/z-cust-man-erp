@@ -52,7 +52,7 @@ s, cust = api("post", "/api/customers", {"name_ar": "TEST-MKT-CUST"})
 r = c.get("/api/health")
 check("public /api/health ok without auth", r.status_code == 200 and (r.get_json() or {}).get("status") == "ok", r.get_json())
 s, hd = api("get", "/api/health/details")
-check("admin health/details reports version", s == 200 and hd.get("version") == "3.4.88", hd)
+check("admin health/details reports version", s == 200 and hd.get("version") == "3.4.89", hd)
 
 # --- backup export completeness + manifest ---
 r = c.get("/api/backup/export", headers=H)

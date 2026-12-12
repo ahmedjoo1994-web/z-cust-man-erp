@@ -442,7 +442,7 @@ _r = c.get("/api/ping-db")
 check("ping-db public ok", _r.status_code == 200 and _r.get_json() == {"status": "ok"}, (_r.status_code, _r.get_json()))
 _r = c.get("/sw.js")
 check("service worker served with root scope", _r.status_code == 200 and "zcm-shell" in _r.get_data(as_text=True) and _r.headers.get("Service-Worker-Allowed") == "/", _r.status_code)
-check("service worker cache version bumped for updated shell", "zcm-shell-v74" in _r.get_data(as_text=True))
+check("service worker cache version bumped for updated shell", "zcm-shell-v75" in _r.get_data(as_text=True))
 check("no tailwind CDN runtime or jsPDF in frontend", "cdn.tailwindcss.com" not in _fe_src and "jspdf.umd" not in _fe_src)
 _sw_src = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
 check("SW same-origin only (CDN loads unaffected)", "url.origin !== self.location.origin" in _sw_src and "startsWith('/api/')" in _sw_src)
@@ -831,6 +831,7 @@ check("independent daily-journal tab wired (post -> GL)", "id=\"journal\"" in _f
 check("logout always visible on mobile (topbar icon + sidebar footer)", "flex items-center gap-2 px-2.5 sm:px-3 py-2 text-gray-600 hover:bg-red-50" in _fe_src and "hidden sm:flex items-center gap-2 px-3 py-2 text-gray-600" not in _fe_src and "تسجيل الخروج</button>" in _fe_src)
 check("v5 fixes wired: folio-linked room_charge, money2 cost rule, inventory reconciliation", "_insert_pos_folio_item" in src and "_resolve_pos_folio" in src and "def _money2" in src and "_inventory_reconciliation" in src and "inventory_gl_difference" in src and "pos-folio" in _fe_src and "report-inventory-recon" in _fe_src)
 check("market pack wired: backup manifest+verify, audit filters, backup lifecycle check", "def backup_verify" in src and "backup['manifest']" in src and "audit-filter-entity" in _fe_src and "verifyBackupFile" in _fe_src and "backup_export', 'backup_verify" in src)
+check("help+support+legal+zatsa readiness wired", "id=\"help\"" in _fe_src and "loadSupportRequests" in _fe_src and "openLegal" in _fe_src and "set-zatca-status" in _fe_src and "def create_support_request" in src and "support_requests" in src and "بيانات تهيئة زاتكا مكتملة" in src)
 check("print clones sanitized (summary flex rows become meta tables)", "_sanitizeForPrint" in _fe_src and "meta-table" in _fe_src and "_sanitizeForPrint(html)" in _fe_src)
 
 _tb_p0, _ = tb_by_code()
@@ -858,8 +859,8 @@ check("asset purchase posts GL Dr1410 / Cr2110 (+500)",
 
 # --- Tour 16: recipe list sync, visible version + SW bump, petty payment method, POS warning ---
 check("new recipe is awaited into ingredient list and preselected", "await loadKitchen();" in _fe_src and "_sel.value = res.id" in _fe_src)
-check("visible build version matches server version", ">v3.4.88<" in _fe_src and "<!-- Z Cust Man ERP v3.4.88 -->" in _fe_src and "'version': '3.4.88'" in src)
-check("service worker cache bumped for this build", "zcm-shell-v74" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
+check("visible build version matches server version", ">v3.4.89<" in _fe_src and "<!-- Z Cust Man ERP v3.4.89 -->" in _fe_src and "'version': '3.4.89'" in src)
+check("service worker cache bumped for this build", "zcm-shell-v75" in (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8"))
 check("petty cash form offers bank payment method", 'id="pc-method"' in _fe_src and "payment_method: document.getElementById('pc-method')" in _fe_src)
 check("POS warns before selling below cost", "البيع أقل من التكلفة" in _fe_src and "computed_cost" in _fe_src and "below-cost-modal" in _fe_src)
 check("inventory header cross-links to new item modal", "showSection('items'); openItemModal();" in _fe_src)
