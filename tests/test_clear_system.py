@@ -24,7 +24,7 @@ def check(name, cond, extra=""):
 
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="TEST_clear_system_"))
 (tmp / "frontend").mkdir(parents=True)
-for name in ("app.py", "document_reversal.py", "financial_statements.py", "accounting_cycle.py"):
+for name in ("app.py", "document_reversal.py", "financial_statements.py", "accounting_cycle.py", "hotels.py"):
     shutil.copy(ROOT / name, tmp / name)
 shutil.copy(ROOT / "frontend" / "index.html", tmp / "frontend" / "index.html")
 os.chdir(tmp); sys.path.insert(0, str(tmp)); os.environ["USE_POSTGRESQL"] = "false"; os.environ["DATABASE_URL"] = ""
@@ -92,6 +92,20 @@ check("seed sale", sale.get("success"), sale)
 r = c.post(f"/api/documents/invoice/{sale_id}/reverse", json={"reason": "TEST seed return", "reversal_date": "2026-04-12"}, headers=H)
 check("seed sale reversal (creates sales_returns)", r.get_json().get("success"), r.get_json())
 
+# Seed hotels unit (must be cleared too — regression: hotel tables were missing from clear lists)
+r = c.post("/api/hotels/properties", json={"name_ar": "TEST-CLEAR-HOTEL", "tourism_fee_percent": 5}, headers=H)
+hprop = r.get_json().get("id"); check("seed hotel property", bool(hprop), r.get_json())
+r = c.post("/api/hotels/room-types", json={"property_id": hprop, "name_ar": "TEST-CLEAR-RT", "capacity": 2, "standard_price": 200}, headers=H)
+htype = r.get_json().get("id")
+r = c.post("/api/hotels/rooms", json={"property_id": hprop, "room_type_id": htype, "room_number": "C1"}, headers=H)
+hroom = r.get_json().get("id")
+r = c.post("/api/hotels/reservations", json={"property_id": hprop, "guest_name": "TEST-CLEAR-GUEST",
+             "room_type_id": htype, "checkin_date": "2026-04-10", "checkout_date": "2026-04-12", "adults": 1}, headers=H)
+hres = r.get_json().get("id")
+check("seed hotel reservation", bool(hres), r.get_json())
+r = c.post(f"/api/hotels/reservations/{hres}/check-in", json={"room_id": hroom, "actual_checkin": "2026-04-10"}, headers=H)
+check("seed hotel check-in (stay+folio+night journal)", r.get_json().get("success"), r.get_json())
+
 # Direct child rows that broke production deletion (FK parents exist)
 with m.app.app_context():
     conn = m.get_db(); cur = conn.cursor()
@@ -112,6 +126,8 @@ with m.app.app_context():
     # sqlite lastrowid via cursor
     other_id = cur.lastrowid
     cur.execute("INSERT INTO chart_of_accounts (code,name_ar,name_en,account_type,company_id) SELECT code,name_ar,name_en,account_type,? FROM chart_of_accounts WHERE company_id=?", (other_id, CID))
+    conn.commit()
+    cur.execute("INSERT INTO hotel_properties (name_ar,company_id) VALUES ('TEST-OTHER-HOTEL',?)", (other_id,))
     conn.commit(); cur.close()
 chart_before = qc("chart_of_accounts", "company_id=?", (CID,))
 users_before = qc("users", "company_id=?", (CID,))
@@ -125,6 +141,9 @@ check("dry-run counts journal_lines > 0", bc.get("journal_lines", 0) > 0, bc.get
 check("dry-run counts pos_sale_items > 0", bc.get("pos_sale_items", 0) > 0, bc.get("pos_sale_items"))
 check("dry-run counts package_allocations > 0", bc.get("package_allocations", 0) > 0, bc.get("package_allocations"))
 check("dry-run counts sales_returns > 0", bc.get("sales_returns", 0) > 0, bc.get("sales_returns"))
+check("dry-run counts hotel tables > 0", bc.get("hotel_properties", 0) > 0 and bc.get("hotel_reservations", 0) > 0
+      and bc.get("hotel_folios", 0) > 0 and bc.get("hotel_folio_items", 0) > 0,
+      {k: bc.get(k) for k in ("hotel_properties", "hotel_reservations", "hotel_folios", "hotel_folio_items")})
 check("dry-run sha256 present", bool(dry.get("backup_sha256")), dry.get("backup_sha256"))
 
 # ---------- Apply must succeed and zero operational data for company 1 only ----------
@@ -136,7 +155,12 @@ check("apply trial balance zero", (res.get("gl") or {}).get("trial_balance_zero"
 
 operational_zero = ['journal_entries', 'pos_sales', 'sales_returns', 'goods_receipts', 'items', 'customers',
                     'assets', 'packages' if False else 'package_allocations', 'spoilage_log', 'internal_transfers',
-                    'staff_custody', 'sales_orders', 'accounting_periods', 'work_orders', 'budgets']
+                    'staff_custody', 'sales_orders', 'accounting_periods', 'work_orders', 'budgets',
+                    'hotel_properties', 'hotel_room_types', 'hotel_rooms', 'hotel_rate_plans', 'hotel_rate_overrides',
+                    'hotel_services', 'hotel_reservations', 'hotel_stays', 'hotel_folios', 'hotel_folio_items',
+                    'hotel_night_audits', 'hotel_housekeeping_tasks', 'hotel_maintenance_requests',
+                    'hotel_outlets', 'hotel_outlet_orders', 'hotel_outlet_order_items',
+                    'hotel_company_invoices', 'hotel_company_invoice_lines', 'hotel_company_invoice_payments']
 for t in operational_zero:
     if t == 'package_allocations':
         n = qc(t, "sale_id IN (SELECT id FROM pos_sales WHERE company_id=?)", (CID,))
@@ -150,6 +174,7 @@ check("company1 journal_lines zero", qc("journal_lines", "journal_id IN (SELECT 
 check("users preserved", qc("users", "company_id=?", (CID,)) == users_before)
 check("chart preserved", qc("chart_of_accounts", "company_id=?", (CID,)) == chart_before)
 check("company2 journals untouched", qc("journal_entries", "company_id=?", (other_id,)) >= 0)
+check("company2 hotel property preserved", qc("hotel_properties", "company_id=?", (other_id,)) == 1)
 check("test_data_archive preserved (>0 incl. seeded children)",
       qc("test_data_archive", "source_table IN ('package_allocations','spoilage_log','internal_transfers','staff_custody')", ()) > 0)
 

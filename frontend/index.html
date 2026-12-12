@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام زد كوست - محاسبة التكاليف الشامل</title>
-    <!-- Z Cust Man ERP v3.4.78 -->
+    <!-- Z Cust Man ERP v3.4.79 -->
     <script>(function(){try{var t=localStorage.getItem('erp_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
     <meta name="description" content="نظام تخطيط موارد المؤسسات لإدارة التكاليف، المخزون، والإنتاج">
 
@@ -26,7 +26,7 @@
     <script>
     (function(){
       'use strict';
-      var SW_VERSION = 'v64';
+      var SW_VERSION = 'v65';
       var SW_URL = '/sw.js';
       function registerAndUpdate(){
         if (!('serviceWorker' in navigator)) return;
@@ -450,7 +450,7 @@
                     <button type="button" onclick="switchAuthTab('login')" class="w-full text-sm text-brand-600 hover:text-brand-700 font-medium">رجوع لتسجيل الدخول</button>
                 </form>
             </div>
-            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.78</span></p>
+            <p class="login-footer"><i class="fa-solid fa-lock ml-1"></i> بياناتك محمية ومشفرة &nbsp;•&nbsp; © 2026 نظام زد كوست — جميع الحقوق محفوظة &nbsp;•&nbsp; <span id="app-version-login">v3.4.79</span></p>
         </div>
     </div>
 
@@ -1626,7 +1626,7 @@
 
                 <div class="bg-white rounded-xl shadow-sm border border-red-200 p-5 mb-6" id="clear-system-card" data-admin-only style="display:none">
                     <h3 class="font-bold text-red-700 mb-2">تصفير بيانات الشركة (مسح البيانات التشغيلية)</h3>
-                    <p class="text-sm text-gray-600 mb-3">يحذف كل البيانات التشغيلية للشركة الحالية فقط (مبيعات، مشتريات، مخزون، موردين، عملاء، قيود، مرتجعات، ذمم، تكاليف، أوامر إنتاج، ميزانيات...) مع أرشفتها احتياطيًا في <b>test_data_archive</b> وعرض SHA256 قبل الحذف. يبقي: <b>المستخدمين، الإعدادات، شجرة الحسابات، مراكز التكلفة، المخازن، حسابات التكلفة</b>. لا يمس أي شركة أخرى.</p>
+                    <p class="text-sm text-gray-600 mb-3">يحذف كل البيانات التشغيلية للشركة الحالية فقط (مبيعات، مشتريات، مخزون، موردين، عملاء، قيود، مرتجعات، ذمم، تكاليف، أوامر إنتاج، ميزانيات، <b>وبيانات الفنادق كاملة: منشآت وغرف وحجوزات وفواليو ومنافذ وفواتير شركات ونظافة وصيانة وتدقيق ليلي</b>...) مع أرشفتها احتياطيًا في <b>test_data_archive</b> وعرض SHA256 قبل الحذف. يبقي: <b>المستخدمين، الإعدادات، شجرة الحسابات، مراكز التكلفة، المخازن، حسابات التكلفة</b>. لا يمس أي شركة أخرى.</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
                         <input id="clear-reason" required minlength="3" maxlength="500" placeholder="سبب المسح (3 أحرف على الأقل)" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
                         <input id="clear-confirm-word" placeholder="اكتب: تصفير" class="p-2 border border-gray-300 rounded-lg bg-white dark:bg-gray-800">
@@ -2114,7 +2114,7 @@
         <!-- Footer -->
         <footer class="bg-white border-t border-gray-200 mt-auto py-6">
             <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
-                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.78</span></p>
+                <p>&copy; 2026 <span class="curr-company">نظام زد كوست</span> — جميع الحقوق محفوظة. &nbsp;•&nbsp; <span id="app-version">v3.4.79</span></p>
             </div>
         </footer>
 

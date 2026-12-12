@@ -3211,7 +3211,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.78'
+        'version': '3.4.79'
     })
 
 # ============================================================
@@ -7219,6 +7219,30 @@ def _clear_system_tables(cursor, db_type, p, company_id):
     # archive written by clear_system just before deletion. Purging it would destroy
     # the only restore copy (and earlier code purged everything incl. other companies).
 
+    # 25b. Hotels unit (optional tables: older DBs may not have them yet).
+    # FK-safe order: invoice lines/payments -> invoices -> outlet items/orders
+    # -> folio items/folios -> stays -> tasks/requests/audits -> reservations
+    # -> rooms -> rate overrides/plans/types -> outlets/services -> properties.
+    _purge('hotel_company_invoice_lines', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_company_invoice_payments', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_company_invoices', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_outlet_order_items', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_outlet_orders', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_folio_items', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_folios', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_stays', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_housekeeping_tasks', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_maintenance_requests', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_night_audits', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_reservations', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_rooms', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_rate_overrides', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_rate_plans', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_room_types', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_outlets', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_services', f"company_id = {p}", [company_id], optional=True)
+    _purge('hotel_properties', f"company_id = {p}", [company_id], optional=True)
+
     # 26. Alerts
     _purge('alerts_tbl', f"company_id = {p}", [company_id])
 
@@ -7266,7 +7290,12 @@ def clear_system(current_user):
             'audit_log','sales_returns','sales_return_items','customer_settlements','petty_cash_expenses',
             'work_orders','production_boms','production_bom_items','test_data_archive','idempotency_keys',
             'password_resets','alerts_tbl','welcome_messages','welcome_template_settings','document_reversals',
-            'pos_sale_fingerprints','sales_orders','price_lists','platform_notifications'
+            'pos_sale_fingerprints','sales_orders','price_lists','platform_notifications',
+            'hotel_properties','hotel_room_types','hotel_rooms','hotel_rate_plans','hotel_rate_overrides',
+            'hotel_services','hotel_reservations','hotel_stays','hotel_folios','hotel_folio_items',
+            'hotel_night_audits','hotel_housekeeping_tasks','hotel_maintenance_requests',
+            'hotel_outlets','hotel_outlet_orders','hotel_outlet_order_items',
+            'hotel_company_invoices','hotel_company_invoice_lines','hotel_company_invoice_payments'
         ]
         # Child tables have NO company_id column: scope them via their parent
         # (probing them with WHERE company_id raises on Postgres and ABORTS the
