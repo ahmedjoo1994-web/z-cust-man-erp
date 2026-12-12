@@ -999,7 +999,11 @@ def _pos_debit_account(method):
     m = str(method or 'cash').strip().lower()
     if m in ('bank', 'card'):
         return '1120'
-    if m in ('room_charge', 'room', 'credit', 'customer', 'receivable'):
+    if m == 'room_charge':
+        # Charged to the guest folio in the hotels unit (1150 guest AR), not a
+        # standalone customer receivable — matches the method's name/behavior.
+        return '1150'
+    if m in ('room', 'credit', 'customer', 'receivable'):
         return '1210'
     return '1110'
 
@@ -1466,6 +1470,12 @@ def record_movement(cursor, db_type, company_id, item_id, movement_type, quantit
     except Exception:
         pass
     total = qty * eff_cost
+    # Returns restock at the ORIGINAL issue cost: 'in' movements recompute the
+    # weighted average, which would otherwise drift the stock-card value away
+    # from the GL inventory balance by pennies (1.91 vs 2.00). Returning at the
+    # original cost keeps stock value == GL after sale->receipt->return chains.
+    if movement_type == 'in' and reference_type == 'sales_return' and unit_cost:
+        total = round(qty * float(unit_cost), 2)
     _movement_date = str(movement_date or _today_riyadh().isoformat())[:10]
     if db_type == 'postgres':
         cursor.execute("""
@@ -3227,7 +3237,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.82'
+        'version': '3.4.83'
     })
 
 # ============================================================
@@ -5933,8 +5943,8 @@ def export_variance_xlsx(current_user):
     data = _call_view_json(variance_report, current_user)
     rows = [{'كود الصنف': r.get('sku'), 'الصنف': r.get('item_name'), 'نظري': r.get('theoretical_qty'),
              'فعلي': r.get('actual_qty'), 'خصم مبيعات POS': r.get('sales_deduction_qty'), 'هالك': r.get('spoilage_qty'),
-             'فرق الكمية': r.get('variance_qty'), 'فرق القيمة': r.get('variance_value'),
-             'جرد فعلي': r.get('physical_qty'), 'رصيد دفتري': r.get('book_stock')} for r in data.get('variance', [])]
+             'فرق الكمية (استهلاك)': r.get('variance_qty'), 'فرق القيمة (استهلاك)': r.get('variance_value'),
+             'جرد فعلي': r.get('physical_qty'), 'رصيد دفتري': r.get('book_stock'), 'فرق الجرد': r.get('stock_variance')} for r in data.get('variance', [])]
     return _xlsx_response(rows, 'variance.xlsx', totals=['نظري', 'فعلي', 'خصم مبيعات POS', 'هالك', 'فرق الكمية', 'فرق القيمة'])
 
 @app.route('/api/export/trial-balance.xlsx', methods=['GET'])
@@ -6182,6 +6192,11 @@ def _parse_tabular(upload):
     # first row within the first 6 holding at least two known header tokens.
     _known = {_norm_header(k) for k in list(_IMPORT_CANONICAL) + ['unit_code', 'record_date', 'occupied_nights', 'guests', 'guest_name', 'checkin_date', 'checkout_date', 'amount']}
     _known |= {a for _vals in _IMPORT_ALIASES.values() for a in _vals}
+    try:
+        for _names in _OCCUPANCY_ALIASES.values():
+            _known |= {_norm_header(n) for n in _names}
+    except Exception:
+        pass
     _hi = 0
     for _i, _row in enumerate(all_rows[:6]):
         _toks = {_norm_header(c) for c in (_row or []) if c is not None}
@@ -6212,7 +6227,8 @@ _IMPORT_CANONICAL = ['sku', 'name_ar', 'name_en', 'category', 'type', 'purchase_
 _IMPORT_ALIASES = {
     'sku': ['itemcode', 'code', 'كود', 'كودالصنف', 'رقم', 'رقمالصنف', 'الكود', 'كودالمخزن'],
     'name_ar': ['itemname', 'name', 'اسم', 'الاسم', 'الصنف', 'اسمصنف', 'اسمالصنف', 'اسمّالصنف', 'بیان', 'بيان', 'البيان', 'وصفالصنف', 'الوصف', 'وصف', 'اسمالمخزون'],
-    'name_en': ['englishname', 'الاسماالاجنبي', 'الاسماالإنجليزي'],
+    'name_en': ['englishname', 'الاسماالاجنبي', 'الاسماالإنجليزي', 'الاسمEN', 'الاسم(EN)', 'الاسمالانجليزي', 'الاسمالإنجليزي'],
+    'reorder_point': ['حدإعادةالطلب', 'حداعادةالطلب', 'نقطةإعادةالطلب', 'نقطهاعادهالطلب', 'حداعادهالطلب', 'نقطةاعادهالطلب'],
     'category': ['group', 'المجموعة', 'المجموعه', 'الفئة', 'الفئه', 'التصنيف'],
     'type': ['النوع', 'نوعالصنف'],
     'purchase_uom': ['وحدةالشراء', 'وحدهالشراء'],
@@ -6227,7 +6243,7 @@ _IMPORT_ALIASES = {
 }
 
 def _norm_header(h):
-    return ''.join(ch for ch in str(h).strip().lower() if ch not in (' ', '_', '-', '　', '%', '(', ')'))
+    return ''.join(ch for ch in str(h).strip().lower() if ch not in (' ', '_', '-', '　', '%'))
 
 def _sku_str(v):
     if v is None:
@@ -6257,8 +6273,9 @@ def _alias_row(row):
     for canon, aliases in _IMPORT_ALIASES.items():
         if canon not in out:
             for a in aliases:
-                if a in norm and norm[a] not in (None, ''):
-                    out[canon] = norm[a]
+                na = _norm_header(a)
+                if na in norm and norm[na] not in (None, ''):
+                    out[canon] = norm[na]
                     break
     if 'sku' in out:
         out['sku'] = _sku_str(out['sku'])
@@ -7526,7 +7543,9 @@ def cash_flow(current_user):
             continue
         others = [l for l in lines if l.get('account_code') not in ('1110', '1120')]
         codes = {l.get('account_code') for l in others}
-        if codes & {'1210', '2110', '2120'}:
+        # Guest/corporate receivables (1150/1160) and hotel folios are operating
+        # activity — classify before the income/expense operating branch too.
+        if codes & {'1150', '1160', '1210', '2110', '2120'}:
             flows['operating'] += cash_net
         elif any(l.get('account_type') in ('income', 'expense') for l in others):
             flows['operating'] += cash_net
