@@ -5,6 +5,7 @@ import jwt
 import datetime
 import decimal
 import uuid
+import hashlib
 import json
 import io
 import csv
@@ -3362,7 +3363,7 @@ def health_details(current_user):
         'admin_exists': admin_exists,
         'db_initialized': bool(getattr(app, '_db_initialized', False)),
         'init_error': _safe_user_error(app.config.get('LAST_INIT_ERROR'), 'خطأ تهيئة داخلي. راجع سجلات الخادم.') if app.config.get('LAST_INIT_ERROR') else None,
-        'version': '3.4.87'
+        'version': '3.4.88'
     })
 
 # ============================================================
@@ -3995,7 +3996,17 @@ def close_period(current_user):
 @require_roles('admin', 'cost_controller', 'general_manager')
 def get_audit_log(current_user):
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
-    cursor.execute(f"SELECT * FROM audit_log WHERE company_id = {p} ORDER BY id DESC LIMIT 200", (current_user['company_id'],))
+    try:
+        _limit = int(request.args.get('limit') or 200)
+    except (TypeError, ValueError):
+        _limit = 200
+    _limit = max(1, min(_limit, 500))
+    _where = f"company_id = {p}"; _params = [current_user['company_id']]
+    for _key, _col in (('entity', 'entity'), ('action', 'action'), ('username', 'username')):
+        _v = str(request.args.get(_key) or '').strip()
+        if _v:
+            _where += f" AND {_col} = {p}"; _params.append(_v)
+    cursor.execute(f"SELECT * FROM audit_log WHERE {_where} ORDER BY id DESC LIMIT {_limit}", tuple(_params))
     rows = dict_fetchall(cursor, db_type); cursor.close()
     return jsonify({'audit_log': rows})
 
@@ -9686,14 +9697,17 @@ def template_occupancy(current_user):
 def backup_export(current_user):
     conn = get_db(); db_type = get_db_type(); cursor = conn.cursor(); p = _ph(db_type)
     tables = ['companies', 'company_settings', 'users', 'items', 'cost_accounts', 'cost_entries', 'cost_centers', 'stores',
-              'inventory_movements', 'inventory_layers', 'inventory_layers', 'recipes', 'recipe_ingredients', 'assets',
+              'customers', 'customer_settlements', 'inventory_movements', 'inventory_layers', 'recipes', 'recipe_ingredients', 'assets',
               'maintenance_orders', 'spoilage_log', 'staff_custody', 'purchase_requisitions', 'pr_items', 'pr_approvals',
-              'goods_receipts', 'grn_items', 'pos_sales', 'pos_sale_items', 'package_allocations', 'accommodation_units',
-              'occupancy_records', 'internal_transfers', 'chart_of_accounts', 'journal_entries', 'journal_lines',
-              'supplier_payments', 'customer_deposits', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log',
+              'goods_receipts', 'grn_items', 'pos_sales', 'pos_sale_items', 'package_allocations', 'sales_returns', 'sales_return_items',
+              'sales_orders', 'accommodation_units', 'occupancy_records', 'internal_transfers', 'chart_of_accounts', 'journal_entries', 'journal_lines',
+              'supplier_payments', 'customer_deposits', 'petty_cash_expenses', 'labor_timesheets', 'budgets', 'accounting_periods', 'audit_log',
+              'work_orders', 'production_boms', 'production_bom_items', 'document_reversals', 'payroll_payments', 'price_lists', 'alerts_tbl',
               'hotel_properties', 'hotel_room_types', 'hotel_rooms', 'hotel_rate_plans', 'hotel_rate_overrides',
               'hotel_services', 'hotel_reservations', 'hotel_stays', 'hotel_folios', 'hotel_folio_items',
-              'hotel_night_audits', 'hotel_housekeeping_tasks', 'hotel_maintenance_requests']
+              'hotel_night_audits', 'hotel_housekeeping_tasks', 'hotel_maintenance_requests',
+              'hotel_outlets', 'hotel_outlet_orders', 'hotel_outlet_order_items',
+              'hotel_company_invoices', 'hotel_company_invoice_lines', 'hotel_company_invoice_payments']
     backup = {'exported_at': datetime.datetime.now().isoformat(), 'exported_by': current_user.get('username'), 'tables': {}}
     # de-duplicate while preserving order
     seen = set()
@@ -9711,6 +9725,12 @@ def backup_export(current_user):
                 'pos_sale_items': f"SELECT psi.* FROM pos_sale_items psi JOIN pos_sales ps ON ps.id = psi.sale_id WHERE ps.company_id = {p}",
                 'package_allocations': f"SELECT pa.* FROM package_allocations pa JOIN pos_sales ps ON ps.id = pa.sale_id WHERE ps.company_id = {p}",
                 'recipe_ingredients': f"SELECT ri.* FROM recipe_ingredients ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.company_id = {p}",
+                'journal_lines': f"SELECT jl.* FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_id WHERE je.company_id = {p}",
+                'production_bom_items': f"SELECT bi.* FROM production_bom_items bi JOIN production_boms pb ON pb.id = bi.bom_id WHERE pb.company_id = {p}",
+                'sales_return_items': f"SELECT si.* FROM sales_return_items si JOIN sales_returns sr ON sr.id = si.return_id WHERE sr.company_id = {p}",
+                'hotel_outlet_order_items': f"SELECT oi.* FROM hotel_outlet_order_items oi JOIN hotel_outlet_orders o ON o.id = oi.order_id WHERE o.company_id = {p}",
+                'hotel_company_invoice_lines': f"SELECT il.* FROM hotel_company_invoice_lines il JOIN hotel_company_invoices i ON i.id = il.invoice_id WHERE i.company_id = {p}",
+                'hotel_company_invoice_payments': f"SELECT ipy.* FROM hotel_company_invoice_payments ipy JOIN hotel_company_invoices i ON i.id = ipy.invoice_id WHERE i.company_id = {p}",
             }
             if t == 'companies':
                 q = f"SELECT * FROM {t} WHERE id = {p}"
@@ -9724,16 +9744,87 @@ def backup_export(current_user):
                 rows = [{k: v for k, v in r.items() if k != 'password_hash'} for r in rows]
             backup['tables'][t] = rows
         except Exception as e:
-            backup['tables'][t] = {'error': _safe_user_error(e)}
+            _emsg = str(e).lower()
+            if 'no such table' in _emsg or 'does not exist' in _emsg or 'undefinedtable' in _emsg:
+                backup['tables'][t] = []  # lazily-created table not yet used on this DB
+            else:
+                backup['tables'][t] = {'error': _safe_user_error(e)}
             try:
                 conn.rollback()
             except Exception:
                 pass
             cursor = conn.cursor()
+    _counts = {t: (len(r) if isinstance(r, list) else 0) for t, r in backup['tables'].items()}
+    _sha = hashlib.sha256(json.dumps(backup['tables'], ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+    backup['manifest'] = {'format': 1, 'company_id': current_user['company_id'], 'version': '3.4.88',
+                          'table_counts': _counts, 'sha256': _sha, 'tables': sorted(_counts.keys())}
+    try:
+        audit_insert(cursor, db_type, current_user, 'backup_export', 'backup', current_user['company_id'], None,
+                     {'sha256': _sha, 'total_rows': sum(_counts.values()), 'tables': len(_counts)})
+        conn.commit()
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
     cursor.close()
     buf = io.BytesIO(json.dumps(backup, ensure_ascii=False, default=str).encode('utf-8'))
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name='zcustman-backup.json', mimetype='application/json')
+
+@app.route('/api/backup/verify', methods=['POST'])
+@require_roles('admin')
+def backup_verify(current_user):
+    """Restore drill WITHOUT applying anything: validates a downloaded backup
+    file (manifest checksum, table counts, journal balance, no password hashes)."""
+    data = request.get_json(silent=True) or {}
+    backup = data.get('backup') if isinstance(data.get('backup'), dict) else data
+    errors, warnings = [], []
+    checks = {'checksum_ok': False, 'counts_ok': False, 'journals_balanced': False, 'tables': 0, 'total_rows': 0}
+    if not isinstance(backup, dict) or not isinstance(backup.get('tables'), dict):
+        return jsonify({'success': False, 'valid': False, 'errors': ['الملف ليس نسخة احتياطية صالحة (لا توجد جداول).'], 'warnings': warnings, 'checks': checks}), 400
+    tables = backup['tables']
+    checks['tables'] = len(tables)
+    checks['total_rows'] = sum(len(r) for r in tables.values() if isinstance(r, list))
+    for _req in ('companies', 'items', 'journal_entries', 'journal_lines', 'chart_of_accounts'):
+        if _req not in tables:
+            errors.append(f'جدول مطلوب مفقود: {_req}')
+    for _t, _r in tables.items():
+        if isinstance(_r, dict) and 'error' in _r:
+            warnings.append(f'جدول {_t} كان بخطأ عند التصدير: {_r.get("error")}')
+    manifest = backup.get('manifest') if isinstance(backup.get('manifest'), dict) else None
+    if not manifest:
+        errors.append('النسخة قديمة بلا بصمة (manifest) — نزّل نسخة جديدة من الإعدادات ثم تحقق منها.')
+    else:
+        _sha = hashlib.sha256(json.dumps(tables, ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+        checks['checksum_ok'] = (_sha == str(manifest.get('sha256') or ''))
+        if not checks['checksum_ok']:
+            errors.append('البصمة لا تطابق محتوى الجداول — الملف تالف أو معدّل.')
+        _counts = manifest.get('table_counts') or {}
+        checks['counts_ok'] = all((len(tables.get(t)) if isinstance(tables.get(t), list) else 0) == _counts.get(t) for t in _counts)
+        if not checks['counts_ok']:
+            errors.append('عدد صفوف جدول لا يطابق البيان المصاحب للنسخة.')
+        _companies = tables.get('companies') if isinstance(tables.get('companies'), list) else []
+        if _companies and manifest.get('company_id') is not None and str(_companies[0].get('id')) != str(manifest.get('company_id')):
+            errors.append('بيانات الشركة في النسخة لا تطابق بصمتها.')
+    _users = tables.get('users') if isinstance(tables.get('users'), list) else []
+    if any(isinstance(u, dict) and 'password_hash' in u for u in _users):
+        errors.append('النسخة تحتوي كلمات مرور مشفرة — لا تشاركها.')
+    _lines = tables.get('journal_lines') if isinstance(tables.get('journal_lines'), list) else []
+    if _lines:
+        _td = sum(float((l or {}).get('debit') or 0) for l in _lines if isinstance(l, dict))
+        _tc = sum(float((l or {}).get('credit') or 0) for l in _lines if isinstance(l, dict))
+        checks['journals_balanced'] = abs(round(_td, 2) - round(_tc, 2)) <= 0.01
+        if not checks['journals_balanced']:
+            errors.append(f'قيود اليومية في النسخة غير متوازنة: مدين {_td:.2f} / دائن {_tc:.2f}.')
+    valid = not errors
+    try:
+        conn = get_db(); _cur = conn.cursor()
+        audit_insert(_cur, get_db_type(), current_user, 'backup_verify', 'backup', current_user['company_id'], None,
+                     {'valid': valid, 'checksum_ok': checks['checksum_ok'], 'total_rows': checks['total_rows']})
+        conn.commit(); _cur.close()
+    except Exception:
+        pass
+    return jsonify({'success': True, 'valid': valid, 'errors': errors, 'warnings': warnings, 'checks': checks,
+                    'exported_at': backup.get('exported_at'), 'company_id': (manifest or {}).get('company_id')})
 
 @app.route('/api/admin/system-check', methods=['GET'])
 @require_roles('admin')
@@ -9814,6 +9905,11 @@ def system_check(current_user):
         cursor.execute(f"SELECT COUNT(*) AS c FROM users WHERE company_id = {p} AND is_active", (cid,))
         _usr = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
         add('مستخدمون نشطون', 'pass' if _usr >= 1 else 'fail', f'مستخدمون نشطون: {_usr}')
+        # 15) Verified backup lifecycle (export/verify are audited)
+        cursor.execute(f"SELECT COUNT(*) AS c FROM audit_log WHERE company_id = {p} AND action IN ('backup_export', 'backup_verify')", (cid,))
+        _bk = int((dict_fetchone(cursor, db_type) or {}).get('c') or 0)
+        add('نسخة احتياطية مصدّرة موثقة', 'pass' if _bk > 0 else 'warn',
+            f'عمليات نسخ/تحقق موثقة: {_bk}' if _bk else 'لم تُصدَّر نسخة كاملة بعد — نزّلها من الإعدادات وتحقق من بصمتها')
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
